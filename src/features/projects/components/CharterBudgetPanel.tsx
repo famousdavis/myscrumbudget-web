@@ -100,7 +100,7 @@ const DISTRIBUTION_OPTIONS: { value: Distribution; label: string }[] = [
 ];
 
 const pct = (f: number, d = 1) => `${(f * 100).toFixed(d)}%`;
-const signedPct = (f: number) => `${f >= 0 ? '+' : '−'}${Math.abs(f * 100).toFixed(0)}%`;
+const signedPct = (f: number) => `${f >= 0 ? '+' : '-'}${Math.abs(f * 100).toFixed(0)}%`;
 
 /** Parse a percentage UI input into a clamped fraction. NaN → fallback. */
 function parseFractionPercent(input: string, min: number, max: number, fallback: number): number {

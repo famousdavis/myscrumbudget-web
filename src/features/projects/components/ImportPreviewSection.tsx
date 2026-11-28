@@ -149,7 +149,7 @@ export function ImportPreviewSection({
         shownCount > 0 && (
           <p className="mb-2 rounded bg-zinc-50 px-3 py-2 text-xs text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
             If you just enabled cloud sync, your existing projects may still be loading.
-            Cancel and try again once the dashboard shows your projects.
+            Cancel and try again once the Projects page shows your projects.
           </p>
         )}
 
@@ -255,7 +255,7 @@ export function ImportPreviewSection({
             disabled={isApplying || (!cloudDataReady && preview.mode === 'cloud')}
             title={
               !cloudDataReady && preview.mode === 'cloud'
-                ? 'Waiting for cloud projects to load — close this dialog and re-open your file after the dashboard shows your existing projects'
+                ? 'Waiting for cloud projects to load — close this dialog and re-open your file after the Projects page shows your existing projects'
                 : undefined
             }
             aria-busy={isApplying}
