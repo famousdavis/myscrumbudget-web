@@ -107,7 +107,7 @@ export function ThresholdSettings({ amberPercent, redPercent, violetPercent, onU
     <CollapsibleSection title="Dashboard Thresholds">
       <div className="max-w-md space-y-4">
         <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          Set variance percentage thresholds for project status indicators on the dashboard.
+          Set variance percentage thresholds for the project status shown on the Projects page tiles, on each project&apos;s page and in its printed report.
         </p>
         <div className="flex items-center gap-4">
           <label htmlFor={amberId} className="w-32 text-sm text-zinc-600 dark:text-zinc-400">

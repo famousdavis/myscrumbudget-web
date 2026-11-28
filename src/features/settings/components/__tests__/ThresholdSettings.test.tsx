@@ -124,4 +124,15 @@ describe('ThresholdSettings', () => {
     unmount();
     expect(onUpdate).not.toHaveBeenCalled();
   });
+
+  it('help line names where the status shows, not "the dashboard" (v0.47.1, B1)', () => {
+    render(<ThresholdSettings {...defaultProps} />);
+    expand();
+    expect(
+      screen.getByText(
+        "Set variance percentage thresholds for the project status shown on the Projects page tiles, on each project's page and in its printed report.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/on the dashboard/i)).toBeNull();
+  });
 });

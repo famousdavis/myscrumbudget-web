@@ -4,6 +4,13 @@ All notable changes to MyScrumBudget are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.47.1] - 2026-11-28
+
+### Fixed
+- **The help line under Dashboard Thresholds in Settings now says where a project's status shows: on the Projects page tiles, on each project's page and in its printed report. It said "on the dashboard", the page now called Projects.**
+- **The import dialog's two notes about cloud projects still loading now say "the Projects page". They said "the dashboard".**
+- **In the Charter Budget panel's CV breakdown, a favorable answer now shows a plain minus sign, as in "-5%", so a copied value pastes into a spreadsheet as a number. It used the typographic minus sign "−", which pastes as text.**
+
 ## [0.47.0] - 2026-11-27
 
 ### Changed

@@ -266,6 +266,20 @@ describe('ImportPreviewSection', () => {
     ).toBeInTheDocument();
   });
 
+  it('cloud-mode hydration hint says "the Projects page", not "the dashboard" (v0.47.1, B1-b)', () => {
+    render(
+      <ImportPreviewSection
+        preview={makePreview({ mode: 'cloud', existingProjects: [] })}
+        isApplying={false}
+        {...noopProps()}
+      />,
+    );
+    expect(
+      screen.getByText(/Cancel and try again once the Projects page shows your projects\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/dashboard/i)).toBeNull();
+  });
+
   it('cloud-mode hydration hint NOT shown when existingProjects is non-empty', () => {
     render(
       <ImportPreviewSection
@@ -295,6 +309,21 @@ describe('ImportPreviewSection', () => {
       const applyBtn = screen.getByRole('button', { name: /Apply Import/i });
       expect(applyBtn).toBeDisabled();
       expect(applyBtn).toHaveAttribute('title', expect.stringContaining('Waiting'));
+    });
+
+    it('the disabled Apply tooltip says "the Projects page", not "the dashboard" (v0.47.1, B1-b)', () => {
+      render(
+        <ImportPreviewSection
+          {...noopProps()}
+          isApplying={false}
+          preview={makePreview({ mode: 'cloud' })}
+          cloudDataReady={false}
+        />,
+      );
+      expect(screen.getByRole('button', { name: /Apply Import/i })).toHaveAttribute(
+        'title',
+        'Waiting for cloud projects to load — close this dialog and re-open your file after the Projects page shows your existing projects',
+      );
     });
 
     it('enables Apply when cloudDataReady=true in cloud mode', () => {
