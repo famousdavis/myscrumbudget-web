@@ -32,7 +32,7 @@ export function AllocationGridSummaryRows({
           return (
             <td
               key={`cost-${month}`}
-              className={`border border-zinc-200 bg-zinc-50 px-2 py-1 text-center text-sm font-medium whitespace-nowrap dark:border-zinc-700 dark:bg-zinc-900${isMuted ? ' text-zinc-300 dark:text-zinc-600' : ''}`}
+              className={`border border-zinc-200 bg-zinc-50 px-2 py-1 text-center text-sm font-medium whitespace-nowrap dark:border-zinc-700 dark:bg-zinc-900${isMuted ? ' text-zinc-500 dark:text-zinc-400' : ''}`}
             >
               {md ? formatCurrency(md.cost) : ''}
             </td>
@@ -52,7 +52,7 @@ export function AllocationGridSummaryRows({
           return (
             <td
               key={`hours-${month}`}
-              className={`border border-zinc-200 bg-zinc-50 px-2 py-1 text-center text-sm font-medium whitespace-nowrap dark:border-zinc-700 dark:bg-zinc-900${isMuted ? ' text-zinc-300 dark:text-zinc-600' : ''}`}
+              className={`border border-zinc-200 bg-zinc-50 px-2 py-1 text-center text-sm font-medium whitespace-nowrap dark:border-zinc-700 dark:bg-zinc-900${isMuted ? ' text-zinc-500 dark:text-zinc-400' : ''}`}
             >
               {md ? Math.round(md.hours) : ''}
             </td>

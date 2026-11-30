@@ -36,6 +36,10 @@ export function getTrafficLightStatus(
  * Get display properties for a traffic-light status.
  * Returns color classes (with dark variants), a Unicode indicator,
  * and a text label for accessibility.
+ *
+ * The light colours are the -700 shades since v0.47.2, so the label reads at 4.5:1 or better on white and on every
+ * dashboard tile tint (lowest, on the slate tint: green 4.51, amber 4.59, red 5.86; violet-600 5.38). They were
+ * green-600 (3.21 on white), amber-500 (2.13) and red-600 (4.76 on white, 4.35 on the slate tint).
  */
 export function getTrafficLightDisplay(status: TrafficLightStatus): {
   color: string;
@@ -45,19 +49,19 @@ export function getTrafficLightDisplay(status: TrafficLightStatus): {
   switch (status) {
     case 'green':
       return {
-        color: 'text-green-600 dark:text-green-400',
+        color: 'text-green-700 dark:text-green-400',
         indicator: '\u25CF',
         label: 'On Track',
       };
     case 'amber':
       return {
-        color: 'text-amber-500 dark:text-amber-400',
+        color: 'text-amber-700 dark:text-amber-400',
         indicator: '\u25CF',
         label: 'At Risk',
       };
     case 'red':
       return {
-        color: 'text-red-600 dark:text-red-400',
+        color: 'text-red-700 dark:text-red-400',
         indicator: '\u25CF',
         label: 'Over Budget',
       };

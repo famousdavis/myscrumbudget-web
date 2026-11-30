@@ -83,7 +83,7 @@ export function ShortcutsDialog({ onClose }: ShortcutsDialogProps) {
                   <span className="flex shrink-0 items-center gap-1">
                     {shortcut.keys.map((k, i) => (
                       <span key={i} className="flex items-center gap-1">
-                        {i > 0 && <span className="text-xs text-zinc-400">+</span>}
+                        {i > 0 && <span className="text-xs text-zinc-500 dark:text-zinc-400">+</span>}
                         <KeyBadge k={k} />
                       </span>
                     ))}

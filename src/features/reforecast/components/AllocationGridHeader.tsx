@@ -47,7 +47,7 @@ export function AllocationGridHeader({
           <span className="flex items-center gap-1">
             Team Member
             {sortable && (
-              <span className="text-xs text-zinc-400 dark:text-zinc-500">
+              <span className="text-xs text-zinc-500 dark:text-zinc-400">
                 {sortMode === 'name' ? '▲ A–Z' : sortMode === 'role-name' ? '▲ Role' : '⇅'}
               </span>
             )}
@@ -68,7 +68,7 @@ export function AllocationGridHeader({
             >
               <div>{formatMonthLabel(month)}</div>
               {factor < 1 && (
-                <div className="text-[10px] font-normal text-amber-600 dark:text-amber-400">
+                <div className="text-[10px] font-normal text-amber-700 dark:text-amber-400">
                   {Math.round(factor * 100)}%
                 </div>
               )}

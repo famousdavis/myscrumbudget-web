@@ -150,7 +150,7 @@ export function ProjectForm({
             type="date"
             value={data.startDate}
             onChange={(e) => handleChange('startDate', e.target.value)}
-            className={`w-full rounded border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900${!data.startDate ? ' text-zinc-400 dark:text-zinc-500' : ''}`}
+            className={`w-full rounded border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900${!data.startDate ? ' text-zinc-500 dark:text-zinc-400' : ''}`}
           />
         </div>
         <div>
@@ -162,7 +162,7 @@ export function ProjectForm({
             value={data.endDate}
             min={data.startDate || undefined}
             onChange={(e) => handleChange('endDate', e.target.value)}
-            className={`w-full rounded border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900${!data.endDate ? ' text-zinc-400 dark:text-zinc-500' : ''}`}
+            className={`w-full rounded border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900${!data.endDate ? ' text-zinc-500 dark:text-zinc-400' : ''}`}
           />
         </div>
       </div>
@@ -203,7 +203,7 @@ export function ProjectForm({
               setBudgetFocused(true);
             }}
             placeholder="$0"
-            className={`w-full cursor-pointer rounded border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900${!data.baselineBudget ? ' text-zinc-400 dark:text-zinc-500' : ''}`}
+            className={`w-full cursor-pointer rounded border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900${!data.baselineBudget ? ' text-zinc-500 dark:text-zinc-400' : ''}`}
           />
         )}
       </div>

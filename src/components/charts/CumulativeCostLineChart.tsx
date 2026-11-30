@@ -30,7 +30,7 @@ export function CumulativeCostLineChart({
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
   if (monthlyData.length === 0) {
-    return <p className="text-sm text-zinc-500">No data to chart.</p>;
+    return <p className="text-sm text-zinc-500 dark:text-zinc-400">No data to chart.</p>;
   }
 
   // chartData's cumulativeCost is authoritative (legacy mode applies the offset

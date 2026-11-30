@@ -12,6 +12,7 @@ import {
   isCellInFillPreview,
 } from '../lib/gridHelpers';
 import { roleHasNoRate } from '@/lib/utils/costSnapshot';
+import { ICON_REST } from '@/components/icons/iconRest';
 
 interface AllocationGridRowProps {
   member: TeamMember;
@@ -157,7 +158,7 @@ export function AllocationGridRow({
               draggable
               onDragStart={dragHandlers.onDragStart}
               onDragEnd={dragHandlers.onDragEnd}
-              className="cursor-grab text-zinc-400 hover:text-zinc-600 active:cursor-grabbing dark:text-zinc-500 dark:hover:text-zinc-300"
+              className={`cursor-grab ${ICON_REST} hover:text-zinc-600 active:cursor-grabbing dark:hover:text-zinc-300`}
               title="Drag to reorder"
               aria-label={`Drag ${member.name} to reorder`}
             >
@@ -167,7 +168,7 @@ export function AllocationGridRow({
           <span>
             {member.name}
             <span
-              className={`ml-1 ${noRate ? 'text-red-600 dark:text-red-400' : 'text-zinc-400'}`}
+              className={`ml-1 ${noRate ? 'text-red-600 dark:text-red-400' : 'text-zinc-500 dark:text-zinc-400'}`}
               title={noRate ? 'Role not in labor rates' : undefined}
             >
               ({member.role})
@@ -270,15 +271,18 @@ export function AllocationGridRow({
             ' outline-2 outline-dashed outline-zinc-600 dark:outline-zinc-400 -outline-offset-1';
         }
 
+        // A muted month (already covered by actuals) keeps its number readable: zinc-500 / dark zinc-400 is 4.82 and
+        // 6.76:1 on the cell (v0.47.2). It was zinc-300 / dark zinc-600, 1.47 and 2.29:1. It still reads as set apart:
+        // no allocation colour behind it, and lighter than the current months' text.
         const textClasses = isMuted
-          ? 'px-2 py-1 text-center text-sm whitespace-nowrap text-zinc-300 dark:text-zinc-600'
+          ? 'px-2 py-1 text-center text-sm whitespace-nowrap text-zinc-500 dark:text-zinc-400'
           : 'px-2 py-1 text-center text-sm whitespace-nowrap';
 
         if (readonly) {
           return (
             <td
               key={`${member.id}-${month}`}
-              className={`border border-zinc-200 px-2 py-1 text-center text-sm dark:border-zinc-700 ${isMuted ? 'text-zinc-300 dark:text-zinc-600' : getAllocationColor(value)}`}
+              className={`border border-zinc-200 px-2 py-1 text-center text-sm dark:border-zinc-700 ${isMuted ? 'text-zinc-500 dark:text-zinc-400' : getAllocationColor(value)}`}
             >
               {displayText}
             </td>
@@ -475,7 +479,7 @@ export function AllocationGridRow({
         <td className="sticky right-0 z-[25] border border-zinc-200 bg-white px-2 py-1 text-center dark:border-zinc-700 dark:bg-zinc-950">
           <button
             onClick={() => onDeleteClick(member.id)}
-            className="text-sm text-zinc-300 hover:text-red-500 dark:text-zinc-600 dark:hover:text-red-400"
+            className={`text-sm ${ICON_REST} hover:text-red-500 dark:hover:text-red-400`}
             title="Remove row"
           >
             ✕

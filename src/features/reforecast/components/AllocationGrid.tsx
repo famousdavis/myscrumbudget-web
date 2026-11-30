@@ -631,7 +631,7 @@ export function AllocationGrid({
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
           No months in project date range.
         </p>
-        <p className="mt-1 text-xs text-zinc-400 dark:text-zinc-500">
+        <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
           Check the project start and end dates.
         </p>
       </div>
@@ -646,7 +646,7 @@ export function AllocationGrid({
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
           No team members assigned to this project.
         </p>
-        <p className="mt-1 text-xs text-zinc-400 dark:text-zinc-500">
+        <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
           <Link
             href="/team"
             className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"

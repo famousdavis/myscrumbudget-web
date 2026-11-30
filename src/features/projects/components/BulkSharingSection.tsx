@@ -250,7 +250,7 @@ export function BulkSharingSection({ projectId }: BulkSharingSectionProps) {
                   {m.role !== 'owner' && (
                     <button
                       onClick={() => setConfirmRemove(m)}
-                      className="text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                      className="text-xs text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
                     >
                       Remove
                     </button>
@@ -315,7 +315,7 @@ export function BulkSharingSection({ projectId }: BulkSharingSectionProps) {
                       </button>
                       <button
                         onClick={() => setConfirmRevoke(inv)}
-                        className="text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                        className="text-xs text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
                       >
                         Revoke
                       </button>

@@ -185,7 +185,7 @@ export function PoolMemberTable({
                   // which is precisely what a user has no reason to do when nothing
                   // looks wrong.
                   <span
-                    className="text-amber-600 dark:text-amber-400"
+                    className="text-amber-700 dark:text-amber-400"
                     title={`No labor rate is defined for "${member.role}", so this member is costed at $0.`}
                   >
                     {member.role} (rate removed)

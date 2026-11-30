@@ -183,7 +183,7 @@ export function CostBasisNotice({ project, settings, members }: CostBasisNoticeP
          */
         <p
           data-signal="unpriced-roles"
-          className="text-xs text-amber-600 dark:text-amber-400"
+          className="text-xs text-amber-700 dark:text-amber-400"
         >
           {unpricedCount === 1
             ? "1 team member's role has no labor rate, so they are costed at $0."

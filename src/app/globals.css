@@ -29,6 +29,18 @@
   --foreground: #ededed;
 }
 
+/* Placeholder text (v0.47.2). Tailwind's preflight draws it at half the field's text colour, which measured 2.85 : 1
+   on a white field (#999999) and 4.47 on a dark one. zinc-500 / dark zinc-400 is 4.82 on white, 4.62 on zinc-50, and
+   6.75 on zinc-900 / 5.67 on zinc-800. In the base layer, so a field's own placeholder: utility still wins. */
+@layer base {
+  ::placeholder {
+    color: var(--color-zinc-500);
+  }
+  .dark ::placeholder {
+    color: var(--color-zinc-400);
+  }
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
