@@ -42,19 +42,26 @@ export function CollapsibleSection({
     if (next && onOpen) onOpen();
   };
 
+  // `aria-expanded` tells a screen reader whether the section is open; the arrow alone is visual and is aria-hidden,
+  // so the button's name is the title (v0.47.2: it had neither, and the arrow was read as part of the name).
   return (
     <div>
       <button
+        type="button"
         onClick={toggle}
+        aria-expanded={isOpen}
         className="flex items-center gap-2 text-sm font-medium text-zinc-700 dark:text-zinc-300"
       >
         <span
+          aria-hidden="true"
           className="inline-block transition-transform"
           style={{ transform: isOpen ? 'rotate(90deg)' : 'rotate(0deg)' }}
         >
           &#9654;
         </span>
         {title}
+        {/* A space for the accessible name ("Sharing 3", not "Sharing3"); between flex items it draws nothing. */}
+        {count != null && count > 0 && ' '}
         {count != null && count > 0 && (
           <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900 dark:text-blue-300">
             {count}

@@ -26,7 +26,7 @@ export function ForecastWindowNotice({ reforecast }: { reforecast: Reforecast | 
 export function ForecastWindowMarker({ reforecast }: { reforecast: Reforecast | null | undefined }) {
   if (!reforecast || !isWindowClamped(reforecast.startDate, reforecast.endDate)) return null;
   return (
-    <p className="mt-1 text-xs text-amber-600 dark:text-amber-400" title={`Figures cover only the first ${YEARS} years of this reforecast`}>
+    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400" title={`Figures cover only the first ${YEARS} years of this reforecast`}>
       First {YEARS} years only
     </p>
   );

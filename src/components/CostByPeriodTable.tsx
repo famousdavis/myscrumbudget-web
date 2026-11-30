@@ -77,7 +77,7 @@ export function CostByPeriodTable({ monthlyData, actualCost }: CostByPeriodTable
               <td className="px-4 py-2 text-zinc-500 dark:text-zinc-400" colSpan={2}>
                 Actual Cost (to date)
               </td>
-              <td className="px-4 py-2 text-right text-zinc-400 dark:text-zinc-500">&mdash;</td>
+              <td className="px-4 py-2 text-right text-zinc-500 dark:text-zinc-400">&mdash;</td>
               <td className="px-4 py-2 text-right font-medium">
                 {formatCurrency(actualCost)}
               </td>
@@ -106,7 +106,7 @@ export function CostByPeriodTable({ monthlyData, actualCost }: CostByPeriodTable
               <td className="px-4 py-2" colSpan={2}>
                 Total (EAC)
               </td>
-              <td className="px-4 py-2 text-right text-zinc-400 dark:text-zinc-500">&mdash;</td>
+              <td className="px-4 py-2 text-right text-zinc-500 dark:text-zinc-400">&mdash;</td>
               <td className="px-4 py-2 text-right">{formatCurrency(actualCost + totals.cost)}</td>
             </tr>
           )}

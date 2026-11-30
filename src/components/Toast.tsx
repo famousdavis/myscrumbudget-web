@@ -6,6 +6,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { generateId } from '@/lib/utils/id';
+import { ICON_REST } from '@/components/icons/iconRest';
 
 type ToastVariant = 'success' | 'error' | 'info';
 
@@ -73,7 +74,7 @@ function ToastItemComponent({ toast, onDismiss }: { toast: ToastItem; onDismiss:
       <p className="flex-1 text-sm text-zinc-700 dark:text-zinc-300">{toast.message}</p>
       <button
         onClick={onDismiss}
-        className="ml-2 text-zinc-400 hover:text-zinc-600 dark:text-zinc-500 dark:hover:text-zinc-300"
+        className={`ml-2 ${ICON_REST} hover:text-zinc-600 dark:hover:text-zinc-300`}
         aria-label="Dismiss"
       >
         ✕

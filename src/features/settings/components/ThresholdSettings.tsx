@@ -143,16 +143,16 @@ export function ThresholdSettings({ amberPercent, redPercent, violetPercent, onU
             className="w-20 rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
         </div>
         {parseFloat(localRed) < parseFloat(localAmber) && !isNaN(parseFloat(localRed)) && !isNaN(parseFloat(localAmber)) && (
-          <p className="text-xs text-amber-600 dark:text-amber-400">
+          <p className="text-xs text-amber-700 dark:text-amber-400">
             Red threshold is below amber — the amber band will be empty.
           </p>
         )}
         {parseFloat(localViolet) === 0 && !isNaN(parseFloat(localViolet)) && (
-          <p className="text-xs text-amber-600 dark:text-amber-400">
+          <p className="text-xs text-amber-700 dark:text-amber-400">
             Violet threshold is 0 — any under-budget project will trigger Violet.
           </p>
         )}
-        <p className="text-xs text-zinc-400 dark:text-zinc-500">
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">
           Green: between violet and amber thresholds. Amber: above amber, at or below red. Red: above red threshold. Violet: under budget by more than the violet threshold.
         </p>
       </div>

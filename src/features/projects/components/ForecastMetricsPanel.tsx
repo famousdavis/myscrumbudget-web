@@ -37,12 +37,12 @@ function MetricCard({
 
 function varianceInfo(value: number): { color: string; indicator?: string } {
   if (value > 0) return { color: 'text-red-600 dark:text-red-400', indicator: '\u25B2' };
-  if (value < 0) return { color: 'text-green-600 dark:text-green-400', indicator: '\u25BC' };
+  if (value < 0) return { color: 'text-green-700 dark:text-green-400', indicator: '\u25BC' };
   return { color: '' };
 }
 
 function ratioInfo(value: number): { color: string; indicator?: string } {
-  if (value >= 1) return { color: 'text-green-600 dark:text-green-400', indicator: '\u25B2' };
+  if (value >= 1) return { color: 'text-green-700 dark:text-green-400', indicator: '\u25B2' };
   if (value > 0) return { color: 'text-red-600 dark:text-red-400', indicator: '\u25BC' };
   return { color: '' };
 }
@@ -54,7 +54,7 @@ export function ForecastMetricsPanel({ metrics }: ForecastMetricsPanelProps) {
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
           No forecast metrics available yet.
         </p>
-        <p className="mt-1 text-xs text-zinc-400 dark:text-zinc-500">
+        <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
           Add team members and allocations to see forecast metrics.
         </p>
       </div>

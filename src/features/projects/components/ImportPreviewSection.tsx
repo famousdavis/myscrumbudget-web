@@ -12,6 +12,7 @@ import type {
   MergePreview,
 } from '@/lib/utils/importUtils';
 import { buildBannerText } from '@/lib/utils/importUtils';
+import { ICON_REST } from '@/components/icons/iconRest';
 
 interface PerProjectRowProps {
   project: { id: string; name: string; archived?: boolean };
@@ -38,10 +39,10 @@ function PerProjectRow({
           )}
         </div>
         {conflictLabel && (
-          <p className="text-xs text-amber-600 dark:text-amber-400">{conflictLabel}</p>
+          <p className="text-xs text-amber-700 dark:text-amber-400">{conflictLabel}</p>
         )}
         {decision === 'replace' && (
-          <p className="text-xs text-zinc-400 dark:text-zinc-500">
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
             All reforecasts and assignments in the existing project will be overwritten.
           </p>
         )}
@@ -128,7 +129,7 @@ export function ImportPreviewSection({
           onClick={onCancel}
           disabled={isApplying}
           aria-label="Cancel import"
-          className="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 disabled:pointer-events-none dark:hover:bg-zinc-800 dark:hover:text-zinc-300"
+          className={`rounded p-1 ${ICON_REST} hover:bg-zinc-100 hover:text-zinc-600 disabled:pointer-events-none dark:hover:bg-zinc-800 dark:hover:text-zinc-300`}
         >
           ✕
         </button>
@@ -312,7 +313,7 @@ export function ImportBanner({
       <button
         onClick={onDismiss}
         aria-label="Dismiss import result"
-        className="ml-3 shrink-0 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
+        className={`ml-3 shrink-0 ${ICON_REST} hover:text-zinc-600 dark:hover:text-zinc-300`}
       >
         ✕
       </button>

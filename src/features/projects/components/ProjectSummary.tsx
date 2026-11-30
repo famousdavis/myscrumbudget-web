@@ -142,7 +142,7 @@ function SpendToDateLine({ actual, planned, through }: { actual: number; planned
   const over = spend.status === 'over';
   return (
     <p
-      className={`mt-0.5 text-xs ${over ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}
+      className={`mt-0.5 text-xs ${over ? 'text-red-600 dark:text-red-400' : 'text-green-700 dark:text-green-400'}`}
       title={title}
     >
       <span aria-hidden="true">{over ? '\u25B2' : '\u25BC'}</span>
@@ -215,7 +215,7 @@ export function ProjectSummary({
         </span>
         {charterStale && (
           <span
-            className="text-amber-600 dark:text-amber-400"
+            className="text-amber-700 dark:text-amber-400"
             title="ETC changed since this charter was set"
           >
             &middot; stale

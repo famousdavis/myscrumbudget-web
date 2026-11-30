@@ -47,7 +47,9 @@ export function getAllocationColor(value: number): string {
   if (value <= 0.5) return 'bg-blue-100 dark:bg-blue-900';
   if (value <= 0.75) return 'bg-blue-200 dark:bg-blue-800';
   if (value < 1) return 'bg-blue-300 dark:bg-blue-700';
-  return 'bg-blue-400 dark:bg-blue-600';
+  // Dark 100%: the page's light text (#e2e8f0) measured 4.25:1 on blue-600; white is 5.24 (v0.47.2). Every other band
+  // already passes in both themes (lowest: light 6.79 on blue-400, dark 5.54 on blue-700).
+  return 'bg-blue-400 dark:bg-blue-600 dark:text-white';
 }
 
 /**

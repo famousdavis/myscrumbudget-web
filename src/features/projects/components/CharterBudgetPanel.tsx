@@ -465,8 +465,8 @@ export function CharterBudgetPanel({
                             row.isBase || row.delta === 0
                               ? ''
                               : row.delta < 0
-                                ? 'text-green-600 dark:text-green-400'
-                                : 'text-amber-600 dark:text-amber-400'
+                                ? 'text-green-700 dark:text-green-400'
+                                : 'text-amber-700 dark:text-amber-400'
                           }`}
                         >
                           {row.isBase ? pct(row.delta, 0) : signedPct(row.delta)}

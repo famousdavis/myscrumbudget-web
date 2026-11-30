@@ -82,7 +82,7 @@ export function ReforecastNotes({ value, onChange, onBeginEdit, onEndEdit }: Ref
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-blue-600 dark:bg-blue-400"
             aria-label="has content" />
         )}
-        <span className="ml-auto text-xs text-zinc-400 dark:text-zinc-500" aria-hidden="true">
+        <span className="ml-auto text-xs text-zinc-500 dark:text-zinc-400" aria-hidden="true">
           {expanded ? '▾' : '▸'}
         </span>
       </button>
@@ -111,9 +111,9 @@ export function ReforecastNotes({ value, onChange, onBeginEdit, onEndEdit }: Ref
             rows={5}
             placeholder="Why this reforecast? Scope change, team shift, delay…"
             aria-label="Notes"
-            className="w-full resize-y rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+            className="w-full resize-y rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-400"
           />
-          <div className="mt-1 flex justify-end text-xs text-zinc-400 dark:text-zinc-500">
+          <div className="mt-1 flex justify-end text-xs text-zinc-500 dark:text-zinc-400">
             {localValue.length} / {REFORECAST_NOTES_MAX_LENGTH}
           </div>
         </div>

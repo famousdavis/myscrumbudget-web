@@ -108,10 +108,10 @@ export function RoleSelect({ value, laborRates, onChange, id }: RoleSelectProps)
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={handleKeyDown}
       className={`rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900 ${
-        value === '' ? 'text-zinc-400 dark:text-zinc-500' : ''
-      } ${orphanedRole ? 'text-amber-600 dark:text-amber-400' : ''}`}
+        value === '' ? 'text-zinc-500 dark:text-zinc-400' : ''
+      } ${orphanedRole ? 'text-amber-700 dark:text-amber-400' : ''}`}
     >
-      <option value="" className="text-zinc-400 dark:text-zinc-500">Select role...</option>
+      <option value="" className="text-zinc-500 dark:text-zinc-400">Select role...</option>
       {orphanedRole && (
         // Disabled, yet still the selected option: the DOM matches a controlled
         // value to an option by value alone, so `disabled` makes it unpickable
@@ -119,7 +119,7 @@ export function RoleSelect({ value, laborRates, onChange, id }: RoleSelectProps)
         // the lost role stays visible and named, and the only way forward is a
         // real rate. Re-saving it is still permitted so the member's NAME can be
         // corrected while the role is orphaned.
-        <option value={orphanedRole} disabled className="text-amber-600 dark:text-amber-400">
+        <option value={orphanedRole} disabled className="text-amber-700 dark:text-amber-400">
           {orphanedRole} (rate removed)
         </option>
       )}

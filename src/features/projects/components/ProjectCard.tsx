@@ -10,6 +10,7 @@ import type { Project, Settings, PoolMember, ProjectColor } from '@/types/domain
 import { formatCurrency, formatDateMedium } from '@/lib/utils/format';
 import { formatMonthLabel } from '@/lib/utils/dates';
 import { calculateProjectMetrics, getTrafficLightStatus, getTrafficLightDisplay } from '@/lib/calc';
+import { ICON_REST } from '@/components/icons/iconRest';
 import { resolveAssignments, getMostRecentReforecast } from '@/lib/utils/teamResolution';
 import { getProjectTileTint, PROJECT_COLOR_OPTIONS } from '@/features/projects/lib/projectColors';
 import { isReforecastStale } from '@/features/projects/lib/dashboardCard';
@@ -77,7 +78,12 @@ function todayLocalYmd(): string {
 // a child, so the archived fade now sits on the tile's CONTENT (the link) and never
 // on an ancestor of these buttons. See `archivedDim` below. Since v0.46.0 the grip
 // is outside it too: it still drags, so it is held to 3:1 archived or not.
-const ICON_REST = 'text-[#808080] dark:text-[#9ca3af]';
+// ICON_REST lives in `@/components/icons/iconRest` since v0.47.2, shared with the project page, the grid and toasts.
+
+// The tile's muted text (dates, "Budget:", "EAC:", "as of"). zinc-500, the page's muted grey, measured 4.40:1 on the
+// slate tint and 4.42 to 4.49 on the blue, pink and purple tints (4.82 on a plain tile); zinc-600 measures 7.04 or
+// better on every tint. Dark stays zinc-400. Before v0.47.2 the "as of" line was zinc-400 (2.62 on a plain tile).
+const TILE_MUTED = 'text-zinc-600 dark:text-zinc-400';
 
 const actionButtonClass = `rounded p-1 ${ICON_REST} hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-800 dark:hover:text-zinc-300`;
 
@@ -387,19 +393,19 @@ export function ProjectCard({
               </span>
             )}
           </h3>
-          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+          <p className={`mt-1 text-sm ${TILE_MUTED}`}>
             {startLabel} &ndash; {endLabel}
           </p>
           <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm">
             <div>
-              <span className="text-zinc-500 dark:text-zinc-400">Budget: </span>
+              <span className={TILE_MUTED}>Budget: </span>
               <span className="font-medium">
                 {formatCurrency(budget)}
               </span>
             </div>
             {metrics && trafficLight && (
               <div>
-                <span className="text-zinc-500 dark:text-zinc-400">EAC: </span>
+                <span className={TILE_MUTED}>EAC: </span>
                 <span className={`font-medium ${trafficLight.color}`}>
                   {formatCurrency(metrics.eac)}
                 </span>
@@ -416,8 +422,8 @@ export function ProjectCard({
             <p
               className={`mt-2 text-xs ${
                 reforecastStale
-                  ? 'text-amber-600 dark:text-amber-400'
-                  : 'text-zinc-400 dark:text-zinc-500'
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : TILE_MUTED
               }`}
               title="Date of the most recent reforecast"
             >

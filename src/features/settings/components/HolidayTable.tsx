@@ -231,7 +231,7 @@ export function HolidayTable({ holidays, onUpdate }: HolidayTableProps) {
         </tbody>
       </table>
       {sortedHolidays.length === 0 && (
-        <p className="mt-2 text-xs text-zinc-400 dark:text-zinc-500">
+        <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
           No holidays defined. Add holidays below to exclude them from workday calculations.
         </p>
       )}
@@ -254,14 +254,14 @@ export function HolidayTable({ holidays, onUpdate }: HolidayTableProps) {
             setNewStartDate(val);
             setNewEndDate(val);
           }}
-          className={`rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900 ${!newStartDate ? 'text-zinc-400 dark:text-zinc-500' : ''}`}
+          className={`rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900 ${!newStartDate ? 'text-zinc-500 dark:text-zinc-400' : ''}`}
         />
         <input
           name="newHolidayEndDate"
           type="date"
           value={newEndDate}
           onChange={(e) => setNewEndDate(e.target.value)}
-          className={`rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900 ${!newEndDate ? 'text-zinc-400 dark:text-zinc-500' : ''}`}
+          className={`rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900 ${!newEndDate ? 'text-zinc-500 dark:text-zinc-400' : ''}`}
         />
         <button
           onClick={handleAdd}
@@ -296,7 +296,7 @@ export function HolidayTable({ holidays, onUpdate }: HolidayTableProps) {
             Add Holidays
           </button>
         </div>
-        <p className="mt-1.5 text-xs text-zinc-400 dark:text-zinc-500">
+        <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
           Includes all 11 federal holidays plus observed dates. Duplicates are skipped.
         </p>
       </div>

@@ -86,7 +86,7 @@ export function HistoricalCostsTable({
         aria-expanded={expanded}
       >
         <span>Historical Costs Breakdown</span>
-        <span aria-hidden="true" className="text-zinc-400 dark:text-zinc-500">
+        <span aria-hidden="true" className="text-zinc-500 dark:text-zinc-400">
           {expanded ? '▾' : '▸'}
         </span>
       </button>

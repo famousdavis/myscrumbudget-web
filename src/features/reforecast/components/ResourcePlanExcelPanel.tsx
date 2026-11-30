@@ -274,7 +274,7 @@ function ImportConfirmDialog({
     >
       <div className="mt-2 space-y-2 text-sm text-zinc-700 dark:text-zinc-300">
         {w4 && (
-          <p className="text-amber-600 dark:text-amber-400">
+          <p className="text-amber-700 dark:text-amber-400">
             ⚠ This file was exported from reforecast &ldquo;{w4.sourceReforecastName}&rdquo;. Apply
             to active reforecast &ldquo;{w4.activeReforecastName}&rdquo;?
           </p>
@@ -291,7 +291,7 @@ function ImportConfirmDialog({
             diff.allocationChangedCount === 0 && <li>No changes detected</li>}
         </ul>
         {fellBackCount > 0 && (
-          <p className="text-amber-600 dark:text-amber-400">
+          <p className="text-amber-700 dark:text-amber-400">
             ⚠ {fellBackCount} new member(s) will be added with role &ldquo;Unknown&rdquo;
             (role not found in labor rates)
           </p>

@@ -10,6 +10,7 @@ import { NewReforecastDialog } from './NewReforecastDialog';
 import { ConfirmDialog } from '@/components/BaseDialog';
 import { TrashIcon } from '@/components/icons/TrashIcon';
 import { PencilIcon } from '@/components/icons/PencilIcon';
+import { ICON_REST } from '@/components/icons/iconRest';
 
 interface ReforecastToolbarProps {
   reforecasts: Reforecast[];
@@ -179,7 +180,7 @@ export function ReforecastToolbar({
             </select>
           )
         ) : (
-          <span className="text-sm text-zinc-400 dark:text-zinc-500">
+          <span className="text-sm text-zinc-500 dark:text-zinc-400">
             No reforecasts yet
           </span>
         )}
@@ -188,7 +189,7 @@ export function ReforecastToolbar({
           <button
             type="button"
             onClick={beginEdit}
-            className="flex h-7 w-7 items-center justify-center rounded text-zinc-400 hover:bg-blue-50 hover:text-blue-600 dark:text-zinc-500 dark:hover:bg-blue-950 dark:hover:text-blue-400"
+            className={`flex h-7 w-7 items-center justify-center rounded ${ICON_REST} hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-950 dark:hover:text-blue-400`}
             title="Rename reforecast"
             aria-label="Rename reforecast"
           >
@@ -257,7 +258,7 @@ export function ReforecastToolbar({
               <button
                 type="button"
                 onClick={() => onActualsThroughDateChange(undefined)}
-                className="rounded px-1.5 py-0.5 text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
+                className={`rounded px-1.5 py-0.5 text-xs ${ICON_REST} hover:text-zinc-600 dark:hover:text-zinc-300`}
                 title="Clear actuals through date"
                 aria-label="Clear actuals through date"
               >
@@ -279,7 +280,7 @@ export function ReforecastToolbar({
             <button
               type="button"
               onClick={() => setShowDeleteDialog(true)}
-              className="flex h-7 w-7 items-center justify-center rounded text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:text-zinc-500 dark:hover:bg-red-950 dark:hover:text-red-400"
+              className={`flex h-7 w-7 items-center justify-center rounded ${ICON_REST} hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-400`}
               title="Delete reforecast"
               aria-label="Delete reforecast"
             >

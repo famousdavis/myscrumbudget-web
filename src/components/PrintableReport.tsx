@@ -33,10 +33,11 @@ import { APP_NAME, APP_VERSION } from '@/lib/constants';
 // Light-only color classes for the RAG indicator. The print report is
 // hidden on screen (display:none until print:block fires) so dark variants
 // would never activate visibly anyway, but explicitly omitting them avoids
-// any surprise if the cascade ever changes.
+// any surprise if the cascade ever changes. All four are -700 shades: amber was
+// -600 until v0.47.2 (3.19:1 on white paper; amber-700 is 5.03).
 const RAG_PRINT_COLORS: Record<TrafficLightStatus, string> = {
   green: 'text-green-700',
-  amber: 'text-amber-600',
+  amber: 'text-amber-700',
   red: 'text-red-700',
   violet: 'text-violet-700',
 };

@@ -23,7 +23,7 @@ export function MonthlyCostBarChart({ monthlyData, forceLightMode = false }: Mon
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
   if (monthlyData.length === 0) {
-    return <p className="text-sm text-zinc-500">No monthly data to chart.</p>;
+    return <p className="text-sm text-zinc-500 dark:text-zinc-400">No monthly data to chart.</p>;
   }
 
   const maxCost = Math.max(...monthlyData.map((d) => d.cost), 0);

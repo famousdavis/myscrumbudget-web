@@ -45,6 +45,7 @@ import { SkeletonProjectDetail } from '@/components/Skeleton';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useCloudLoadNotice } from '@/features/projects/hooks/useCloudLoadNotice';
 import { ForecastWindowNotice } from '@/features/projects/components/ForecastWindowNotice';
+import { ICON_REST } from '@/components/icons/iconRest';
 
 /**
  * ⚠️ THE BOUNDARY IS THE PAGE'S OUTERMOST ELEMENT (v0.44.6). The hooks that
@@ -311,7 +312,7 @@ function ProjectDetail({ id }: { id: string }) {
             <button
               type="button"
               onClick={() => setShowDelete(true)}
-              className="sf-btn w-9 justify-center rounded text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:text-zinc-500 dark:hover:bg-red-950 dark:hover:text-red-400"
+              className={`sf-btn w-9 justify-center rounded ${ICON_REST} hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-400`}
               title="Delete project"
               aria-label="Delete project"
             >
