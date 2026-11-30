@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.47.3',
+    date: '2026-11-30',
+    sections: [
+      {
+        title: 'Fixed',
+        items: [
+          'In the allocation grid, the ✕ that removes a team member now tells a screen reader whose row it removes, as in "Remove Alice Ray". It was read as "times".',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.47.2',
     date: '2026-11-30',
     sections: [
