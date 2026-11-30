@@ -13,6 +13,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.47.2',
+    date: '2026-11-30',
+    sections: [
+      {
+        title: 'Fixed',
+        items: [
+          'Small grey text is easier to read: the help lines in Settings and on a project, the empty-field hints, the "as of" date on project tiles, the notes counter, the dashes in Cost by Period and the "no data" lines under the charts. It reaches 4.8:1 against the page in the light theme and 6.8:1 in the dark (it was as low as 2.6:1 and 3.7:1).',
+          'Buttons that are only an icon are easier to see: Delete project, Rename and Delete reforecast, the allocation grid\'s drag handle and ✕, the import preview\'s ✕ and a message\'s dismiss button. They use the same grey as the project tiles\' buttons: 3.9:1 in the light theme and 6.8:1 in the dark (from 1.5:1 to 2.6:1).',
+          'Status colours are easier to read: On Track, At Risk and Over Budget; the green and amber figures in Forecast Metrics, the Charter Budget breakdown and the spend line under Actual Cost; and amber notes such as "rate removed", roles with no labor rate, an old "as of" date, a productivity window\'s % above the grid, the Excel import notes and the threshold warnings in Settings. They reach 4.5:1 or better on white and on every tile colour (At Risk was 2.1:1). The printed report\'s At Risk colour matches.',
+          'On project tiles, the dates and the Budget and EAC labels are a little darker, so they read on a coloured tile too (7.0:1, from 4.4:1 on the slate tile).',
+          'In the allocation grid, the months already covered by actuals are readable: 4.8:1 in the light theme and 6.8:1 in the dark, from 1.5:1 and 2.3:1. They stay lighter than the months still to come. In the dark theme, a 100% cell\'s number is white (5.2:1, from 4.3:1).',
+          'Placeholder text in form fields is easier to read: 4.8:1 in the light theme and 6.8:1 in the dark, from 2.9:1 and just under 4.5:1. So are the "Select role…" and "$0" hints and the Getting Started step numbers.',
+          'The collapsible sections in Settings and on a project page now tell a screen reader whether they are open, and their names no longer include the arrow. A section with a count reads as "Sharing 3", not "Sharing3".',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.47.1',
     date: '2026-11-28',
     sections: [
