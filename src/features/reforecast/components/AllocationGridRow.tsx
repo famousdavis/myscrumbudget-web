@@ -477,12 +477,16 @@ export function AllocationGridRow({
       })}
       {hasRowControls && (
         <td className="sticky right-0 z-[25] border border-zinc-200 bg-white px-2 py-1 text-center dark:border-zinc-700 dark:bg-zinc-950">
+          {/* Named for the member (v0.47.3): the ✕ alone was read as "times" or "multiplication". The title stays for the
+              tooltip. */}
           <button
+            type="button"
             onClick={() => onDeleteClick(member.id)}
             className={`text-sm ${ICON_REST} hover:text-red-500 dark:hover:text-red-400`}
             title="Remove row"
+            aria-label={`Remove ${member.name}`}
           >
-            ✕
+            <span aria-hidden="true">✕</span>
           </button>
         </td>
       )}

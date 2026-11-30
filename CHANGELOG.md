@@ -4,6 +4,11 @@ All notable changes to MyScrumBudget are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.47.3] - 2026-11-30
+
+### Fixed
+- **In the allocation grid, the ✕ that removes a team member now tells a screen reader whose row it removes, as in "Remove Alice Ray". It was read as "times".**
+
 ## [0.47.2] - 2026-11-30
 
 ### Fixed
