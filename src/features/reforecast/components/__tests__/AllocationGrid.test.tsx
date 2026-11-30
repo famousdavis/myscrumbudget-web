@@ -125,6 +125,19 @@ describe('AllocationGrid', () => {
     expect(deleteButtons).toHaveLength(2);
   });
 
+  it('names each remove button for its member, with the ✕ hidden from screen readers (v0.47.3)', () => {
+    const onMemberDelete = vi.fn();
+    render(<AllocationGrid {...defaultProps} onMemberDelete={onMemberDelete} />);
+    const alice = screen.getByRole('button', { name: 'Remove Alice' });
+    const bob = screen.getByRole('button', { name: 'Remove Bob' });
+    for (const b of [alice, bob]) {
+      expect(b.getAttribute('type')).toBe('button');
+      expect(b.querySelector('[aria-hidden="true"]')?.textContent).toBe('✕');
+    }
+    // Before v0.47.3 the name was the glyph itself.
+    expect(screen.queryByRole('button', { name: '✕' })).toBeNull();
+  });
+
   it('renders summary rows when monthlyData provided', () => {
     const monthlyData: MonthlyCalculation[] = [
       { month: '2026-01', cost: 10000, hours: 160, cumulativeCost: 10000, cumulativeHours: 160, productivityFactor: 1 },
