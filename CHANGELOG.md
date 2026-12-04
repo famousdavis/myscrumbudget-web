@@ -4,6 +4,13 @@ All notable changes to MyScrumBudget are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.47.4] - 2026-12-03
+
+### Maintenance
+- **Updates to the tools used to build, develop and test MyScrumBudget: Tailwind CSS 4.3.3, jsdom 29.1.1, jest-dom 6.10.0, the Node.js and React type definitions, and the Next.js lint settings (eslint-config-next 16.4.0).** Nothing about how the app works, looks or stores your data changes. The colours the app paints were re-measured against the previous release in both themes and are unchanged.
+- **The vite tool, used only to run the tests, moves to 7.3.7, clearing 5 published security advisories in it.** It is not part of the app you load.
+- **Two of these updates were taken a day before they finished the suite's 60-day waiting period, with William W. Davis's approval on 2026-12-03 ("Yes, tonight"): vite 7.3.7, published 2026-10-06 at 05:11 UTC (about 59 days; it clears on 2026-12-05 at 05:11 UTC), and eslint-config-next 16.4.0, published 2026-10-06 at 18:26 UTC (about 58 days; it clears on 2026-12-05 at 18:26 UTC).** Both are development tools only, so neither falls under the in-window security exception (§4).
+
 ## [0.47.3] - 2026-11-30
 
 ### Fixed
