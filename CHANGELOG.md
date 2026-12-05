@@ -4,6 +4,17 @@ All notable changes to MyScrumBudget are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.47.7] - 2026-12-05
+
+### Added
+- **Leave is now on the project’s tile, where Delete is for its owner.** On the Projects page, a project someone shared with you shows a Leave button (a door with an arrow) in the top-right corner of its tile, in the place where the owner sees Delete. It asks the same question as Leave inside the project, and when you confirm, the tile goes and a notice says that you left the project. Leave inside the project, under Sharing, is still there. This is for cloud storage only; the owner and anyone using local storage still see Delete.
+- If leaving from the tile does not succeed, a message says why and stays until you close it, for example “You couldn’t leave “‹name›”: the server could not be reached. Nothing was changed.” Closing it, or choosing Cancel, puts you back on that tile’s Leave button.
+
+### Fixed
+- A project shared with you no longer offers a Delete button that the server would refuse with an error.
+- A long project name no longer runs under the tile’s icons when you point at the tile or move to it with the keyboard, and a very long name with no spaces now wraps inside the tile instead of running past its edge.
+- Delete on a tile now turns red when you reach it with the keyboard, as it does when you point at it.
+
 ## [0.47.6] - 2026-12-05
 
 ### Added

@@ -1653,6 +1653,10 @@ export interface Repository {
   saveTeamPool(pool: PoolMember[]): Promise<void>;
 
   getProjects(): Promise<Project[]>;
+  // v0.47.7: the same list read, plus each project's owner FIELD and the
+  // reader's role, keyed by id and returned BESIDE the projects (never on a
+  // Project, so exportAll's output is unchanged). Gates the tile's Leave.
+  getProjectsWithOwners(): Promise<{ projects: Project[]; ownership: ProjectOwnership }>;
   getProject(id: string): Promise<Project | null>;
   saveProject(project: Project): Promise<void>;
   deleteProject(id: string): Promise<void>;
