@@ -74,7 +74,19 @@ let pendingResult: (() => Promise<PendingInvite[]>) = async () => [];
 vi.mock('@/lib/firebase/config', () => ({ db: {}, auth: {}, functions: {}, app: null, isFirebaseAvailable: false }));
 vi.mock('@/lib/storage/storageMode', () => ({ getStorageMode: () => storageMode }));
 vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ user: currentUser }) }));
-vi.mock('@/lib/firebase/sharing', () => ({ getProjectMembers: () => membersResult() }));
+vi.mock('@/lib/firebase/sharing', () => ({
+  getProjectMembers: () => membersResult(),
+  // v0.47.6: the component reads members AND the owner FIELD. Derived here from
+  // the same fixture, owner field = the member holding the role 'owner', so
+  // every test below sees exactly what it saw before.
+  getProjectSharing: async () => {
+    const members = await membersResult();
+    return { ownerUid: members.find(m => m.role === 'owner')?.uid ?? null, members };
+  },
+}));
+// v0.47.6: the Leave gate reads isCloud from the repository provider; mirrored
+// from the same storageMode switch these tests already flip.
+vi.mock('@/components/RepositoryProvider', () => ({ useRepository: () => ({ isCloud: storageMode === 'cloud' }) }));
 
 const toasts: { message: string; variant: string }[] = [];
 vi.mock('@/components/Toast', () => ({
@@ -93,6 +105,9 @@ vi.mock('@/lib/firebase/invitations', () => ({
 
 const { BulkSharingSection } = await import('../BulkSharingSection');
 
+/** v0.47.6: the three props the Leave control needs; inert for these tests. */
+const PROPS = { projectId: 'p1', projectName: 'Probe', flushPendingSave: async () => {}, onLeft: () => {} };
+
 function owner(over: Partial<ProjectMember> = {}): ProjectMember {
   return { uid: OWNER_UID, role: 'owner', email: 'owner@example.com', displayName: 'Owner One', ...over };
 }
@@ -110,7 +125,7 @@ beforeEach(() => {
 describe('the render gate — read this before any coverage number', () => {
   it('renders NOTHING in local mode (the default a naive test lands in)', () => {
     storageMode = 'local';
-    const { container } = render(<BulkSharingSection projectId="p1" />);
+    const { container } = render(<BulkSharingSection {...PROPS} />);
     // If this ever renders markup, the gate has moved and every assertion
     // below is testing something other than what it claims.
     expect(container).toBeEmptyDOMElement();
@@ -118,14 +133,14 @@ describe('the render gate — read this before any coverage number', () => {
 
   it('renders NOTHING for a signed-in user who is not the owner', async () => {
     membersResult = async () => [owner({ uid: 'someone_else' })];
-    const { container } = render(<BulkSharingSection projectId="p1" />);
+    const { container } = render(<BulkSharingSection {...PROPS} />);
     await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
 
   it('renders an error card when the member fetch REJECTS', async () => {
     membersResult = async () => { throw new Error('network'); };
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     // The error card is also inside the collapsible, so expand to see it.
     await expandSharing();
     expect(await screen.findByText(/Couldn’t load sharing details/)).toBeInTheDocument();
@@ -135,7 +150,7 @@ describe('the render gate — read this before any coverage number', () => {
   it('renders a COLLAPSED header for an owner — the fifth outcome', async () => {
     // Non-empty DOM, body never executed. A test asserting "something rendered"
     // is satisfied here and has exercised almost none of the component.
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     expect(await screen.findByRole('button', { name: /Sharing/ })).toBeInTheDocument();
     expect(screen.queryByText('Collaborators')).not.toBeInTheDocument();
   });
@@ -143,7 +158,7 @@ describe('the render gate — read this before any coverage number', () => {
   it('CROSSES THE GATE for an owner and renders the real body', async () => {
     // The load-bearing test. Everything below assumes this passes; if it does
     // not, coverage measured here belongs to the gate, not the component.
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     await expandSharing();
 
     // Specific markup from past line 225 — not merely "something rendered".
@@ -184,7 +199,7 @@ describe('the invite flow', () => {
     // behaviour to users and nothing tested it. parseBulkEmails was unit-tested;
     // the chip rendering lives here, in a file that was at 0/135.
     const over = `${'a'.repeat(400)}@example.com`;
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     await expandSharing();
     await typeAndSend(over);
 
@@ -207,7 +222,7 @@ describe('the invite flow', () => {
     const over = `${'b'.repeat(400)}@example.com`;
     sendSpy.mockResolvedValue({ added: ['good@example.com'], invited: [], failed: [] });
 
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     await expandSharing();
     await typeAndSend(`good@example.com, ${over}`);
 
@@ -221,7 +236,7 @@ describe('the invite flow', () => {
 
   it('retains the textarea when every address fails at the server (Lesson 43)', async () => {
     sendSpy.mockResolvedValue({ added: [], invited: [], failed: [{ email: 'a@b.com', reason: 'rate limit' }] });
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     await expandSharing();
     await typeAndSend('a@b.com');
 
@@ -231,7 +246,7 @@ describe('the invite flow', () => {
 
   it('surfaces a mapped error when the send call rejects', async () => {
     sendSpy.mockRejectedValue(new Error('boom'));
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     await expandSharing();
     await typeAndSend('a@b.com');
 
@@ -248,7 +263,7 @@ describe('the invite flow', () => {
     // described as redundant by design. The Cloud Function's own validation is
     // asserted in a comment at the site and lives in another repository; nothing
     // here claims anything about it.
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     await expandSharing();
     await typeAndSend('a@b.com');
     expect(sendSpy.mock.calls[0][0].role).toBe('editor');
@@ -267,7 +282,7 @@ describe('collaborators, pending invitations and their dialogs', () => {
 
   it('lists non-owner members with a Remove control and none for the owner', async () => {
     membersResult = async () => [owner(), owner({ uid: 'u2', role: 'editor', displayName: 'Edith' })];
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     await expandSharing();
 
     expect(await screen.findByText('Edith')).toBeInTheDocument();
@@ -277,7 +292,7 @@ describe('collaborators, pending invitations and their dialogs', () => {
 
   it('removing a collaborator confirms first, then toasts on success', async () => {
     membersResult = async () => [owner(), owner({ uid: 'u2', role: 'editor', displayName: 'Edith' })];
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     await expandSharing();
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
 
@@ -293,7 +308,7 @@ describe('collaborators, pending invitations and their dialogs', () => {
     // asserts the UI reflects the count, NOT that the cap is enforced — that
     // enforcement lives in a Cloud Function this repo cannot reach.
     pendingResult = async () => [invite({ tokenId: 'below', emailSendCount: 4 }), invite({ tokenId: 'atcap', inviteeEmail: 'capped@example.com', emailSendCount: 5 })];
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     await expandSharing();
 
     await screen.findByText('capped@example.com');
@@ -304,14 +319,14 @@ describe('collaborators, pending invitations and their dialogs', () => {
   });
 
   it('shows an empty-state message when there are no pending invitations', async () => {
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     await expandSharing();
     expect(await screen.findByText('No pending invitations.')).toBeInTheDocument();
   });
 
   it('resending reports success in the shared status region', async () => {
     pendingResult = async () => [invite()];
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     await expandSharing();
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Resend' })); });
 
@@ -320,7 +335,7 @@ describe('collaborators, pending invitations and their dialogs', () => {
 
   it('revoking confirms first, then toasts', async () => {
     pendingResult = async () => [invite()];
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     await expandSharing();
     fireEvent.click(await screen.findByRole('button', { name: 'Revoke' }));
 
@@ -333,7 +348,7 @@ describe('collaborators, pending invitations and their dialogs', () => {
   it('counts non-owner members plus pending invites in the section badge', async () => {
     membersResult = async () => [owner(), owner({ uid: 'u2', role: 'editor' })];
     pendingResult = async () => [invite(), invite({ tokenId: 't2' })];
-    render(<BulkSharingSection projectId="p1" />);
+    render(<BulkSharingSection {...PROPS} />);
     // 1 non-owner member + 2 pending = 3, and the owner is excluded.
     expect(await screen.findByText('3')).toBeInTheDocument();
   });

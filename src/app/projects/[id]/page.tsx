@@ -527,7 +527,12 @@ function ProjectDetail({ id }: { id: string }) {
           featureFlags.ts as a forward-compat doc-style toggle but no
           longer gates rendering here. */}
       <div className="mt-8">
-        <BulkSharingSection projectId={project.id} />
+        <BulkSharingSection
+          projectId={project.id}
+          projectName={project.name}
+          flushPendingSave={flush}
+          onLeft={() => router.push('/')}
+        />
       </div>
 
       {showDelete && (

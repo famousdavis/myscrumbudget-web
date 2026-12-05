@@ -13,6 +13,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.47.6',
+    date: '2026-12-05',
+    sections: [
+      {
+        title: 'Added',
+        items: [
+          'You can now leave a project someone shared with you. Open the project, expand Sharing at the bottom of the page and choose Leave project. After you confirm, the project goes from your Projects page and you can no longer open it. Its owner can add you back at any time, without asking you. The owner of a project is not offered this; Leave is only for the people it is shared with, and only when you use cloud storage.',
+          'If leaving does not succeed, the page tells you why, for example "You couldn’t leave “‹name›”: the server could not be reached. Nothing was changed." Anything you had just typed is saved before the app tries to leave, so a failed attempt loses nothing.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.47.5',
     date: '2026-12-04',
     sections: [

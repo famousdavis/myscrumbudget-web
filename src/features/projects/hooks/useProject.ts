@@ -12,6 +12,7 @@ import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { UNDO_STACK_LIMIT } from '@/lib/constants';
 import { addToastGlobal } from '@/components/Toast';
 import { describeStorageError, describeWriteError } from '@/lib/storage/localStorage';
+import { isLeaving } from '@/lib/firebase/leftProjects';
 
 function pushBounded(stack: Project[], snapshot: Project): Project[] {
   const next = [...stack, snapshot];
@@ -71,6 +72,10 @@ export function useProject(id: string) {
       const p = await repository.getProject(id);
       applyProject(p);
     } catch (err) {
+      // v0.47.6 (A-01): the reader is leaving this project, so a refused read is
+      // the expected result, not a fault. Stay quiet and keep what is on screen
+      // until the page navigates away. See `leftProjects.ts`.
+      if ((err as { code?: string })?.code === 'permission-denied' && isLeaving(id)) return;
       addToastGlobal(
         describeStorageError(err, 'Failed to load project. Please check your connection.'),
         'error',
