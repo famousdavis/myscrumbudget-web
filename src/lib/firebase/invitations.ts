@@ -90,6 +90,74 @@ export async function removeCollaborator(
   }
 }
 
+/**
+ * The reason shown in "You couldn’t leave “‹name›”: ‹reason›. Nothing was
+ * changed." One table for every SPERT app (A-01, Orch-A01's ruling).
+ *
+ * ⚠️ NOT-FOUND IS "something went wrong", not "the project no longer exists":
+ * a missing document reaches a client as permission-denied anyway, because the
+ * get rule reads `resource.data`.
+ */
+export const LEAVE_REASONS = {
+  notMember: 'you are no longer a member of it',
+  owner: 'you are its owner',
+  permissionDenied: 'the server refused it',
+  unavailable: 'the server could not be reached',
+  other: 'something went wrong',
+} as const;
+
+class LeaveRefusal extends Error {}
+
+/**
+ * Leave a project someone else shared with you (A-01, v0.47.6).
+ *
+ * The write is EXACTLY `{ ['members.' + uid]: deleteField() }` and nothing else:
+ * the Leave rule in spert-landing's firestore.rules (`myscrumbudget_projects`,
+ * the second `allow update`) refuses a Leave that touches any other field, and
+ * the owner's `removeCollaborator` above writes the same shape. Pinned by
+ * `invitations.leaveProject.test.ts`.
+ *
+ * ⚠️ A TRANSACTION, NOT A BARE updateDoc (suite ruling). It reads the document
+ * fresh, so the two refusals below are checked on current data, and offline it
+ * fails at once instead of queueing a write that lands whenever the network
+ * returns.
+ *
+ * ⚠️ THE OWNER IS THE `owner` FIELD, NOT THE ROLE `'owner'`. A member once
+ * given the role `'owner'` without being the owner can still remove their own
+ * key (through the owner's update rule), so they may leave; the real owner
+ * may not, because nothing on the server stops an owner orphaning a project.
+ *
+ * Never throws: the caller shows `reason`.
+ */
+export async function leaveProject(
+  projectId: string,
+  uid: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!db) return { ok: false, reason: LEAVE_REASONS.other };
+  try {
+    await runTransaction(db, async (tx) => {
+      const ref = doc(db!, PROJECTS_COL, projectId);
+      const snap = await tx.get(ref);
+      const data = snap.exists() ? snap.data() : undefined;
+      const members = (data?.members ?? {}) as Record<string, unknown>;
+      if (!data || !Object.prototype.hasOwnProperty.call(members, uid)) {
+        throw new LeaveRefusal(LEAVE_REASONS.notMember);
+      }
+      if (data.owner === uid) throw new LeaveRefusal(LEAVE_REASONS.owner);
+      tx.update(ref, { [`members.${uid}`]: deleteField() });
+    });
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof LeaveRefusal) return { ok: false, reason: err.message };
+    const code = (err as { code?: string })?.code;
+    // Code only, never the error object (v0.28.2 log hygiene: it can carry paths).
+    console.warn('[invitations] leaveProject refused:', code ?? 'unknown');
+    if (code === 'permission-denied') return { ok: false, reason: LEAVE_REASONS.permissionDenied };
+    if (code === 'unavailable') return { ok: false, reason: LEAVE_REASONS.unavailable };
+    return { ok: false, reason: LEAVE_REASONS.other };
+  }
+}
+
 function requireFunctions() {
   if (!functions) throw new Error('Firebase Functions not initialized.');
   return functions;

@@ -9,11 +9,13 @@ import { useAuth } from '@/components/AuthProvider';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
 import { ConfirmDialog } from '@/components/BaseDialog';
 import { useToast } from '@/components/Toast';
+import { useRepository } from '@/components/RepositoryProvider';
 import { getStorageMode } from '@/lib/storage/storageMode';
 import {
-  getProjectMembers,
+  getProjectSharing,
   type ProjectMember,
 } from '@/lib/firebase/sharing';
+import { LeaveProjectControl } from './LeaveProjectControl';
 import {
   listPendingInvites,
   removeCollaborator,
@@ -29,15 +31,45 @@ import type {
   SendInvitationEmailResult,
 } from '@/lib/firebase/invitation-types';
 
-type OwnerStatus = 'loading' | 'owner' | 'not-owner' | 'error';
+type OwnerStatus = 'loading' | 'owner' | 'member' | 'not-owner' | 'error';
 
 interface BulkSharingSectionProps {
   projectId: string;
+  /** For the Leave confirm and its messages (v0.47.6). */
+  projectName: string;
+  /** The project page's `flush()`, awaited before a Leave (v0.47.6). */
+  flushPendingSave: () => Promise<void>;
+  /** Leave the project's view after a successful Leave (v0.47.6). */
+  onLeft: () => void;
 }
 
-export function BulkSharingSection({ projectId }: BulkSharingSectionProps) {
+/**
+ * Who may LEAVE (A-01, v0.47.6): cloud mode, a key of `members`, and NOT the
+ * `owner` FIELD. ⚠️ Not "not the role 'owner'": a member once given that role
+ * without being the owner can still remove their own key, so they are offered
+ * Leave too; the owner is not, because nothing server-side stops an owner
+ * orphaning the project. `isCloud` comes from the repository provider, never
+ * from `getStorageMode()` (the v0.41.0 finding).
+ */
+function canLeaveProject(
+  isCloud: boolean,
+  uid: string | undefined,
+  ownerUid: string | null,
+  members: ProjectMember[],
+): boolean {
+  if (!isCloud || !uid) return false;
+  return members.some(m => m.uid === uid) && ownerUid !== uid;
+}
+
+export function BulkSharingSection({
+  projectId,
+  projectName,
+  flushPendingSave,
+  onLeft,
+}: BulkSharingSectionProps) {
   const { user } = useAuth();
   const { addToast } = useToast();
+  const { isCloud: repositoryIsCloud } = useRepository();
 
   const baseId = useId();
   const emailsId = `${baseId}-emails`;
@@ -52,6 +84,7 @@ export function BulkSharingSection({ projectId }: BulkSharingSectionProps) {
     () => (isCloud ? 'loading' : 'not-owner'),
   );
   const [members, setMembers] = useState<ProjectMember[] | null>(null);
+  const [ownerUid, setOwnerUid] = useState<string | null>(null);
   const [pendingInvites, setPendingInvites] = useState<PendingInvite[] | null>(null);
   const [bulkEmails, setBulkEmails] = useState('');
   const [role, setRole] = useState<'editor' | 'viewer'>('editor');
@@ -71,14 +104,19 @@ export function BulkSharingSection({ projectId }: BulkSharingSectionProps) {
   useEffect(() => {
     if (!isCloud || !user?.uid) return;  // ownerStatus already 'not-owner' from initial state
     void Promise.allSettled([
-      getProjectMembers(projectId),
+      getProjectSharing(projectId),
       listPendingInvites(projectId, user.uid),
     ]).then(([memRes, pendRes]) => {
       if (memRes.status === 'fulfilled') {
-        const mems = memRes.value ?? [];
+        const mems = memRes.value?.members ?? [];
+        const owner = memRes.value?.ownerUid ?? null;
         setMembers(mems);
+        setOwnerUid(owner);
+        // The OWNER PANEL keeps its role gate (unchanged); Leave is decided by
+        // canLeaveProject, on the owner FIELD.
         const isOwner = mems.some(m => m.uid === user.uid && m.role === 'owner');
-        setOwnerStatus(isOwner ? 'owner' : 'not-owner');
+        const memberStatus = canLeaveProject(repositoryIsCloud, user.uid, owner, mems) ? 'member' : 'not-owner';
+        setOwnerStatus(isOwner ? 'owner' : memberStatus);
       } else {
         // Transient network errors surface a visible message instead of
         // silently hiding the section.
@@ -92,7 +130,7 @@ export function BulkSharingSection({ projectId }: BulkSharingSectionProps) {
         setPendingInvites([]);
       }
     });
-  }, [projectId, user?.uid, isCloud]);
+  }, [projectId, user?.uid, isCloud, repositoryIsCloud]);
 
   if (ownerStatus === 'loading') return null;
   if (ownerStatus === 'not-owner') return null;
@@ -105,15 +143,39 @@ export function BulkSharingSection({ projectId }: BulkSharingSectionProps) {
       </CollapsibleSection>
     );
   }
+  const leaveControl = user?.uid && canLeaveProject(repositoryIsCloud, user.uid, ownerUid, members ?? [])
+    ? (
+      <LeaveProjectControl
+        projectId={projectId}
+        projectName={projectName}
+        uid={user.uid}
+        flushPendingSave={flushPendingSave}
+        onLeft={onLeft}
+      />
+    )
+    : null;
+  if (ownerStatus === 'member') {
+    return (
+      <CollapsibleSection title="Sharing">
+        <div className="space-y-3">
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">This project was shared with you.</p>
+          {leaveControl}
+        </div>
+      </CollapsibleSection>
+    );
+  }
   // ownerStatus === 'owner'
 
   const refreshAll = async () => {
     if (!user?.uid) return;
     const [memRes, pendRes] = await Promise.allSettled([
-      getProjectMembers(projectId),
+      getProjectSharing(projectId),
       listPendingInvites(projectId, user.uid),
     ]);
-    if (memRes.status === 'fulfilled') setMembers(memRes.value ?? []);
+    if (memRes.status === 'fulfilled') {
+      setMembers(memRes.value?.members ?? []);
+      setOwnerUid(memRes.value?.ownerUid ?? null);
+    }
     else console.warn('[BulkSharingSection] member refresh failed:', memRes.reason);
     if (pendRes.status === 'fulfilled') setPendingInvites(pendRes.value ?? []);
     else console.warn('[BulkSharingSection] pending refresh failed:', pendRes.reason);
@@ -385,6 +447,8 @@ export function BulkSharingSection({ projectId }: BulkSharingSectionProps) {
             </div>
           )}
         </form>
+        {/* Only for a role-'owner' member who is not the owner FIELD. */}
+        {leaveControl}
       </div>
 
       {/* ─── Confirmation dialogs ──────────────────────────────── */}

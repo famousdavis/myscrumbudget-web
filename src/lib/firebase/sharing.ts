@@ -29,12 +29,28 @@ export interface ProjectMember {
  * Get the members of a project with their profile info.
  */
 export async function getProjectMembers(projectId: string): Promise<ProjectMember[]> {
-  if (!db) return [];
+  return (await getProjectSharing(projectId)).members;
+}
+
+/**
+ * The members (as `getProjectMembers`) plus the document's `owner` FIELD
+ * (v0.47.6, A-01).
+ *
+ * ⚠️ `ownerUid` IS THE FIELD, NOT THE MEMBER WITH ROLE `'owner'`. The Leave
+ * button is gated on it: a member once given the role `'owner'` without being
+ * the owner may still leave, and the real owner may not. `null` when the field
+ * is absent or not text.
+ */
+export async function getProjectSharing(
+  projectId: string,
+): Promise<{ ownerUid: string | null; members: ProjectMember[] }> {
+  if (!db) return { ownerUid: null, members: [] };
 
   const projectSnap = await getDoc(doc(db, PROJECTS_COL, projectId));
-  if (!projectSnap.exists()) return [];
+  if (!projectSnap.exists()) return { ownerUid: null, members: [] };
 
   const data = projectSnap.data();
+  const ownerUid = typeof data.owner === 'string' && data.owner !== '' ? data.owner : null;
   const members: Record<string, string> = data.members ?? {};
   const entries = Object.entries(members);
 
@@ -73,7 +89,7 @@ export async function getProjectMembers(projectId: string): Promise<ProjectMembe
     });
   }
 
-  return entries.map(([uid, role], i) => {
+  const resolved = entries.map(([uid, role], i) => {
     const result = settled[i];
     if (result.status === 'fulfilled') {
       const snap = result.value;
@@ -99,6 +115,7 @@ export async function getProjectMembers(projectId: string): Promise<ProjectMembe
     );
     return { uid, email: '', displayName: '', role: textOrEmpty(role) as MemberRole };
   });
+  return { ownerUid, members: resolved };
 }
 
 function textOrEmpty(value: unknown): string {
