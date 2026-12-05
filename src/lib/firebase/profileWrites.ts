@@ -9,9 +9,13 @@ import { SUITE_PROFILES_COL, PROFILES_COL } from '@/lib/firebase/collections';
 import { normalizeDisplayName } from '@/lib/utils/getFirstName';
 
 /**
- * Writes to spertsuite_profiles — cross-app collection used by invitation
- * Cloud Functions for email→uid lookup. Genuinely new in v0.28.0; never
- * existed before. Runs on every auth resolution from PR 1 onward.
+ * Writes to spertsuite_profiles — the cross-app profile mirror, read by uid
+ * for display names and emails (getProjectMembers' fallback in sharing.ts).
+ * It is NOT how an invitee is found: since landing v2.6.3 (SH-1) the
+ * invitation Cloud Function resolves invitees through Firebase Auth. The
+ * rules refuse list queries on it (SH-2, v2.15.12) and require the doc's
+ * email to be the signed-in account's own (A-03, v2.15.13). New in v0.28.0;
+ * runs on every auth resolution.
  *
  * Intentional asymmetry with writeMyscrumbudgetProfile:
  * - Applies normalizeDisplayName (handles "Last, First" MS AD format)

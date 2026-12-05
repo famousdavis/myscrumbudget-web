@@ -285,3 +285,23 @@ describe('integration — the event the module dispatches is the event the hook 
     expect(h.result.current.failureMessage).toBe(claimNoneMessage('student@ufl.edu'));
   });
 });
+
+// v0.47.5 (WI-3 R15) — the empty-answer copy, pinned as LITERALS. Every other
+// test in this file compares against claimNoneMessage(...) itself, which is
+// true under any wording, so before these two nothing could fail if the
+// sentence changed. The server claims only `pending` rows: a member who
+// reopens an invitation they already accepted gets an empty answer too, and
+// must not be told only to ask for a new one.
+describe('claimNoneMessage — the copy a student reads', () => {
+  it('[FAILS-TODAY] names the signed-in address and covers an invitation already accepted', () => {
+    expect(claimNoneMessage('student@ufl.edu')).toBe(
+      'No pending invitation was found for student@ufl.edu. If you have already accepted it, you should already have access. Otherwise, check that this is the address the invitation was sent to, or ask the project owner to send a new one.',
+    );
+  });
+
+  it('[FAILS-TODAY] without an email, says "the account you signed in with" and covers an invitation already accepted', () => {
+    expect(claimNoneMessage(null)).toBe(
+      'No pending invitation was found for the account you signed in with. If you have already accepted it, you should already have access. Otherwise, check that this is the address the invitation was sent to, or ask the project owner to send a new one.',
+    );
+  });
+});
