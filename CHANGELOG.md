@@ -4,6 +4,14 @@ All notable changes to MyScrumBudget are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.47.5] - 2026-12-04
+
+### Fixed
+- **When you open an invitation link and the app finds no pending invitation for you, the message now covers the case where you have already accepted it: "If you have already accepted it, you should already have access." Before, it told you only to check the address or ask the project owner to send a new one, which is the wrong advice for someone who already has access.**
+
+### Notes
+- Corrected the code comments and the architecture notes that described how an invited person is found. Since a change to the SPERT® Suite's invitation service, it looks the person up by their sign-in account, not by a profile record. Nothing about how the app works changes.
+
 ## [0.47.4] - 2026-12-03
 
 ### Maintenance

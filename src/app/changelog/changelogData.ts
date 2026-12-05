@@ -13,6 +13,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.47.5',
+    date: '2026-12-04',
+    sections: [
+      {
+        title: 'Fixed',
+        items: [
+          'When you open an invitation link and the app finds no pending invitation for you, the message now covers the case where you have already accepted it: "If you have already accepted it, you should already have access." Before, it told you only to check the address or ask the project owner to send a new one, which is the wrong advice for someone who already has access.',
+        ],
+      },
+      {
+        title: 'Notes',
+        items: [
+          'Corrected the code comments and the architecture notes that described how an invited person is found. Since a change to the SPERT® Suite\'s invitation service, it looks the person up by their sign-in account, not by a profile record. Nothing about how the app works changes.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.47.4',
     date: '2026-12-03',
     sections: [

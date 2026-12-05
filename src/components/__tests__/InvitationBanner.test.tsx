@@ -83,7 +83,7 @@ describe('InvitationBanner — v0.38.1 outcomes reach the DOM', () => {
   });
 
   it('failed renders exactly the copy the hook produced', () => {
-    const msg = 'No pending invitation was found for student@ufl.edu. Check that this is the address the invitation was sent to, or ask the project owner to send a new one.';
+    const msg = 'No pending invitation was found for student@ufl.edu. If you have already accepted it, you should already have access. Otherwise, check that this is the address the invitation was sent to, or ask the project owner to send a new one.';
     hook.result = { ...hook.result, state: 'failed', failureMessage: msg };
     render(<InvitationBanner />);
     // Rendered TWICE by design: the visible paragraph and the sr-only

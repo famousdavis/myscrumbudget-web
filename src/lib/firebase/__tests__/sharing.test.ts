@@ -7,10 +7,9 @@
 //
 // getProjectMembers resolved profiles against myscrumbudget_profiles only —
 // written by AuthProvider on THIS app's sign-in. The cross-app invitation Cloud
-// Function resolves an invitee BY their spertsuite_profiles doc and then writes
-// only members.{uid}; it never seeds a per-app profile. Anyone who had used
-// another SPERT app but never opened MyScrumBudget therefore had no per-app
-// profile at all.
+// Function writes only members.{uid} and never seeds a per-app profile. Anyone
+// who had used another SPERT app but never opened MyScrumBudget therefore had
+// no per-app profile at all.
 //
 // Suite-wide sweep 2026-07-29; first found in SPERT Story Map v0.49.3.
 

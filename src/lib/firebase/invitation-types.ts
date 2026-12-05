@@ -27,16 +27,23 @@ export interface SendInvitationEmailInput {
 // CF response shapes — verbatim from ARCHITECTURE.md §"CF response shapes".
 // added[] and invited[] are PLAIN STRING ARRAYS (email addresses), not objects.
 //
-// Semantics (from CF source — confirm against actual handlers if behavior changes):
-//   added[]   — email matched an existing spertsuite_profiles doc; the user was
-//               written DIRECTLY into the project's members map. NO email sent
-//               (auto-add path). The user appears in the member list immediately.
-//   invited[] — email had no matching spertsuite_profiles doc; an entry was
+// Semantics (sendInvitationEmail in spert-landing-page — confirm against the
+// handler if behavior changes). Since landing v2.6.3 (SH-1) an invitee is
+// found through Firebase Auth (getUserByEmail), never through a profile doc:
+//   added[]   — the email belongs to an Auth account that is verified, or
+//               signed in with an allowlisted provider (microsoft.com). The
+//               user was written DIRECTLY into the project's members map; no
+//               invitation was created. The server sends a short "added you"
+//               notice (throttled per person and project), not an invitation.
+//               The user appears in the member list immediately.
+//   invited[] — no such account, or one that fails that check. An entry was
 //               created in spertsuite_invitations with status: 'pending' and
 //               an invitation email was sent. The entry appears in the pending
 //               list until the user signs in (then claim moves it to members).
 //   failed[]  — CF could not process this email (rate limit, malformed input,
-//               permission error). reason field describes the failure.
+//               permission error), including an invitee who is already a
+//               member (reason 'already-member'). reason field describes the
+//               failure.
 export interface SendInvitationEmailResult {
   added: string[];
   invited: string[];

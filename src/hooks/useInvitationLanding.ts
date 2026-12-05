@@ -131,7 +131,9 @@ export const CLAIM_TIMEOUT_MESSAGE =
 
 export function claimNoneMessage(email: string | null): string {
   const who = email ? email : 'the account you signed in with';
-  return `No pending invitation was found for ${who}. Check that this is the address the invitation was sent to, or ask the project owner to send a new one.`;
+  // v0.47.5 (WI-3 R15): the server claims only `pending` rows, so a member who
+  // reopens an invitation they already accepted also gets an empty answer.
+  return `No pending invitation was found for ${who}. If you have already accepted it, you should already have access. Otherwise, check that this is the address the invitation was sent to, or ask the project owner to send a new one.`;
 }
 
 /**

@@ -47,9 +47,9 @@ export async function getProjectMembers(projectId: string): Promise<ProjectMembe
   );
 
   // Second pass — suite-wide fallback. PROFILES_COL is written by AuthProvider
-  // on THIS app's sign-in, but the cross-app invitation Cloud Function resolves
-  // an invitee BY their spertsuite_profiles doc and then writes only
-  // members.{uid}; it never seeds a per-app profile. A member who has used
+  // on THIS app's sign-in, but the cross-app invitation Cloud Function writes
+  // only members.{uid} (it finds the invitee through Firebase Auth, not a
+  // profile doc); it never seeds a per-app profile. A member who has used
   // another SPERT app but never opened MyScrumBudget therefore has no
   // PROFILES_COL doc, and BulkSharingSection would render a raw Auth UID.
   // Only the uids that actually missed are re-fetched, and they are fetched
