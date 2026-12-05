@@ -60,6 +60,12 @@ vi.mock('@/components/RepositoryProvider', () => {
   const value = { repository: repo, mode: 'local' as const, isCloud: false, switchMode: vi.fn() };
   return { useRepository: () => value };
 });
+// v0.47.7: the page reads the signed-in uid for the tile's Leave gate. Local
+// mode never offers Leave, so a signed-out value is the honest one here.
+vi.mock('@/components/AuthProvider', () => {
+  const value = { user: null };
+  return { useAuth: () => value };
+});
 import type { Project } from '@/types/domain';
 
 vi.mock('next/link', () => ({
@@ -173,6 +179,17 @@ beforeEach(async () => {
 });
 
 describe('DashboardPage — project grid', () => {
+  it('[REGRESSION] local mode: every tile has Delete and none has Leave (v0.47.7)', async () => {
+    await repo.saveProject(makeProject('a', 'Apollo'));
+    await repo.saveProject(makeProject('b', 'Borealis'));
+    renderDashboard();
+    await waitFor(() => expect(screen.getByText('Apollo')).toBeInTheDocument());
+    for (const name of ['Apollo', 'Borealis']) {
+      expect(within(cardFor(name)).queryByRole('button', { name: 'Delete project' }), `${name}: Delete`).not.toBeNull();
+      expect(within(cardFor(name)).queryByRole('button', { name: 'Leave project' }), `${name}: no Leave`).toBeNull();
+    }
+  });
+
   it('renders a card per project once loading resolves', async () => {
     await repo.saveProject(makeProject('a', 'Apollo'));
     await repo.saveProject(makeProject('b', 'Borealis'));

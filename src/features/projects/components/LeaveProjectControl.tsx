@@ -7,9 +7,14 @@
 import { useState } from 'react';
 import { ConfirmDialog } from '@/components/BaseDialog';
 import { useToast } from '@/components/Toast';
-import { leaveProject } from '@/lib/firebase/invitations';
-import { markLeaving, unmarkLeaving } from '@/lib/firebase/leftProjects';
-import { cancelByKey } from '@/lib/storage/pendingSaveRegistry';
+import {
+  runLeave,
+  LEAVE_CONFIRM_TITLE,
+  LEAVE_CONFIRM_LABEL,
+  leaveConfirmMessage,
+  leftNotice,
+  leaveRefusalMessage,
+} from '@/features/projects/lib/leaveProjectFlow';
 
 interface LeaveProjectControlProps {
   projectId: string;
@@ -41,18 +46,11 @@ export function LeaveProjectControl({
     setConfirming(false);
     setRefusal(null);
     setLeaving(true);
-    // ⚠️ THE ORDER IS THE POINT (Orch-A01 R1). Clicking Leave blurs whatever
-    // field was being edited, and that blur queues a save. FLUSH FIRST, so the
-    // edit lands while this person is still a member: a refused Leave then loses
-    // nothing, and "Nothing was changed" stays true. THEN cancel, so nothing
-    // queued after the flush can reach the project once they are no longer a
-    // member (that save would be refused). Do not swap these two lines.
-    await flushPendingSave();
-    cancelByKey(projectId);
-    markLeaving(projectId);
-    const result = await leaveProject(projectId, uid);
+    // flush → cancel → mark → write, in that order: see `runLeave` (v0.47.7 moved
+    // the sequence there so the dashboard tile runs the same one).
+    const result = await runLeave(projectId, uid, flushPendingSave);
     if (result.ok) {
-      addToast(`You left “${projectName}”.`, 'success');
+      addToast(leftNotice(projectName), 'success');
       // The local removal: MyScrumBudget keeps no copy of a cloud project
       // outside this page's state, and the Projects list re-reads from the
       // server. NOT `deleteProject`: the rules refuse a non-owner's delete,
@@ -60,10 +58,9 @@ export function LeaveProjectControl({
       onLeft();
       return;
     }
-    unmarkLeaving(projectId);
     // Always shown, never swallowed: it is also what makes a later rules
     // rollback visible.
-    setRefusal(`You couldn’t leave “${projectName}”: ${result.reason}. Nothing was changed.`);
+    setRefusal(leaveRefusalMessage(projectName, result.reason));
     setLeaving(false);
   };
 
@@ -82,9 +79,9 @@ export function LeaveProjectControl({
       )}
       {confirming && (
         <ConfirmDialog
-          title="Leave this project?"
-          message={`You will no longer see “${projectName}” or be able to open it. Its owner can add you back at any time, without asking you.`}
-          confirmLabel="Leave project"
+          title={LEAVE_CONFIRM_TITLE}
+          message={leaveConfirmMessage(projectName)}
+          confirmLabel={LEAVE_CONFIRM_LABEL}
           onConfirm={handleConfirm}
           onCancel={() => setConfirming(false)}
         />

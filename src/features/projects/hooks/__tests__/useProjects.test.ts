@@ -43,6 +43,11 @@ vi.mock('@/components/RepositoryProvider', () => {
   repositoryContext.value = {
     repository: {
       getProjects: mocks.getProjects,
+      // v0.47.7: the hook lists through `getProjectsWithOwners`. Delegating to
+      // the `getProjects` mock keeps every existing assertion on that mock
+      // meaning what it meant (called iff the list was read; a rejection
+      // propagates). Local-mode shape: no owners.
+      getProjectsWithOwners: async () => ({ projects: await mocks.getProjects(), ownership: {} }),
       getProject: mocks.getProject,
       saveProject: mocks.saveProject,
       createProject: mocks.createProject,

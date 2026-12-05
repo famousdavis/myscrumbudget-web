@@ -328,3 +328,93 @@ describe('ProjectCard — resting icon colour (WCAG 1.4.11)', () => {
     expect(t).not.toContain('hover:text-amber-500');
   });
 });
+
+describe('ProjectCard — Leave in Delete’s place (A-01 tile Leave, v0.47.7)', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const tokens = (el: Element) => el.className.split(/\s+/);
+  const actions = {
+    onExport: vi.fn(),
+    onClone: vi.fn(),
+    onArchive: vi.fn(),
+    onUnarchive: vi.fn(),
+    onColorChange: vi.fn(),
+  };
+
+  it('[FAILS-TODAY] given onLeave, the tile shows Leave and NO Delete', () => {
+    render(<ProjectCard project={makeProject()} {...noopProps} {...actions} onLeave={vi.fn()} />);
+    const leave = screen.queryByRole('button', { name: 'Leave project' });
+    expect(leave, 'a member tile offers Leave').not.toBeNull();
+    expect(leave!.getAttribute('title')).toBe('Leave project');
+    expect(screen.queryByRole('button', { name: 'Delete project' }), 'and never Delete beside it').toBeNull();
+  });
+
+  it('[REGRESSION] without onLeave (an owner, or local mode) the tile shows Delete and NO Leave', () => {
+    render(<ProjectCard project={makeProject()} {...noopProps} {...actions} />);
+    expect(screen.queryByRole('button', { name: 'Delete project' })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Leave project' })).toBeNull();
+  });
+
+  it('[FAILS-TODAY] Leave sits in Delete’s slot: last in the cluster, after the swatch, always visible, and calls onLeave not onDelete', () => {
+    const onLeave = vi.fn();
+    const onDelete = vi.fn();
+    render(
+      <ProjectCard project={makeProject()} settings={null} pool={[]} onDelete={onDelete} {...actions} onLeave={onLeave} />,
+    );
+    const leave = screen.getByRole('button', { name: 'Leave project' });
+    const cluster = screen.getByLabelText('Set tile color').parentElement!;
+    expect(leave.parentElement, 'in the same cluster as the swatch').toBe(cluster);
+    expect(cluster.lastElementChild, 'the last control, where Delete is for an owner').toBe(leave);
+    expect(leave.previousElementSibling, 'right after the swatch').toBe(screen.getByLabelText('Set tile color'));
+    expect(tokens(leave), 'always visible, not hover-revealed').not.toContain('hidden');
+    expect(leave.getAttribute('data-tile-leave'), 'findable by project id, for focus return').toBe('p1');
+    fireEvent.click(leave);
+    expect(onLeave).toHaveBeenCalledWith('p1');
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
+  it('[FAILS-TODAY] an archived member tile also has Leave in Delete’s slot', () => {
+    render(<ProjectCard project={makeProject({ archived: true })} {...noopProps} {...actions} onLeave={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Leave project' })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete project' })).toBeNull();
+  });
+
+  it('[FAILS-TODAY] the glyph is the suite’s door-and-arrow, drawn exactly', () => {
+    render(<ProjectCard project={makeProject()} {...noopProps} {...actions} onLeave={vi.fn()} />);
+    const svg = screen.getByRole('button', { name: 'Leave project' }).querySelector('svg')!;
+    expect(svg, 'an svg glyph').not.toBeNull();
+    expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
+    expect(svg.getAttribute('fill')).toBe('none');
+    expect(svg.getAttribute('stroke')).toBe('currentColor');
+    expect(svg.getAttribute('stroke-width')).toBe('2.25');
+    expect(svg.getAttribute('stroke-linecap')).toBe('round');
+    expect(svg.getAttribute('stroke-linejoin')).toBe('round');
+    expect(svg.getAttribute('aria-hidden')).toBe('true');
+    expect((svg.getAttribute('class') ?? '').split(/\s+/), 'sized as Delete’s glyph').toEqual(expect.arrayContaining(['h-4', 'w-4']));
+    expect(Array.from(svg.children).map((c) => c.tagName.toLowerCase())).toEqual(['path', 'polyline', 'line']);
+    expect(svg.querySelector('path')!.getAttribute('d')).toBe('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4');
+    expect(svg.querySelector('polyline')!.getAttribute('points')).toBe('16 17 21 12 16 7');
+    const line = svg.querySelector('line')!;
+    expect([line.getAttribute('x1'), line.getAttribute('y1'), line.getAttribute('x2'), line.getAttribute('y2')])
+      .toEqual(['21', '12', '9', '12']);
+  });
+
+  it('[FAILS-TODAY] Leave and Delete rest grey and turn red on hover AND on keyboard focus, alike', () => {
+    const { rerender } = render(<ProjectCard project={makeProject()} {...noopProps} {...actions} onLeave={vi.fn()} />);
+    const red = ['text-[#808080]', 'hover:text-red-500', 'focus-visible:text-red-500', 'dark:focus-visible:text-red-400'];
+    expect(tokens(screen.getByRole('button', { name: 'Leave project' }))).toEqual(expect.arrayContaining(red));
+    rerender(<ProjectCard project={makeProject()} {...noopProps} {...actions} />);
+    expect(tokens(screen.getByRole('button', { name: 'Delete project' }))).toEqual(expect.arrayContaining(red));
+  });
+
+  it('[FAILS-TODAY] the name keeps 128px clear of the corner icons and breaks an unbroken word', () => {
+    // Measured: hovered, the cluster is 126px wide and starts 8px inside the
+    // border, so it reaches 134px in; the name's text stops at 20px (p-5) plus
+    // its right padding. pr-24 (96px) stopped at 116px, under the icons.
+    // pr-32 stops at 148px. A 60-character word would overflow any padding
+    // without break-words.
+    render(<ProjectCard project={makeProject()} {...noopProps} {...actions} />);
+    const h3 = screen.getByRole('heading', { level: 3 });
+    expect(tokens(h3)).toEqual(expect.arrayContaining(['pr-32', 'break-words']));
+    expect(tokens(h3)).not.toContain('pr-24');
+  });
+});

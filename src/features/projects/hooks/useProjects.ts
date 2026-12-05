@@ -7,6 +7,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AppState, Project, ProjectColor } from '@/types/domain';
 import { useRepository } from '@/components/RepositoryProvider';
+import type { ProjectOwnership } from '@/lib/storage/repository';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { generateId } from '@/lib/utils/id';
 import { createBaselineReforecast } from '@/lib/utils/reforecast';
@@ -19,6 +20,9 @@ import { describeStorageError, describeWriteError } from '@/lib/storage/localSto
 export function useProjects() {
   const { repository, isCloud } = useRepository();
   const [projects, setProjects] = useState<Project[]>([]);
+  // v0.47.7: who owns each listed project, for the tile's Leave. Held BESIDE the
+  // projects and never on them: the Project objects are what an export writes.
+  const [ownership, setOwnership] = useState<ProjectOwnership>({});
   const [loading, setLoading] = useState(true);
 
   /**
@@ -73,8 +77,9 @@ export function useProjects() {
 
   const reload = useCallback(async () => {
     try {
-      const all = await repository.getProjects();
+      const { projects: all, ownership: owners } = await repository.getProjectsWithOwners();
       setProjects(all);
+      setOwnership(owners);
       if (isCloud) seedProjectPrefs();
     } catch (err) {
       const code = (err as { code?: string })?.code;
@@ -92,6 +97,7 @@ export function useProjects() {
         // `describeWriteError`: a failed read evicts data and is recoverable by
         // reloading; a failed save loses the edit. Pinned by row C3.
         setProjects([]);
+        setOwnership({});
       } else {
         addToastGlobal('Failed to load projects. Please check your connection.', 'error');
       }
@@ -365,7 +371,9 @@ export function useProjects() {
 
   return {
     projects,
+    ownership,
     loading,
+    reload,
     createProject,
     deleteProject,
     reorderProjects,
