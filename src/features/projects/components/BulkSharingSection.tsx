@@ -16,6 +16,7 @@ import {
   type ProjectMember,
 } from '@/lib/firebase/sharing';
 import { LeaveProjectControl } from './LeaveProjectControl';
+import { canLeaveProject } from '@/features/projects/lib/leaveProjectFlow';
 import {
   listPendingInvites,
   removeCollaborator,
@@ -43,23 +44,9 @@ interface BulkSharingSectionProps {
   onLeft: () => void;
 }
 
-/**
- * Who may LEAVE (A-01, v0.47.6): cloud mode, a key of `members`, and NOT the
- * `owner` FIELD. ⚠️ Not "not the role 'owner'": a member once given that role
- * without being the owner can still remove their own key, so they are offered
- * Leave too; the owner is not, because nothing server-side stops an owner
- * orphaning the project. `isCloud` comes from the repository provider, never
- * from `getStorageMode()` (the v0.41.0 finding).
- */
-function canLeaveProject(
-  isCloud: boolean,
-  uid: string | undefined,
-  ownerUid: string | null,
-  members: ProjectMember[],
-): boolean {
-  if (!isCloud || !uid) return false;
-  return members.some(m => m.uid === uid) && ownerUid !== uid;
-}
+// Who may LEAVE: `canLeaveProject` in `leaveProjectFlow.ts` (moved there at
+// v0.47.7 so the dashboard tile uses the same rule). Here, a member is a uid in
+// the members list.
 
 export function BulkSharingSection({
   projectId,
@@ -115,7 +102,7 @@ export function BulkSharingSection({
         // The OWNER PANEL keeps its role gate (unchanged); Leave is decided by
         // canLeaveProject, on the owner FIELD.
         const isOwner = mems.some(m => m.uid === user.uid && m.role === 'owner');
-        const memberStatus = canLeaveProject(repositoryIsCloud, user.uid, owner, mems) ? 'member' : 'not-owner';
+        const memberStatus = canLeaveProject(repositoryIsCloud, user.uid, owner, mems.some(m => m.uid === user.uid)) ? 'member' : 'not-owner';
         setOwnerStatus(isOwner ? 'owner' : memberStatus);
       } else {
         // Transient network errors surface a visible message instead of
@@ -143,7 +130,7 @@ export function BulkSharingSection({
       </CollapsibleSection>
     );
   }
-  const leaveControl = user?.uid && canLeaveProject(repositoryIsCloud, user.uid, ownerUid, members ?? [])
+  const leaveControl = user?.uid && canLeaveProject(repositoryIsCloud, user.uid, ownerUid, (members ?? []).some(m => m.uid === user.uid))
     ? (
       <LeaveProjectControl
         projectId={projectId}

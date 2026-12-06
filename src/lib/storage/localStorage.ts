@@ -492,6 +492,12 @@ export function createLocalStorageRepository(): Repository {
       return readEntries(STORAGE_KEYS.projects, isValidProjectEntry).entries;
     },
 
+    // Local mode has no owners and no members: every project is the reader's
+    // own, so the map is empty and every tile keeps Delete (v0.47.7).
+    async getProjectsWithOwners() {
+      return { projects: await repo.getProjects(), ownership: {} };
+    },
+
     async getProject(id) {
       const projects = await repo.getProjects();
       return projects.find((p) => p.id === id) ?? null;

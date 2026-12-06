@@ -17,6 +17,17 @@ import { SkeletonProjectCard } from '@/components/Skeleton';
 import { STORAGE_KEYS } from '@/types/storage';
 import type { AppState } from '@/types/domain';
 import { useRepository } from '@/components/RepositoryProvider';
+import { useAuth } from '@/components/AuthProvider';
+import { flushAll } from '@/lib/storage/pendingSaveRegistry';
+import {
+  canLeaveProject,
+  runLeave,
+  LEAVE_CONFIRM_TITLE,
+  LEAVE_CONFIRM_LABEL,
+  leaveConfirmMessage,
+  leftNotice,
+  leaveRefusalMessage,
+} from '@/features/projects/lib/leaveProjectFlow';
 import { describeStorageError, describeExportOmission } from '@/lib/storage/localStorage';
 import { useImportState } from '@/features/projects/hooks/useImportState';
 import { getDashboardEmptyState } from '@/features/projects/lib/dashboardCard';
@@ -43,7 +54,9 @@ import {
 export default function DashboardPage() {
   const {
     projects,
+    ownership,
     loading,
+    reload,
     deleteProject,
     reorderProjects,
     setProjectColor,
@@ -55,8 +68,13 @@ export default function DashboardPage() {
   const { settings } = useSettings();
   const { pool } = useTeamPool();
   const { repository, isCloud } = useRepository();
+  const { user } = useAuth();
   const { addToast } = useToast();
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  // v0.47.7: Leave on a member's tile, in Delete's place. The flow is v0.47.6's.
+  const [leaveTarget, setLeaveTarget] = useState<{ id: string; name: string } | null>(null);
+  const [leaveRefusal, setLeaveRefusal] = useState<{ id: string; message: string } | null>(null);
+  const leavingRef = useRef(false);
   const [showArchived, setShowArchived] = useState(false);
   // ⚠️ DISPOSITION (v0.36.2): this is the same lazy-initializer-with-typeof-window
   // construct that caused a production hydration error in FirstRunBanner, and the
@@ -193,6 +211,43 @@ export default function DashboardPage() {
 
   const handleColorChange = (id: string, color: Parameters<typeof setProjectColor>[1]) => {
     void setProjectColor(id, color);
+  };
+
+  // The tile's Leave is offered on the `owner` FIELD, never a role (A-01). A
+  // project the list reported no owner for keeps Delete: nothing on a guess.
+  const canLeaveTile = (id: string) =>
+    Object.prototype.hasOwnProperty.call(ownership, id) &&
+    canLeaveProject(isCloud, user?.uid, ownership[id].ownerUid, true);
+
+  // ⚠️ BaseDialog restores no focus, so Cancel and a refusal put it back on
+  // THAT tile's Leave by its project id (Orch-A01 common rule 2). A success
+  // leaves it where a Delete does (the tile is gone).
+  const focusTileLeave = (id: string) => {
+    Array.from(document.querySelectorAll<HTMLElement>('[data-tile-leave]'))
+      .find((el) => el.getAttribute('data-tile-leave') === id)
+      ?.focus();
+  };
+
+  const confirmLeave = async () => {
+    if (!leaveTarget || !user?.uid || leavingRef.current) return;
+    const { id, name } = leaveTarget;
+    leavingRef.current = true;
+    setLeaveTarget(null);
+    // The dashboard keeps no save of its own for a project; `flushAll` writes
+    // anything still pending anywhere, so v0.47.6's flush-then-cancel order
+    // holds literally. (The project pages flush on unmount, so normally there
+    // is nothing left by the time this runs.)
+    const result = await runLeave(id, user.uid, flushAll);
+    leavingRef.current = false;
+    if (result.ok) {
+      addToast(leftNotice(name), 'success');
+      // The list re-reads from the server; the 'projects' listener would too,
+      // this just does not wait for it.
+      await reload();
+      return;
+    }
+    // Shown until dismissed, never swallowed: a toast leaves after 4 s.
+    setLeaveRefusal({ id, message: leaveRefusalMessage(name, result.reason) });
   };
 
   return (
@@ -361,6 +416,7 @@ export default function DashboardPage() {
                 const p = projects.find((pr) => pr.id === id);
                 if (p) setDeleteTarget({ id, name: p.name });
               }}
+              onLeave={canLeaveTile(project.id) ? (id) => setLeaveTarget({ id, name: project.name }) : undefined}
               onExport={handleExportProject}
               onClone={handleCloneProject}
               onArchive={archiveProject}
@@ -386,6 +442,32 @@ export default function DashboardPage() {
             addToast(`Project "${name}" deleted`, 'success');
           }}
           onCancel={() => setDeleteTarget(null)}
+        />
+      )}
+
+      {leaveTarget && (
+        <ConfirmDialog
+          title={LEAVE_CONFIRM_TITLE}
+          message={leaveConfirmMessage(leaveTarget.name)}
+          confirmLabel={LEAVE_CONFIRM_LABEL}
+          onConfirm={confirmLeave}
+          onCancel={() => {
+            const { id } = leaveTarget;
+            setLeaveTarget(null);
+            focusTileLeave(id);
+          }}
+        />
+      )}
+
+      {leaveRefusal && (
+        <AlertDialog
+          title="Couldn’t leave project"
+          message={leaveRefusal.message}
+          onClose={() => {
+            const { id } = leaveRefusal;
+            setLeaveRefusal(null);
+            focusTileLeave(id);
+          }}
         />
       )}
     </div>

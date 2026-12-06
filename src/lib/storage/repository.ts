@@ -4,6 +4,18 @@
 
 import type { Settings, PoolMember, Project, AppState, ProjectPrefPatch } from '@/types/domain';
 
+/**
+ * Who owns each listed project, and this reader's role on it (v0.47.7).
+ *
+ * Keyed by project id. ⚠️ NEVER PUT ON A `Project`: `exportAll` returns
+ * `getProjects`' output verbatim, so a field on a Project is a field in every
+ * cloud export. `ownerUid` is the document's `owner` FIELD (null when the
+ * document has none); `role` is `members[reader]`. The tile's Leave is gated on
+ * `ownerUid`, never on `role` (A-01): `role` is carried so that rule is visible
+ * and testable, not to be used as the gate.
+ */
+export type ProjectOwnership = Record<string, { ownerUid: string | null; role: string | null }>;
+
 export interface Repository {
   getSettings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<void>;
@@ -35,6 +47,12 @@ export interface Repository {
   saveSettingsAndTeamPool(settings: Settings, pool: PoolMember[]): Promise<void>;
 
   getProjects(): Promise<Project[]>;
+  /**
+   * The project list AND each listed project's owner, from ONE read (v0.47.7).
+   * `projects` equals `getProjects()`. Local mode has no owners, so `ownership`
+   * is empty there and no tile is offered Leave.
+   */
+  getProjectsWithOwners(): Promise<{ projects: Project[]; ownership: ProjectOwnership }>;
   getProject(id: string): Promise<Project | null>;
   saveProject(project: Project): Promise<void>;
   createProject(project: Project): Promise<void>;

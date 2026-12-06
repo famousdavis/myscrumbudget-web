@@ -19,6 +19,11 @@ const { repo } = await vi.hoisted(async () => {
   const { createLocalStorageRepository } = await import('@/lib/storage/localStorage');
   return { repo: createLocalStorageRepository() };
 });
+// v0.47.7: the Projects page reads the signed-in uid for the tile's Leave gate.
+vi.mock('@/components/AuthProvider', () => {
+  const value = { user: null };
+  return { useAuth: () => value };
+});
 vi.mock('@/components/RepositoryProvider', () => {
   const value = { repository: repo, mode: 'local' as const, isCloud: false, switchMode: vi.fn() };
   return { useRepository: () => value };

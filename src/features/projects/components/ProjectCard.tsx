@@ -15,6 +15,7 @@ import { resolveAssignments, getMostRecentReforecast } from '@/lib/utils/teamRes
 import { getProjectTileTint, PROJECT_COLOR_OPTIONS } from '@/features/projects/lib/projectColors';
 import { isReforecastStale } from '@/features/projects/lib/dashboardCard';
 import { TrashIcon } from '@/components/icons/TrashIcon';
+import { LeaveIcon } from '@/components/icons/LeaveIcon';
 import { ExportIcon } from '@/components/icons/ExportIcon';
 import { CloneIcon } from '@/components/icons/CloneIcon';
 import { ArchiveIcon } from '@/components/icons/ArchiveIcon';
@@ -25,6 +26,13 @@ interface ProjectCardProps {
   settings?: Settings | null;
   pool: PoolMember[];
   onDelete: (id: string) => void;
+  /**
+   * Given only for a cloud member who is not the project's `owner` field
+   * (A-01 tile Leave, v0.47.7; the page decides). When present the tile shows
+   * Leave IN Delete's place and no Delete: never both, and the corner cluster
+   * keeps its five icons.
+   */
+  onLeave?: (id: string) => void;
   onExport?: (id: string) => void;
   onClone?: (id: string) => void;
   onArchive?: (id: string) => void;
@@ -87,11 +95,16 @@ const TILE_MUTED = 'text-zinc-600 dark:text-zinc-400';
 
 const actionButtonClass = `rounded p-1 ${ICON_REST} hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-800 dark:hover:text-zinc-300`;
 
+// Delete and Leave (the same slot): grey at rest, red on hover AND on keyboard focus, alike (v0.47.7 added the focus
+// red to both).
+const removeButtonClass = `rounded p-1 ${ICON_REST} hover:bg-red-50 hover:text-red-500 focus-visible:text-red-500 dark:hover:bg-red-950 dark:hover:text-red-400 dark:focus-visible:text-red-400`;
+
 export function ProjectCard({
   project,
   settings,
   pool,
   onDelete,
+  onLeave,
   onExport,
   onClone,
   onArchive,
@@ -206,7 +219,8 @@ export function ProjectCard({
         </div>
       </div>
       <div className="min-w-0 flex-1">
-        {/* Action cluster: export · clone · archive/unarchive · swatch · trash.
+        {/* Action cluster: export · clone · archive/unarchive · swatch · trash (Leave in trash's place for a
+            cloud member who is not the owner, v0.47.7).
             Export/clone are hover/focus-revealed and COLLAPSE when hidden
             (display:none, not opacity-0) so they reserve no idle space. They
             sit to the LEFT of the always-visible swatch + trash, and the
@@ -309,19 +323,38 @@ export function ProjectCard({
               }`}
             />
           </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onDelete(project.id);
-            }}
-            title="Delete project"
-            aria-label="Delete project"
-            className={`rounded p-1 ${ICON_REST} hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950 dark:hover:text-red-400`}
-          >
-            <TrashIcon />
-          </button>
+          {/* Delete's slot: Leave for a cloud member who is not the owner field, Delete otherwise. Never both. The
+              Leave button carries its project id so the page can return focus to it after Cancel or a refusal. */}
+          {onLeave ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onLeave(project.id);
+              }}
+              title="Leave project"
+              aria-label="Leave project"
+              data-tile-leave={project.id}
+              className={removeButtonClass}
+            >
+              <LeaveIcon />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onDelete(project.id);
+              }}
+              title="Delete project"
+              aria-label="Delete project"
+              className={removeButtonClass}
+            >
+              <TrashIcon />
+            </button>
+          )}
         </div>
 
         {/* Color picker popover */}
@@ -380,7 +413,10 @@ export function ProjectCard({
         )}
 
         <Link href={`/projects/${project.id}`} className={`block ${archivedDim}`}>
-          <h3 className="pr-24 text-lg font-semibold">
+          {/* pr-32 (v0.47.7): hovered, the corner cluster is 126px wide and starts 8px inside the border, so it
+              reaches 134px in; the name's text stops 20px (p-5) + 128px in, 14px clear of it. pr-24 stopped at
+              116px, under the icons. break-words: an unbroken word overflows any padding without it. */}
+          <h3 className="pr-32 text-lg font-semibold break-words">
             {project.name}
             {isShared && (
               <span className="ml-2 inline-block rounded bg-blue-100 px-1.5 py-0.5 align-middle text-xs font-medium text-blue-700 dark:bg-blue-900 dark:text-blue-300">

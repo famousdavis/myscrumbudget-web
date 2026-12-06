@@ -8,7 +8,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/config';
 import { PROJECTS_COL, SETTINGS_COL } from '@/lib/firebase/collections';
-import type { Repository } from './repository';
+import type { Repository, ProjectOwnership } from './repository';
 import type {
   Settings, PoolMember, Project, AppState, CostSnapshot, ProjectPrefsEntry, ProjectPrefPatch,
 } from '@/types/domain';
@@ -540,7 +540,12 @@ export function createFirestoreRepository(uid: string): Repository {
   const settingsRef = doc(db, SETTINGS_COL, uid);
 
   /** A listed project document, with the two raw values the order rule uses. */
-  type ProjectRow = OrderableProject<Project> & { memberCount: number };
+  type ProjectRow = OrderableProject<Project> & {
+    memberCount: number;
+    /** The `owner` FIELD and the reader's role (v0.47.7). On the ROW, never on the Project. */
+    ownerUid: string | null;
+    role: string | null;
+  };
 
   /**
    * Every project this reader can see, as rows (v0.42.0).
@@ -588,6 +593,12 @@ export function createFirestoreRepository(uid: string): Repository {
           order: readStoredOrder(data.order),
           createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
           memberCount: members && typeof members === 'object' ? Object.keys(members).length : 1,
+          // v0.47.7: the dashboard tile's Leave needs the owner. Read here, from
+          // the same document, and returned BESIDE the projects by
+          // `getProjectsWithOwners` — never attached to the Project, for the
+          // same reason as `order` and `createdAt` above.
+          ownerUid: typeof data.owner === 'string' ? data.owner : null,
+          role: members && typeof members === 'object' && typeof members[uid] === 'string' ? members[uid] : null,
           value: docToProject(d.id, data),
         });
       } catch {
@@ -742,6 +753,12 @@ export function createFirestoreRepository(uid: string): Repository {
 
     // ── Projects ──
     async getProjects(): Promise<Project[]> {
+      // v0.47.7: the same read as `getProjectsWithOwners`, without the owners.
+      // `exportAll` calls THIS, so the export never sees them.
+      return (await impl.getProjectsWithOwners()).projects;
+    },
+
+    async getProjectsWithOwners(): Promise<{ projects: Project[]; ownership: ProjectOwnership }> {
       // v0.42.0: the reader's own preferences are read alongside the list, and
       // they decide colour, archive state and order.
       //
@@ -794,7 +811,11 @@ export function createFirestoreRepository(uid: string): Repository {
       // sorted an order-less document FIRST — and every project created from
       // v0.42.0 on has no stored order, so that default would have put every new
       // project at the top of every dashboard.
-      return orderProjects(withPrefs, prefs);
+      // v0.47.7: who owns each listed project, keyed by id. Listing IS
+      // membership (the query above matches only members[uid] in a role).
+      const ownership: ProjectOwnership = {};
+      for (const row of rows) ownership[row.id] = { ownerUid: row.ownerUid, role: row.role };
+      return { projects: orderProjects(withPrefs, prefs), ownership };
     },
 
     async getProject(id: string): Promise<Project | null> {

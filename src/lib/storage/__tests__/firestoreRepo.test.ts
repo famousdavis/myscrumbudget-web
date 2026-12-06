@@ -754,6 +754,44 @@ describe('the remaining repository operations', () => {
     expect(data.version).toBeTypeOf('string');
   });
 
+  it('[FALSIFY-AFTER] the dashboard learns each project\'s owner from the list read, and the export does NOT carry it (v0.47.7)', async () => {
+    // [FALSIFY-AFTER]: at v0.47.6 the method does not exist, so this fails with a
+    // TypeError that says nothing. The export half alone passes there BY
+    // CONSTRUCTION (nothing read the owner); the control is what makes it evidence.
+    // The tile's Leave is gated on the `owner` FIELD, so the dashboard needs it.
+    // It is kept on the ROW and handed back BESIDE the projects, never on a
+    // Project: `exportAll` returns `getProjects`' output verbatim, so anything
+    // attached to a Project becomes part of the cloud export format.
+    //
+    // ⚠️ The positive control comes FIRST. Without it, "the export has no owner"
+    // passes just as well against a build that never reads the owner at all.
+    queryDocs.set('p-mine', {
+      name: 'Mine', startDate: '2026-01-01', endDate: '2026-12-31', reforecasts: [],
+      activeReforecastId: null, owner: UID, members: { [UID]: 'owner' }, order: 0,
+    });
+    queryDocs.set('p-theirs', {
+      name: 'Theirs', startDate: '2026-01-01', endDate: '2026-12-31', reforecasts: [],
+      activeReforecastId: null, owner: 'alice', members: { alice: 'owner', [UID]: 'editor' }, order: 1,
+    });
+    const repo = createFirestoreRepository(UID);
+
+    const listed = await repo.getProjectsWithOwners();
+    expect(listed.ownership, 'positive control: the owner field and the reader\'s role ARE read').toEqual({
+      'p-mine': { ownerUid: UID, role: 'owner' },
+      'p-theirs': { ownerUid: 'alice', role: 'editor' },
+    });
+
+    const exported = await repo.exportAll();
+    const projects = await repo.getProjects();
+    expect(exported.projects, 'the export is exactly the project list').toEqual(projects);
+    expect(listed.projects, 'and the list beside the owners is that same list').toEqual(projects);
+    for (const p of exported.projects) {
+      expect(Object.keys(p).filter((k) => /owner|role|member(?!Count)/i.test(k)),
+        `no ownership key on exported project ${p.id}`).toEqual([]);
+    }
+    expect(JSON.stringify(exported), 'and the other uid appears nowhere in the export').not.toContain('alice');
+  });
+
   it('clear deletes every OWNED project and the settings document', async () => {
     queryDocs.set('p1', { name: 'A', owner: UID });
     queryDocs.set('p2', { name: 'B', owner: UID });
