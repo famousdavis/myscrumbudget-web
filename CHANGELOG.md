@@ -4,6 +4,11 @@ All notable changes to MyScrumBudget are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.48.0] - 2026-12-05
+
+### Added
+- Counts page visits with Vercel Web Analytics, as Privacy Policy 1.5 §2.8 describes. Page addresses are sent without their query string or project identifiers: a project’s page is counted as /projects/[id], and an invitation link’s token is removed. No cookies.
+
 ## [0.47.7] - 2026-12-05
 
 ### Added

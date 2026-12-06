@@ -9,6 +9,7 @@ import { AuthProvider } from '@/components/AuthProvider';
 import { RepositoryProvider } from '@/components/RepositoryProvider';
 import { ToastProvider } from '@/components/Toast';
 import { AppShell } from '@/components/AppShell';
+import SiteAnalytics from '@/components/SiteAnalytics';
 import { APP_TAGLINE } from '@/lib/constants';
 import './globals.css';
 
@@ -66,6 +67,9 @@ export default function RootLayout({
             </RepositoryProvider>
           </MigrationProvider>
         </AuthProvider>
+        {/* Vercel Web Analytics (v0.48.0), through the wrapper that removes the query string and project IDs
+            first (Privacy Policy 1.5 §2.8). Outside the providers: it reads no app state. */}
+        <SiteAnalytics />
       </body>
     </html>
   );

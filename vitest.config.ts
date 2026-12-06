@@ -23,6 +23,10 @@ export default defineConfig({
     // surviving mutants, not real regressions. Same failure shape as the worktrees
     // above: the suite silently triples and starts reporting another run's results.
     exclude: ['**/node_modules/**', '**/dist/**', '**/.claude/**', '**/.stryker-tmp/**'],
+    // Run @vercel/analytics through Vite rather than Node, so vi.mock('next/navigation.js') reaches the SDK's own
+    // useRoute(). Without it the SDK reads the real next/navigation, sees no router and queues no page view, and
+    // SiteAnalytics.mount.test.tsx could not show what the SDK would send if our redacted route were removed.
+    server: { deps: { inline: ['@vercel/analytics'] } },
   },
   resolve: {
     alias: {

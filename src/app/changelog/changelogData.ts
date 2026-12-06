@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.48.0',
+    date: '2026-12-05',
+    sections: [
+      {
+        title: 'Added',
+        items: [
+          'Counts page visits with Vercel Web Analytics, as Privacy Policy 1.5 §2.8 describes. Page addresses are sent without their query string or project identifiers: a project’s page is counted as /projects/[id], and an invitation link’s token is removed. No cookies.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.47.7',
     date: '2026-12-05',
     sections: [
