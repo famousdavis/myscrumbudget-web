@@ -4,6 +4,7 @@
 
 'use client';
 
+import { usePathname } from 'next/navigation';
 import { Analytics, type BeforeSendEvent } from '@vercel/analytics/next';
 
 /**
@@ -14,6 +15,13 @@ import { Analytics, type BeforeSendEvent } from '@vercel/analytics/next';
  * - the query string goes (`/?invite=<token>`, `/settings?section=rates`), and so does the fragment (this app does
  *   not route by hash);
  * - every path segment that is not a known static segment of a route becomes `[id]`.
+ *
+ * The address is not the only place a path goes. The Next wrapper also sends the route (`dp`) and a `path`, and
+ * `beforeSend` never sees either: it computes them from `usePathname()` and `useParams()`, replacing only the values of
+ * dynamic params. On a path no page matches (a 404 such as `/projects/<id>/history`) there are no params, so the route
+ * would go out raw, ID included. So `SiteAnalytics` passes its own `route` and `path`, both redacted; the wrapper
+ * spreads our props after its own, so ours win. (The script also builds the address from `path`, then `beforeSend`
+ * cleans it again.)
  *
  * The route table below is an ALLOWLIST. A segment it does not know is replaced, and once a segment is unknown every
  * segment after it is replaced too, so a new route that nobody added here loses detail rather than leaking an ID.
@@ -91,5 +99,11 @@ export function redactEvent(event: BeforeSendEvent): BeforeSendEvent {
 }
 
 export default function SiteAnalytics() {
-  return <Analytics beforeSend={redactEvent} />;
+  // usePathname() is typed string in the App Router; `?? '/'` keeps a null from ever reaching the SDK's own route.
+  const redacted = redactPath(usePathname() ?? '/');
+  // The Next wrapper's TYPES leave out `route` and `path`, but at runtime it spreads every prop after the ones it
+  // computes (dist/next/index.mjs, 2.0.1), so these win. Passed by spread because the JSX attribute form does not
+  // type-check. SiteAnalytics.mount.test.tsx runs the real SDK and fails if an upgrade stops honouring them.
+  const props = { beforeSend: redactEvent, route: redacted, path: redacted };
+  return <Analytics {...props} />;
 }
