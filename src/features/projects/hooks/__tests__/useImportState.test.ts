@@ -462,8 +462,8 @@ describe('useImportState', () => {
   });
 
   it('[FALSIFY-AFTER] a failed read is null on the preview and logs the error name only', async () => {
-    const secret = '{not json SECRET-PAYLOAD';
-    localStorage.setItem('msb:teamPool', secret);
+    const canary = '{not json CANARY-PAYLOAD';
+    localStorage.setItem('msb:teamPool', canary);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const { preview } = await pickFile();
@@ -471,7 +471,7 @@ describe('useImportState', () => {
       expect(preview.existingSettings).not.toBeNull();
       const logged = warn.mock.calls.map((args) => args.map(String).join(' ')).join('\n');
       expect(logged).toContain('StorageIntegrityError');
-      expect(logged).not.toContain('SECRET-PAYLOAD');
+      expect(logged).not.toContain('CANARY-PAYLOAD');
       expect(logged).not.toContain('could not be read (');
     } finally {
       warn.mockRestore();
