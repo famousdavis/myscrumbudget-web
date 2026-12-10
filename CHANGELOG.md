@@ -4,6 +4,17 @@ All notable changes to MyScrumBudget are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.49.0] - 2026-12-10
+
+### Added
+- **The import preview now warns when imported projects would be costed at $0.** It checks every role in the projects you are adding or replacing against the labor rates those projects will be priced with. If a role has no rate, an amber note under Settings names it, for example "2 roles in the imported projects have no rate in your labor rates, so they will be costed at $0: Analyst, Tester." When the file's own rates would price them, the note also says "To use the file's own rates, choose Replace with imported", and that this replaces your holidays, dashboard thresholds and discount rate too. The note follows your choices: it changes when you switch Settings or Team Pool, or skip a project. This matters most for a file exported by someone else, whose roles may not be in your rate table.
+
+### Changed
+- **In an empty workspace, the import preview now selects the file's settings.** When you use local storage and have no projects and no team members, for example in a fresh private browser window, Settings starts at "Replace with imported", with a line saying why, so the imported projects are priced with the rates they were made with. Choose Keep current to keep your own. Everywhere else the default is still Keep current. With cloud storage it is always Keep current, because your projects may still be loading when the preview opens.
+
+### Notes
+- To make these checks, the preview now reads your current settings and team pool when you choose a file. If either cannot be read, the preview says it cannot check the roles, keeps Settings at Keep current, and the import works as it did before.
+
 ## [0.48.0] - 2026-12-05
 
 ### Added
