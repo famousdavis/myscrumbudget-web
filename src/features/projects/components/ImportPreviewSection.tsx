@@ -11,7 +11,11 @@ import type {
   ImportMergeResult,
   MergePreview,
 } from '@/lib/utils/importUtils';
-import { buildBannerText } from '@/lib/utils/importUtils';
+import {
+  buildBannerText,
+  describeSettingsDefault,
+  describeUnpricedRoles,
+} from '@/lib/utils/importUtils';
 import { ICON_REST } from '@/components/icons/iconRest';
 
 interface PerProjectRowProps {
@@ -117,6 +121,11 @@ export function ImportPreviewSection({
   const shownCount = incomingState.projects.length;
   const totalCount = shownCount + duplicatesDropped;
 
+  // v0.49.0: both are pure functions of the preview, so they follow every click
+  // on the Settings, Team Pool and per-project buttons.
+  const settingsDefaultNote = describeSettingsDefault(preview);
+  const unpricedNotice = describeUnpricedRoles(preview);
+
   return (
     <div
       role="region"
@@ -198,6 +207,18 @@ export function ImportPreviewSection({
               {d === 'keep' ? 'Keep current' : 'Replace with imported'}
             </button>
           ))}
+        </div>
+        {/* Always rendered, so a screen reader hears the lines below change as
+            the user changes the choices above. */}
+        <div aria-live="polite">
+          {settingsDefaultNote && (
+            <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">{settingsDefaultNote}</p>
+          )}
+          {unpricedNotice && (
+            <p className="mt-2 rounded bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-950/30 dark:text-amber-400">
+              {unpricedNotice}
+            </p>
+          )}
         </div>
       </div>
 

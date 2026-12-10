@@ -3,10 +3,11 @@
 // See LICENSE file in the project root for full license text.
 
 import { describe, it, expect, vi } from 'vitest';
+import { useState } from 'react';
 import { render, screen, within, fireEvent } from '@testing-library/react';
 import { ImportPreviewSection, ImportBanner } from '../ImportPreviewSection';
 import type { MergePreview, ImportMergeResult } from '@/lib/utils/importUtils';
-import type { AppState, Project } from '@/types/domain';
+import type { AppState, Project, PoolMember, Settings } from '@/types/domain';
 
 function makeProject(overrides: Partial<Project> = {}): Project {
   return {
@@ -51,6 +52,9 @@ function makePreview(over: Partial<MergePreview> = {}): MergePreview {
   return {
     incomingState,
     existingProjects: over.existingProjects ?? [],
+    existingSettings:
+      over.existingSettings === undefined ? incomingState.settings : over.existingSettings,
+    existingTeamPool: over.existingTeamPool === undefined ? [] : over.existingTeamPool,
     decisions: over.decisions ?? { p1: 'add' },
     conflicts: over.conflicts ?? {},
     settingsDecision: over.settingsDecision ?? 'keep',
@@ -349,6 +353,198 @@ describe('ImportPreviewSection', () => {
       );
       expect(screen.getByRole('button', { name: /Apply Import/i })).not.toBeDisabled();
     });
+  });
+});
+
+// ── v0.49.0: the unpriced-roles notice (R2) and the empty-workspace note (R3) ──
+//
+// Both are pure functions of the preview, so they must follow every click on
+// the Settings, Team Pool and per-project buttons. The host below holds the
+// preview in state and applies each callback the way useImportState's setters
+// do, so these tests click real buttons rather than re-rendering by hand.
+
+function settingsWith(laborRates: Settings['laborRates']): Settings {
+  return {
+    discountRateAnnual: 0.05,
+    laborRates,
+    holidays: [],
+    trafficLightThresholds: { amberPercent: 5, redPercent: 15, violetPercent: 20 },
+  };
+}
+
+function projectAssigning(id: string, name: string, poolMemberIds: string[]): Project {
+  const base = makeProject({ id, name });
+  return {
+    ...base,
+    reforecasts: [
+      {
+        ...base.reforecasts[0],
+        assignments: poolMemberIds.map((poolMemberId) => ({ id: `as_${id}_${poolMemberId}`, poolMemberId })),
+      },
+    ],
+  };
+}
+
+const IMPORTED_POOL: PoolMember[] = [
+  { id: 'm1', name: 'Imported One', role: 'Analyst' },
+  { id: 'm2', name: 'Imported Two', role: 'Tester' },
+];
+
+/**
+ * A workspace that already has a project (so Settings defaults to Keep), local
+ * rates {Dev}, and a file whose rates are `fileRates` and whose pool is
+ * Analyst + Tester. "Alpha Project" assigns both; "Beta Project" assigns Tester.
+ */
+function rolesPreview(fileRates: Settings['laborRates'], over: Partial<MergePreview> = {}): MergePreview {
+  const projects = [
+    projectAssigning('pa', 'Alpha Project', ['m1', 'm2']),
+    projectAssigning('pb', 'Beta Project', ['m2']),
+  ];
+  return {
+    incomingState: {
+      version: '0.30.0',
+      msbExportKind: 'dataset',
+      settings: settingsWith(fileRates),
+      teamPool: IMPORTED_POOL,
+      projects,
+    },
+    existingProjects: [makeProject({ id: 'local', name: 'Local Project' })],
+    existingSettings: settingsWith([{ role: 'Dev', hourlyRate: 100 }]),
+    existingTeamPool: [],
+    decisions: { pa: 'add', pb: 'add' },
+    conflicts: {},
+    settingsDecision: 'keep',
+    teamPoolDecision: 'merge',
+    mode: 'local',
+    duplicatesDropped: 0,
+    ...over,
+  };
+}
+
+function StatefulHost({ initial }: { initial: MergePreview }) {
+  const [preview, setPreview] = useState(initial);
+  return (
+    <ImportPreviewSection
+      preview={preview}
+      isApplying={false}
+      onDecision={(id, d) => setPreview((p) => ({ ...p, decisions: { ...p.decisions, [id]: d } }))}
+      onSettingsDecision={(d) => setPreview((p) => ({ ...p, settingsDecision: d }))}
+      onTeamPoolDecision={(d) => setPreview((p) => ({ ...p, teamPoolDecision: d }))}
+      onApply={vi.fn()}
+      onCancel={vi.fn()}
+    />
+  );
+}
+
+const UNPRICED = /costed at \$0/;
+const KEEP_BOTH =
+  '2 roles in the imported projects have no rate in your labor rates, so they will be costed at $0: ' +
+  "Analyst, Tester. To use the file's own rates, choose Replace with imported. " +
+  'That also replaces your holidays, dashboard thresholds and discount rate.';
+
+function clickSettings(label: 'Keep current' | 'Replace with imported') {
+  const group = screen.getByRole('group', { name: 'Settings import decision' });
+  fireEvent.click(within(group).getByRole('button', { name: label }));
+}
+
+function clickProject(name: string, decision: 'Add' | 'Skip' | 'Replace') {
+  const group = screen.getByRole('group', { name: `Decision for ${name}` });
+  fireEvent.click(within(group).getByRole('button', { name: decision }));
+}
+
+describe('ImportPreviewSection — roles with no rate (v0.49.0)', () => {
+  it('[FAILS-TODAY] under Keep, names the roles that will cost $0 and offers Replace with imported', () => {
+    render(<StatefulHost initial={rolesPreview([{ role: 'Analyst', hourlyRate: 120 }])} />);
+    expect(screen.getByText(UNPRICED).textContent).toBe(KEEP_BOTH);
+  });
+
+  it("[FAILS-TODAY] switching Settings to Replace re-checks against the file's rates (singular)", () => {
+    render(<StatefulHost initial={rolesPreview([{ role: 'Analyst', hourlyRate: 120 }])} />);
+    clickSettings('Replace with imported');
+    expect(screen.getByText(UNPRICED).textContent).toBe(
+      "1 role in the imported projects has no rate in the file's labor rates, so it will be costed at $0: Tester.",
+    );
+  });
+
+  it("[FAILS-TODAY] disappears once every role is priced (the file's rates, after Replace)", () => {
+    render(
+      <StatefulHost
+        initial={rolesPreview([
+          { role: 'Analyst', hourlyRate: 120 },
+          { role: 'Tester', hourlyRate: 90 },
+        ])}
+      />,
+    );
+    // Present first, so the absence below is not vacuous.
+    expect(screen.getByText(UNPRICED).textContent).toBe(KEEP_BOTH);
+    clickSettings('Replace with imported');
+    expect(screen.queryByText(UNPRICED)).toBeNull();
+  });
+
+  it('[FAILS-TODAY] follows the per-project buttons: a skipped project stops counting', () => {
+    render(<StatefulHost initial={rolesPreview([{ role: 'Analyst', hourlyRate: 120 }])} />);
+    expect(screen.getByText(UNPRICED).textContent).toBe(KEEP_BOTH);
+    clickProject('Alpha Project', 'Skip');
+    // Only Beta's Tester is left, and the file's rates do not price Tester, so
+    // the remedy is not offered.
+    expect(screen.getByText(UNPRICED).textContent).toBe(
+      '1 role in the imported projects has no rate in your labor rates, so it will be costed at $0: Tester.',
+    );
+    clickProject('Beta Project', 'Skip');
+    expect(screen.queryByText(UNPRICED)).toBeNull();
+  });
+
+  it('[FAILS-TODAY] says it cannot check when the current labor rates could not be read', () => {
+    render(
+      <StatefulHost
+        initial={rolesPreview([{ role: 'Analyst', hourlyRate: 120 }], { existingSettings: null })}
+      />,
+    );
+    expect(screen.getByText(/cannot check/).textContent).toBe(
+      'Your current labor rates could not be read, so this preview cannot check which imported roles have a rate.',
+    );
+    expect(screen.queryByText(UNPRICED)).toBeNull();
+  });
+});
+
+describe('ImportPreviewSection — settings selected in an empty workspace (v0.49.0)', () => {
+  const NOTE = /no projects or team members yet/;
+
+  it('[FAILS-TODAY] explains the Replace default while it stands, and hides when Keep is chosen', () => {
+    render(
+      <StatefulHost
+        initial={makePreview({
+          settingsDecision: 'replace',
+          existingProjects: [],
+          existingTeamPool: [],
+          mode: 'local',
+        })}
+      />,
+    );
+    expect(screen.getByText(NOTE).textContent).toBe(
+      "Your workspace has no projects or team members yet, so the file's settings are selected.",
+    );
+    clickSettings('Keep current');
+    expect(screen.queryByText(NOTE)).toBeNull();
+    // Accepted: choosing Replace again brings the explanation back.
+    clickSettings('Replace with imported');
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+  });
+
+  it('[FALSIFY-AFTER] is not shown for Replace in a workspace that has a project', () => {
+    // Refuses a note keyed on the Settings choice alone. Absence is evidence only
+    // beside the test above, which shows the same note present.
+    render(
+      <StatefulHost
+        initial={makePreview({
+          settingsDecision: 'replace',
+          existingProjects: [makeProject({ id: 'local', name: 'Local Project' })],
+          existingTeamPool: [],
+          mode: 'local',
+        })}
+      />,
+    );
+    expect(screen.queryByText(NOTE)).toBeNull();
   });
 });
 
