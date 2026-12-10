@@ -10,13 +10,18 @@ import {
   mergeTeamPool,
   buildBannerText,
   applyImportMerge,
+  findUnpricedRoles,
+  describeUnpricedRoles,
   type MergePreview,
   type ImportDecision,
+  type SettingsDecision,
+  type TeamPoolDecision,
 } from '../importUtils';
+import { getHourlyRate } from '@/lib/calc/costs';
 import { createLocalStorageRepository } from '@/lib/storage/localStorage';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { appendToChangeLog } from '@/lib/storage/fingerprint';
-import type { AppState, Project, PoolMember, Settings } from '@/types/domain';
+import type { AppState, Project, PoolMember, Settings, LaborRate } from '@/types/domain';
 import type { Repository } from '@/lib/storage/repository';
 
 // applyImportMerge now takes the repository as an ARGUMENT rather than reaching
@@ -187,21 +192,445 @@ describe('buildMergePreview', () => {
     projects[8] = makeProject({ id: 'p2', name: 'dupe of p2' });
 
     const state = makeAppState(projects);
-    const preview = buildMergePreview(state, [], 'local');
+    const preview = buildMergePreview(state, [], 'local', makeSettings(), []);
 
     expect(preview.incomingState.projects).toHaveLength(8);
     expect(preview.duplicatesDropped).toBe(2);
     expect(Object.keys(preview.decisions)).toHaveLength(8);
   });
 
-  it('settings default is keep', () => {
-    const preview = buildMergePreview(makeAppState([]), [], 'local');
+  it('teamPool default is merge', () => {
+    const preview = buildMergePreview(makeAppState([]), [], 'local', makeSettings(), []);
+    expect(preview.teamPoolDecision).toBe('merge');
+  });
+
+  // ── v0.49.0 (R3): Settings defaults to Replace ONLY in an empty local workspace ──
+  //
+  // ⚠️ This used to be one test, "settings default is keep", called with no
+  // projects in local mode. That call IS the empty-workspace case below, so its
+  // old assertion is now wrong rather than stale. It is kept as the archived-
+  // project case, which is where "keep" still holds.
+
+  it('[REGRESSION] settings default is keep when the workspace holds a project, even an archived one', () => {
+    const archived = makeProject({ id: 'old', name: 'Old', archived: true });
+    const preview = buildMergePreview(makeAppState([]), [archived], 'local', makeSettings(), []);
     expect(preview.settingsDecision).toBe('keep');
   });
 
-  it('teamPool default is merge', () => {
-    const preview = buildMergePreview(makeAppState([]), [], 'local');
-    expect(preview.teamPoolDecision).toBe('merge');
+  it('[FAILS-TODAY] settings default is replace in local mode with no projects and an empty team pool', () => {
+    const preview = buildMergePreview(makeAppState([]), [], 'local', makeSettings(), []);
+    expect(preview.settingsDecision).toBe('replace');
+  });
+
+  it('[REGRESSION] settings default is keep when the team pool has a member, even with no projects', () => {
+    const pool: PoolMember[] = [{ id: 'm1', name: 'Kept Member', role: 'Dev' }];
+    const preview = buildMergePreview(makeAppState([]), [], 'local', makeSettings(), pool);
+    expect(preview.settingsDecision).toBe('keep');
+  });
+
+  it('[REGRESSION] settings default is keep in cloud mode, even with no projects and no team pool', () => {
+    // Cloud is excluded on purpose: existingProjects can be empty there only
+    // because Firestore has not loaded yet, and the default is computed once.
+    const preview = buildMergePreview(makeAppState([]), [], 'cloud', makeSettings(), []);
+    expect(preview.settingsDecision).toBe('keep');
+  });
+
+  it('[REGRESSION] settings default is keep when the team pool could not be read', () => {
+    const preview = buildMergePreview(makeAppState([]), [], 'local', makeSettings(), null);
+    expect(preview.settingsDecision).toBe('keep');
+  });
+
+  it('[REGRESSION] settings default is keep when the current settings could not be read', () => {
+    const preview = buildMergePreview(makeAppState([]), [], 'local', null, []);
+    expect(preview.settingsDecision).toBe('keep');
+  });
+
+  it('[FALSIFY-AFTER] carries the current settings and team pool read at parse time', () => {
+    const settings = makeSettings();
+    const pool: PoolMember[] = [{ id: 'm1', name: 'Kept Member', role: 'Dev' }];
+    const preview = buildMergePreview(makeAppState([]), [], 'local', settings, pool);
+    expect(preview.existingSettings).toBe(settings);
+    expect(preview.existingTeamPool).toBe(pool);
+  });
+});
+
+// ── findUnpricedRoles / describeUnpricedRoles (v0.49.0, R2) ───────────────
+//
+// ⚠️ THE RULE MUST AGREE WITH THE NUMBER THE GRID WILL SHOW. A role is unpriced
+// when `getHourlyRate` would fall back to $0 for it: an EXACT match against the
+// effective labor rates, never case- or whitespace-normalised. See the
+// agreement test below, which checks the rule against `getHourlyRate` itself.
+
+function rates(...entries: Array<[string, number]>): LaborRate[] {
+  return entries.map(([role, hourlyRate]) => ({ role, hourlyRate }));
+}
+
+function withRates(laborRates: LaborRate[]): Settings {
+  return { ...makeSettings(), laborRates };
+}
+
+function assignedTo(...poolMemberIds: string[]) {
+  return poolMemberIds.map((poolMemberId, i) => ({ id: `as_${poolMemberId}_${i}`, poolMemberId }));
+}
+
+function projectAssigning(id: string, poolMemberIds: string[]): Project {
+  const base = makeProject({ id, name: `Project ${id}` });
+  return {
+    ...base,
+    reforecasts: [{ ...base.reforecasts[0], assignments: assignedTo(...poolMemberIds) }],
+  };
+}
+
+interface RolePreviewOpts {
+  projects: Project[];
+  decisions?: Record<string, ImportDecision>;
+  incomingRates: LaborRate[];
+  incomingPool: PoolMember[];
+  existingSettings: Settings | null;
+  existingTeamPool: PoolMember[] | null;
+  settingsDecision: SettingsDecision;
+  teamPoolDecision: TeamPoolDecision;
+}
+
+function rolePreview(o: RolePreviewOpts): MergePreview {
+  const decisions =
+    o.decisions ?? Object.fromEntries(o.projects.map((p) => [p.id, 'add' as ImportDecision]));
+  return {
+    incomingState: {
+      ...makeAppState(o.projects, o.incomingPool),
+      settings: withRates(o.incomingRates),
+    },
+    existingProjects: [],
+    existingSettings: o.existingSettings,
+    existingTeamPool: o.existingTeamPool,
+    decisions,
+    conflicts: {},
+    settingsDecision: o.settingsDecision,
+    teamPoolDecision: o.teamPoolDecision,
+    mode: 'local',
+    duplicatesDropped: 0,
+  };
+}
+
+/**
+ * The matrix fixture. All six Settings × Team Pool cells give a DIFFERENT
+ * answer, so a build that ignores either decision fails at least one cell.
+ *   existing rates {Dev}           the file's rates {Analyst}
+ *   existing pool  m1 Dev, m4 Lead  incoming pool  m1 Analyst (id clash), m3 Tester
+ *   one project assigning m1, m3, m4
+ */
+function matrix(settingsDecision: SettingsDecision, teamPoolDecision: TeamPoolDecision): MergePreview {
+  return rolePreview({
+    projects: [projectAssigning('px', ['m1', 'm3', 'm4'])],
+    incomingRates: rates(['Analyst', 120]),
+    incomingPool: [
+      { id: 'm1', name: 'Imported One', role: 'Analyst' },
+      { id: 'm3', name: 'Imported Three', role: 'Tester' },
+    ],
+    existingSettings: withRates(rates(['Dev', 100])),
+    existingTeamPool: [
+      { id: 'm1', name: 'Local One', role: 'Dev' },
+      { id: 'm4', name: 'Local Four', role: 'Lead' },
+    ],
+    settingsDecision,
+    teamPoolDecision,
+  });
+}
+
+function rolesOf(preview: MergePreview): string[] {
+  const check = findUnpricedRoles(preview);
+  expect(check.status, 'the check must be able to run on this fixture').toBe('ok');
+  return check.status === 'ok' ? check.roles : [];
+}
+
+describe('findUnpricedRoles', () => {
+  it('[FALSIFY-AFTER] Settings keep, Team Pool keep: existing rates over the existing pool', () => {
+    expect(rolesOf(matrix('keep', 'keep'))).toEqual(['Lead']);
+  });
+
+  it('[FALSIFY-AFTER] Settings keep, Team Pool merge: the merged pool adds the incoming-only member', () => {
+    expect(rolesOf(matrix('keep', 'merge'))).toEqual(['Lead', 'Tester']);
+  });
+
+  it('[FALSIFY-AFTER] Settings keep, Team Pool replace: existing rates over the incoming pool', () => {
+    expect(rolesOf(matrix('keep', 'replace'))).toEqual(['Analyst', 'Tester']);
+  });
+
+  it("[FALSIFY-AFTER] Settings replace, Team Pool keep: the file's rates over the existing pool", () => {
+    expect(rolesOf(matrix('replace', 'keep'))).toEqual(['Dev', 'Lead']);
+  });
+
+  it("[FALSIFY-AFTER] Settings replace, Team Pool merge: the file's rates over the merged pool", () => {
+    expect(rolesOf(matrix('replace', 'merge'))).toEqual(['Dev', 'Lead', 'Tester']);
+  });
+
+  it("[FALSIFY-AFTER] Settings replace, Team Pool replace: the file's rates over the file's pool", () => {
+    expect(rolesOf(matrix('replace', 'replace'))).toEqual(['Tester']);
+  });
+
+  it('[FALSIFY-AFTER] a skipped project does not count; the same project set to add does', () => {
+    const base: RolePreviewOpts = {
+      projects: [projectAssigning('pa', ['x1']), projectAssigning('pb', ['x2'])],
+      incomingRates: [],
+      incomingPool: [
+        { id: 'x1', name: 'X One', role: 'Dev' },
+        { id: 'x2', name: 'X Two', role: 'Lead' },
+      ],
+      existingSettings: withRates(rates(['Dev', 100])),
+      existingTeamPool: [],
+      settingsDecision: 'keep',
+      teamPoolDecision: 'replace',
+    };
+    expect(rolesOf(rolePreview({ ...base, decisions: { pa: 'add', pb: 'skip' } }))).toEqual([]);
+    expect(rolesOf(rolePreview({ ...base, decisions: { pa: 'add', pb: 'add' } }))).toEqual(['Lead']);
+  });
+
+  it('[FALSIFY-AFTER] both an add project and a replace project are counted', () => {
+    const preview = rolePreview({
+      projects: [projectAssigning('pa', ['x2']), projectAssigning('pr', ['x3'])],
+      decisions: { pa: 'add', pr: 'replace' },
+      incomingRates: [],
+      incomingPool: [
+        { id: 'x2', name: 'X Two', role: 'Lead' },
+        { id: 'x3', name: 'X Three', role: 'Tester' },
+      ],
+      existingSettings: withRates(rates(['Dev', 100])),
+      existingTeamPool: [],
+      settingsDecision: 'keep',
+      teamPoolDecision: 'replace',
+    });
+    expect(rolesOf(preview)).toEqual(['Lead', 'Tester']);
+  });
+
+  it("[FALSIFY-AFTER] merge, id clash: the EXISTING member's role is the one priced, as apply does", () => {
+    // m1 is Dev locally and Analyst in the file. Merge keeps the local member,
+    // so under the file's rates {Analyst} it is Dev that has no rate.
+    const preview = rolePreview({
+      projects: [projectAssigning('px', ['m1'])],
+      incomingRates: rates(['Analyst', 120]),
+      incomingPool: [{ id: 'm1', name: 'Imported One', role: 'Analyst' }],
+      existingSettings: withRates(rates(['Dev', 100])),
+      existingTeamPool: [{ id: 'm1', name: 'Local One', role: 'Dev' }],
+      settingsDecision: 'replace',
+      teamPoolDecision: 'merge',
+    });
+    expect(rolesOf(preview)).toEqual(['Dev']);
+  });
+
+  it('[FALSIFY-AFTER] a member missing from the effective pool is left out, not counted as role ""', () => {
+    const base: RolePreviewOpts = {
+      projects: [projectAssigning('px', ['m3'])],
+      incomingRates: [],
+      incomingPool: [{ id: 'm3', name: 'Imported Three', role: 'Tester' }],
+      existingSettings: withRates(rates(['Dev', 100])),
+      existingTeamPool: [],
+      settingsDecision: 'keep',
+      teamPoolDecision: 'keep',
+    };
+    // Keep: m3 is not in the existing pool, so it resolves to "(Unknown)" with
+    // role '' in the grid. A different cause, a different remedy: not counted.
+    expect(rolesOf(rolePreview(base))).toEqual([]);
+    // Positive control: once m3 resolves, its role is counted.
+    expect(rolesOf(rolePreview({ ...base, teamPoolDecision: 'replace' }))).toEqual(['Tester']);
+  });
+
+  it('[FALSIFY-AFTER] a role that differs from a rate only in case IS unpriced', () => {
+    const preview = rolePreview({
+      projects: [projectAssigning('px', ['c1'])],
+      incomingRates: [],
+      incomingPool: [{ id: 'c1', name: 'Case Member', role: 'it' }],
+      existingSettings: withRates(rates(['IT', 90])),
+      existingTeamPool: [],
+      settingsDecision: 'keep',
+      teamPoolDecision: 'replace',
+    });
+    expect(rolesOf(preview)).toEqual(['it']);
+  });
+
+  it('[FALSIFY-AFTER] roles are de-duplicated across projects and across every reforecast, then sorted', () => {
+    const p1 = projectAssigning('p1', ['x2']);
+    const secondRf = {
+      ...p1.reforecasts[0],
+      id: 'rf2',
+      name: 'Older',
+      assignments: assignedTo('x2', 'x3'),
+    };
+    const preview = rolePreview({
+      projects: [
+        { ...p1, reforecasts: [p1.reforecasts[0], secondRf] },
+        projectAssigning('p2', ['x2']),
+      ],
+      incomingRates: [],
+      incomingPool: [
+        { id: 'x2', name: 'X Two', role: 'Lead' },
+        { id: 'x3', name: 'X Three', role: 'Tester' },
+      ],
+      existingSettings: withRates(rates(['Dev', 100])),
+      existingTeamPool: [],
+      settingsDecision: 'keep',
+      teamPoolDecision: 'replace',
+    });
+    // x3 appears only in the NON-active reforecast, and is still counted.
+    expect(rolesOf(preview)).toEqual(['Lead', 'Tester']);
+  });
+
+  it('[FALSIFY-AFTER] a $0/hour rate counts as priced: the role has an entry', () => {
+    const preview = rolePreview({
+      projects: [projectAssigning('px', ['x1'])],
+      incomingRates: [],
+      incomingPool: [{ id: 'x1', name: 'X One', role: 'Infrastructure' }],
+      existingSettings: withRates(rates(['Infrastructure', 0])),
+      existingTeamPool: [],
+      settingsDecision: 'keep',
+      teamPoolDecision: 'replace',
+    });
+    expect(rolesOf(preview)).toEqual([]);
+  });
+
+  it('[FALSIFY-AFTER] agrees with getHourlyRate: a role is reported exactly when the engine falls back to $0', () => {
+    const settings = withRates(rates(['Dev', 100], ['Zero', 0]));
+    const pool: PoolMember[] = [
+      { id: 'd1', name: 'D One', role: 'Dev' },
+      { id: 'd2', name: 'D Two', role: 'dev' },
+      { id: 'd3', name: 'D Three', role: 'Lead' },
+      { id: 'd4', name: 'D Four', role: 'Zero' },
+    ];
+    const preview = rolePreview({
+      projects: [projectAssigning('px', ['d1', 'd2', 'd3', 'd4'])],
+      incomingRates: [],
+      incomingPool: pool,
+      existingSettings: settings,
+      existingTeamPool: [],
+      settingsDecision: 'keep',
+      teamPoolDecision: 'replace',
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const engineFallsBack = pool
+        .map((m) => m.role)
+        .filter((role) => {
+          warn.mockClear();
+          getHourlyRate(role, settings);
+          return warn.mock.calls.length > 0;
+        });
+      expect(new Set(rolesOf(preview))).toEqual(new Set(engineFallsBack));
+      expect(engineFallsBack.sort()).toEqual(['Lead', 'dev']);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[FALSIFY-AFTER] cannot check when Settings is keep and the current settings could not be read', () => {
+    expect(findUnpricedRoles({ ...matrix('keep', 'replace'), existingSettings: null })).toEqual({
+      status: 'unknown',
+      missing: 'settings',
+    });
+    // Under Replace the current settings are not needed, so the check runs.
+    expect(findUnpricedRoles({ ...matrix('replace', 'replace'), existingSettings: null })).toEqual({
+      status: 'ok',
+      roles: ['Tester'],
+    });
+  });
+
+  it('[FALSIFY-AFTER] cannot check when Team Pool is keep or merge and the current pool could not be read', () => {
+    for (const d of ['keep', 'merge'] as TeamPoolDecision[]) {
+      expect(findUnpricedRoles({ ...matrix('keep', d), existingTeamPool: null }), d).toEqual({
+        status: 'unknown',
+        missing: 'teamPool',
+      });
+    }
+    expect(findUnpricedRoles({ ...matrix('keep', 'replace'), existingTeamPool: null })).toEqual({
+      status: 'ok',
+      roles: ['Analyst', 'Tester'],
+    });
+  });
+});
+
+describe('describeUnpricedRoles', () => {
+  // Every copy assertion is an exact string. v0.38.0 shipped a number-agreement
+  // slip that a toContain assertion stopped short of.
+
+  /** n distinct unpriced roles under Settings keep; the file's rates price `filePrices` of them. */
+  function copyPreview(
+    roleNames: string[],
+    settingsDecision: SettingsDecision,
+    filePrices: string[] = roleNames,
+  ): MergePreview {
+    return rolePreview({
+      projects: [projectAssigning('px', roleNames.map((_, i) => `r${i}`))],
+      incomingRates: filePrices.map((role) => ({ role, hourlyRate: 50 })),
+      incomingPool: roleNames.map((role, i) => ({ id: `r${i}`, name: `Member ${i}`, role })),
+      existingSettings: withRates(rates(['Dev', 100])),
+      existingTeamPool: [],
+      settingsDecision,
+      teamPoolDecision: 'replace',
+    });
+  }
+
+  it('[FALSIFY-AFTER] Keep, plural: effect, remedy, and what the remedy also replaces', () => {
+    expect(describeUnpricedRoles(copyPreview(['Alpha', 'Beta', 'Gamma'], 'keep'))).toBe(
+      '3 roles in the imported projects have no rate in your labor rates, so they will be costed at $0: ' +
+        "Alpha, Beta, Gamma. To use the file's own rates, choose Replace with imported. " +
+        'That also replaces your holidays, dashboard thresholds and discount rate.',
+    );
+  });
+
+  it('[FALSIFY-AFTER] Keep, singular', () => {
+    expect(describeUnpricedRoles(copyPreview(['Alpha'], 'keep'))).toBe(
+      '1 role in the imported projects has no rate in your labor rates, so it will be costed at $0: ' +
+        "Alpha. To use the file's own rates, choose Replace with imported. " +
+        'That also replaces your holidays, dashboard thresholds and discount rate.',
+    );
+  });
+
+  it("[FALSIFY-AFTER] Replace, plural: the file's labor rates, and no remedy", () => {
+    expect(describeUnpricedRoles(copyPreview(['Alpha', 'Beta'], 'replace', []))).toBe(
+      "2 roles in the imported projects have no rate in the file's labor rates, so they will be costed at $0: Alpha, Beta.",
+    );
+  });
+
+  it('[FALSIFY-AFTER] Replace, singular', () => {
+    expect(describeUnpricedRoles(copyPreview(['Alpha'], 'replace', []))).toBe(
+      "1 role in the imported projects has no rate in the file's labor rates, so it will be costed at $0: Alpha.",
+    );
+  });
+
+  it('[FALSIFY-AFTER] lists at most five names, then "and N more"', () => {
+    const names = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8'];
+    expect(describeUnpricedRoles(copyPreview(names, 'replace', []))).toBe(
+      "8 roles in the imported projects have no rate in the file's labor rates, so they will be costed at $0: " +
+        'R1, R2, R3, R4, R5 and 3 more.',
+    );
+  });
+
+  it("[FALSIFY-AFTER] Keep: no remedy when the file's own rates would not price any of them", () => {
+    expect(describeUnpricedRoles(copyPreview(['Alpha', 'Beta'], 'keep', []))).toBe(
+      '2 roles in the imported projects have no rate in your labor rates, so they will be costed at $0: Alpha, Beta.',
+    );
+  });
+
+  it('[FALSIFY-AFTER] cannot check: the current labor rates could not be read', () => {
+    expect(
+      describeUnpricedRoles({ ...copyPreview(['Alpha'], 'keep'), existingSettings: null }),
+    ).toBe(
+      'Your current labor rates could not be read, so this preview cannot check which imported roles have a rate.',
+    );
+  });
+
+  it('[FALSIFY-AFTER] cannot check: the current team pool could not be read', () => {
+    expect(
+      describeUnpricedRoles({
+        ...copyPreview(['Alpha'], 'keep'),
+        teamPoolDecision: 'merge',
+        existingTeamPool: null,
+      }),
+    ).toBe(
+      'Your current team pool could not be read, so this preview cannot check which imported roles have a rate.',
+    );
+  });
+
+  it('[FALSIFY-AFTER] nothing to say when every role is priced', () => {
+    expect(describeUnpricedRoles(copyPreview(['Dev'], 'keep'))).toBeNull();
   });
 });
 
@@ -276,6 +705,8 @@ function makePreview(
   return {
     incomingState: makeAppState(projects, opts.incomingState?.teamPool ?? []),
     existingProjects: opts.existingProjects ?? [],
+    existingSettings: opts.existingSettings === undefined ? makeSettings() : opts.existingSettings,
+    existingTeamPool: opts.existingTeamPool === undefined ? [] : opts.existingTeamPool,
     decisions,
     conflicts: opts.conflicts ?? {},
     settingsDecision: opts.settingsDecision ?? 'keep',

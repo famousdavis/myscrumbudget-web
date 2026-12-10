@@ -392,6 +392,92 @@ describe('useImportState', () => {
     }
   });
 
+  // ── v0.49.0: the current settings and team pool are read when the file is parsed ──
+  //
+  // They feed the unpriced-roles check (R2) and the empty-workspace default (R3).
+  // ⚠️ A failed read must never block an import that works today: before
+  // v0.49.0 the import never read settings at all, and read the pool only at
+  // apply. A failure becomes null on the preview, and R3 then defaults to Keep.
+
+  async function pickFile() {
+    const hook = setupHook();
+    const file = makeFile(validAppStateJson({ projects: [makeProject({ id: 'p_new', name: 'Net New' })] }));
+    await act(async () => {
+      await hook.result.current.handleFileChange(makeChangeEvent(file));
+    });
+    const { phase } = hook.result.current;
+    if (phase.phase !== 'preview') throw new Error(`expected preview, got ${phase.phase}`);
+    return { preview: phase.preview, fileError: hook.result.current.fileError };
+  }
+
+  const STORED_SETTINGS = {
+    discountRateAnnual: 0.04,
+    laborRates: [{ role: 'Local Role', hourlyRate: 80 }],
+    holidays: [],
+    trafficLightThresholds: { amberPercent: 5, redPercent: 15, violetPercent: 20 },
+  };
+  const STORED_POOL = [{ id: 'lm1', name: 'Local Member', role: 'Local Role' }];
+
+  it('[FALSIFY-AFTER] carries the stored settings and team pool on the preview', async () => {
+    localStorage.setItem('msb:settings', JSON.stringify(STORED_SETTINGS));
+    localStorage.setItem('msb:teamPool', JSON.stringify(STORED_POOL));
+    const { preview } = await pickFile();
+    expect(preview.existingSettings).toEqual(STORED_SETTINGS);
+    expect(preview.existingTeamPool).toEqual(STORED_POOL);
+  });
+
+  it('[FAILS-TODAY] fresh storage: Settings defaults to Replace with imported', async () => {
+    const { preview } = await pickFile();
+    expect(preview.settingsDecision).toBe('replace');
+  });
+
+  it('[REGRESSION] a stored team member keeps the Settings default at Keep', async () => {
+    localStorage.setItem('msb:teamPool', JSON.stringify(STORED_POOL));
+    const { preview } = await pickFile();
+    expect(preview.settingsDecision).toBe('keep');
+  });
+
+  it('[REGRESSION] unreadable stored settings do not block the preview, and Settings stays at Keep', async () => {
+    localStorage.setItem('msb:settings', '{not json');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { preview, fileError } = await pickFile();
+      expect(fileError).toBeNull();
+      expect(preview.settingsDecision).toBe('keep');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[REGRESSION] an unreadable stored team pool does not block the preview, and Settings stays at Keep', async () => {
+    localStorage.setItem('msb:teamPool', '{not json');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { preview, fileError } = await pickFile();
+      expect(fileError).toBeNull();
+      expect(preview.settingsDecision).toBe('keep');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[FALSIFY-AFTER] a failed read is null on the preview and logs the error name only', async () => {
+    const canary = '{not json CANARY-PAYLOAD';
+    localStorage.setItem('msb:teamPool', canary);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { preview } = await pickFile();
+      expect(preview.existingTeamPool).toBeNull();
+      expect(preview.existingSettings).not.toBeNull();
+      const logged = warn.mock.calls.map((args) => args.map(String).join(' ')).join('\n');
+      expect(logged).toContain('StorageIntegrityError');
+      expect(logged).not.toContain('CANARY-PAYLOAD');
+      expect(logged).not.toContain('could not be read (');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('fileError cleared on new file pick', async () => {
     const { result } = setupHook();
     // First trigger an error

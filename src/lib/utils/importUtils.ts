@@ -2,7 +2,7 @@
 // Licensed under the GNU General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
-import type { AppState, Project, PoolMember, ProjectPrefPatch } from '@/types/domain';
+import type { AppState, Project, PoolMember, ProjectPrefPatch, Settings, LaborRate } from '@/types/domain';
 import type { StorageMode } from '@/lib/storage/storageMode';
 import type { Repository } from '@/lib/storage/repository';
 import { generateId } from '@/lib/utils/id';
@@ -28,6 +28,18 @@ export interface ConflictReason {
 export interface MergePreview {
   incomingState: AppState;       // de-duped; first occurrence of each ID kept
   existingProjects: Project[];   // Layer 1 snapshot — frozen at parse time
+  /**
+   * The importer's current settings and team pool, read beside the Layer 1
+   * project snapshot when the file is parsed (v0.49.0). They feed the
+   * unpriced-roles notice and the empty-workspace Settings default.
+   *
+   * ⚠️ `null` means "could not be read", NEVER "empty". A failed read must not
+   * block an import that works today (before v0.49.0 the import never read the
+   * settings at all), and it must not look like "every role has a rate" either:
+   * see findUnpricedRoles' `unknown` result. `applyImportMerge` ignores both.
+   */
+  existingSettings: Settings | null;
+  existingTeamPool: PoolMember[] | null;
   decisions: Record<string, ImportDecision>;
   conflicts: Record<string, ConflictReason>;
   settingsDecision: SettingsDecision;
@@ -137,6 +149,8 @@ export function buildMergePreview(
   incomingState: AppState,
   existingProjects: Project[],
   mode: StorageMode,
+  existingSettings: Settings | null,
+  existingTeamPool: PoolMember[] | null,
 ): MergePreview {
   const seenIds = new Set<string>();
   const dedupedProjects: Project[] = [];
@@ -153,16 +167,195 @@ export function buildMergePreview(
 
   const { decisions, conflicts } = detectConflicts(deduped.projects, existingProjects);
 
+  const existing = { mode, existingProjects, existingSettings, existingTeamPool };
+
   return {
     incomingState: deduped,
     existingProjects,
+    existingSettings,
+    existingTeamPool,
     decisions,
     conflicts,
-    settingsDecision: 'keep',
+    // v0.49.0 (R3): in an empty local workspace there is nothing of the user's
+    // to keep, and the file's settings are what price its projects. Everywhere
+    // else Keep stays the default. 'replace' for a PROJECT is still never a
+    // default; this is the Settings choice only.
+    settingsDecision: isEmptyLocalWorkspace(existing) ? 'replace' : 'keep',
     teamPoolDecision: 'merge',
     mode,
     duplicatesDropped,
   };
+}
+
+/**
+ * True when the workspace holds nothing of the user's: local mode, no projects
+ * (an archived one counts), and an empty team pool, with both reads succeeded.
+ * A fresh private browser window is exactly this.
+ *
+ * ⚠️ EACH CONDITION IS LOAD-BEARING.
+ *   - LOCAL ONLY: in cloud mode `existingProjects` can be empty only because
+ *     Firestore has not loaded yet (see the hydration hint in
+ *     ImportPreviewSection). The default is computed once, at parse time, so a
+ *     Replace default there would survive the load and overwrite a real user's
+ *     settings.
+ *   - AN EMPTY TEAM POOL: someone who deleted every project but kept a
+ *     customised workspace is not defaulted into overwriting it.
+ *   - BOTH READS SUCCEEDED: never default into overwriting a key that could not
+ *     be inspected.
+ */
+export function isEmptyLocalWorkspace(
+  w: Pick<MergePreview, 'mode' | 'existingProjects' | 'existingSettings' | 'existingTeamPool'>,
+): boolean {
+  return (
+    w.mode === 'local' &&
+    w.existingProjects.length === 0 &&
+    w.existingSettings !== null &&
+    w.existingTeamPool !== null &&
+    w.existingTeamPool.length === 0
+  );
+}
+
+/** The muted line under Settings while the empty-workspace default stands (R3). */
+export function describeSettingsDefault(
+  preview: Pick<
+    MergePreview,
+    'settingsDecision' | 'mode' | 'existingProjects' | 'existingSettings' | 'existingTeamPool'
+  >,
+): string | null {
+  if (preview.settingsDecision !== 'replace' || !isEmptyLocalWorkspace(preview)) return null;
+  return "Your workspace has no projects or team members yet, so the file's settings are selected.";
+}
+
+// ── Roles the import would leave with no rate (v0.49.0, R2) ──────────────
+
+type UnpricedRolesInput = Pick<
+  MergePreview,
+  | 'incomingState'
+  | 'decisions'
+  | 'settingsDecision'
+  | 'teamPoolDecision'
+  | 'existingSettings'
+  | 'existingTeamPool'
+>;
+
+export type UnpricedRolesCheck =
+  | { status: 'ok'; roles: string[] }
+  | { status: 'unknown'; missing: 'settings' | 'teamPool' };
+
+/** How many role names the notice lists before "and N more". */
+export const UNPRICED_ROLES_LISTED = 5;
+
+/** The labor rates the imported projects will be priced with, as apply leaves them. */
+function effectiveLaborRates(p: UnpricedRolesInput): LaborRate[] | null {
+  if (p.settingsDecision === 'replace') return p.incomingState.settings.laborRates;
+  return p.existingSettings === null ? null : p.existingSettings.laborRates;
+}
+
+/** The team pool the imported assignments will resolve against, as apply leaves it. */
+function effectiveTeamPool(p: UnpricedRolesInput): PoolMember[] | null {
+  const incoming = p.incomingState.teamPool;
+  if (p.teamPoolDecision === 'replace') return incoming;
+  if (p.existingTeamPool === null) return null;
+  return p.teamPoolDecision === 'merge' ? mergeTeamPool(p.existingTeamPool, incoming) : p.existingTeamPool;
+}
+
+/** Add the role of every resolved assignment in every reforecast of `project`. */
+function collectProjectRoles(project: Project, poolById: Map<string, PoolMember>, roles: Set<string>): void {
+  for (const reforecast of project.reforecasts) {
+    for (const assignment of reforecast.assignments ?? []) {
+      // An assignment whose member is not in the pool resolves to "(Unknown)"
+      // with role '' in the grid. That is a different cause with a different
+      // remedy, so it is left out here; '' is never listed as a role name.
+      const role = poolById.get(assignment.poolMemberId)?.role;
+      if (role) roles.add(role);
+    }
+  }
+}
+
+/**
+ * The roles the import, as currently chosen, would leave with no labor rate,
+ * so that every allocation of theirs costs $0.
+ *
+ * Counts the projects marked add or replace (skipped ones change nothing), all
+ * of their reforecasts, against the EFFECTIVE pool (keep → current, merge →
+ * mergeTeamPool exactly as apply does, so the current member wins an id clash,
+ * replace → the file's) and the EFFECTIVE labor rates (keep → current, replace →
+ * the file's).
+ *
+ * ⚠️ THE MATCH IS EXACT, AS IN getHourlyRate (`r.role === role`). Do not
+ * normalise case or whitespace: the notice must agree with the number the grid
+ * will show, and "it" has no rate in a table that only says "IT". A $0/hour rate
+ * is an entry, so its role is priced.
+ *
+ * Returns `unknown` when an input the current choices need could not be read,
+ * so a failed read is never mistaken for "every role is priced".
+ *
+ * ⚠️ Known limit, recorded rather than handled: in cloud mode a project REPLACED
+ * onto an existing document that carries a published rate card is priced from
+ * that card until its owner next saves (the import never seeds one, v0.40.0), so
+ * there this can disagree with the grid. It is exact for every add, and for
+ * everything in local mode.
+ */
+export function findUnpricedRoles(p: UnpricedRolesInput): UnpricedRolesCheck {
+  const laborRates = effectiveLaborRates(p);
+  if (laborRates === null) return { status: 'unknown', missing: 'settings' };
+  const pool = effectiveTeamPool(p);
+  if (pool === null) return { status: 'unknown', missing: 'teamPool' };
+
+  const poolById = new Map(pool.map((m) => [m.id, m]));
+  const roles = new Set<string>();
+  for (const project of p.incomingState.projects) {
+    if ((p.decisions[project.id] ?? 'skip') === 'skip') continue;
+    collectProjectRoles(project, poolById, roles);
+  }
+
+  const unpriced = [...roles]
+    .filter((role) => !laborRates.some((r) => r.role === role))
+    .sort((a, b) => a.localeCompare(b));
+  return { status: 'ok', roles: unpriced };
+}
+
+function listRoles(roles: string[]): string {
+  if (roles.length <= UNPRICED_ROLES_LISTED) return roles.join(', ');
+  const shown = roles.slice(0, UNPRICED_ROLES_LISTED).join(', ');
+  return `${shown} and ${roles.length - UNPRICED_ROLES_LISTED} more`;
+}
+
+function describeEffect(roles: string[], ratesOwner: string): string {
+  // ⚠️ Agreement across the whole sentence: "1 role … has … it", "N roles … have … they".
+  const head =
+    roles.length === 1
+      ? `1 role in the imported projects has no rate in ${ratesOwner}, so it will be costed at $0`
+      : `${roles.length} roles in the imported projects have no rate in ${ratesOwner}, so they will be costed at $0`;
+  return `${head}: ${listRoles(roles)}.`;
+}
+
+/**
+ * The amber notice under Settings, or null when there is nothing to say.
+ *
+ * Under Keep the remedy is offered only when choosing Replace with imported would
+ * price at least one of the listed roles. If the file's own rate table lacks them
+ * too, the remedy would fix nothing, so only the effect is stated.
+ */
+export function describeUnpricedRoles(p: UnpricedRolesInput): string | null {
+  const check = findUnpricedRoles(p);
+  if (check.status === 'unknown') {
+    const what = check.missing === 'settings' ? 'labor rates' : 'team pool';
+    return `Your current ${what} could not be read, so this preview cannot check which imported roles have a rate.`;
+  }
+  const { roles } = check;
+  if (roles.length === 0) return null;
+  if (p.settingsDecision === 'replace') return describeEffect(roles, "the file's labor rates");
+
+  const effect = describeEffect(roles, 'your labor rates');
+  const ifReplaced = findUnpricedRoles({ ...p, settingsDecision: 'replace' });
+  const replaceHelps =
+    ifReplaced.status === 'ok' && roles.some((role) => !ifReplaced.roles.includes(role));
+  if (!replaceHelps) return effect;
+  return (
+    `${effect} To use the file's own rates, choose Replace with imported. ` +
+    'That also replaces your holidays, dashboard thresholds and discount rate.'
+  );
 }
 
 /**

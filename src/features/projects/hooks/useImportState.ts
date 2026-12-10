@@ -19,9 +19,25 @@ import {
   type SettingsDecision,
   type TeamPoolDecision,
 } from '@/lib/utils/importUtils';
-import type { AppState, Project } from '@/types/domain';
+import type { AppState, Project, Settings, PoolMember } from '@/types/domain';
 
 const MAX_IMPORT_SIZE = 10 * 1024 * 1024; // 10 MB
+
+/**
+ * A settled read, or null when it failed (v0.49.0).
+ *
+ * ⚠️ LOGS THE ERROR'S NAME ONLY. A storage error's message can carry a storage
+ * key and a description of what was found there, and a Firestore error can
+ * carry a document path; neither belongs in the console for a read that is
+ * only feeding a preview notice.
+ */
+function settledOrNull<T>(result: PromiseSettledResult<T>, what: string): T | null {
+  if (result.status === 'fulfilled') return result.value;
+  const reason: unknown = result.reason;
+  const name = reason instanceof Error ? reason.name : typeof reason;
+  console.warn(`[import] Could not read the current ${what} for the preview: ${name}`);
+  return null;
+}
 
 export interface UseImportStateReturn {
   phase: ImportPhase;
@@ -163,9 +179,29 @@ export function useImportState(
         return;
       }
 
+      // v0.49.0: the current settings and team pool, for the unpriced-roles
+      // notice and the empty-workspace Settings default.
+      // ⚠️ allSettled, NOT a rejection that blocks the import. Before v0.49.0
+      // the import never read the settings, and read the pool only at apply,
+      // so a damaged key there never stopped a preview; it must not start now.
+      // A failed read is null on the preview, which the notice reports as
+      // "cannot check" and which keeps the Settings default at Keep.
+      const [settingsRead, poolRead] = await Promise.allSettled([
+        repository.getSettings(),
+        repository.getTeamPool(),
+      ]);
+      const existingSettings: Settings | null = settledOrNull(settingsRead, 'settings');
+      const existingTeamPool: PoolMember[] | null = settledOrNull(poolRead, 'team pool');
+
       // No fast-path (pitfall #69): always show preview regardless of conflict
       // count and mode. Simplest and safest approach.
-      const preview = buildMergePreview(sanitized, existingProjects, mode);
+      const preview = buildMergePreview(
+        sanitized,
+        existingProjects,
+        mode,
+        existingSettings,
+        existingTeamPool,
+      );
       setPhase({ phase: 'preview', preview });
     },
     [resetFileInput, repository, mode],
