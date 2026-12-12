@@ -396,7 +396,9 @@ describe('WI-20 — an unreadable stored entry does not destroy the readable one
     const message = describeWriteError(new StorageIntegrityError(P, 'not valid JSON'), fallback);
 
     expect(message, 'the write helper must not swallow the integrity case').not.toBe(fallback);
-    expect(message, 'and must say the data is intact').toMatch(/intact/i);
+    // v0.49.1: was /intact/i. The message no longer calls the unreadable data
+    // intact (the app cannot know that); it says nothing was changed.
+    expect(message, 'and must say nothing was changed').toMatch(/nothing was changed/i);
     expect(
       message,
       'it must be the SAME sentence the read path gives — two wordings for one state is the defect',
@@ -419,8 +421,30 @@ describe('WI-20 — an unreadable stored entry does not destroy the readable one
 
     const message = describeStorageError(new StorageIntegrityError(P, 'not valid JSON'), fallback);
     expect(message, 'an integrity failure must not blame the connection').not.toBe(fallback);
-    expect(message, 'and must say the data is intact').toMatch(/intact/i);
+    // v0.49.1: was /intact/i; see [C4] above.
+    expect(message, 'and must say nothing was changed').toMatch(/nothing was changed/i);
     expect(message, 'and must not put a raw storage key in front of a user').not.toContain(P);
+  });
+
+  it('[FAILS-TODAY] the integrity message sends the user to the Help Center and promises no import (v0.49.1)', () => {
+    // Until v0.49.1 the last sentence was a promise that an import restores the
+    // data. Measured at v0.49.0: an import is blocked outright when the project
+    // list is unreadable, and cannot write an unreadable team pool under any
+    // choice. It is true for settings only under Replace with imported, which the
+    // import preview now says where it applies.
+    const fallback = 'Failed to load settings. Please check your connection.';
+    const message = describeStorageError(new StorageIntegrityError(S, 'not valid JSON'), fallback);
+    expect(message).toBe(
+      'Some of your stored data could not be read, so nothing was changed or deleted. ' +
+        'For help, see Help Center at the top of the page.',
+    );
+    expect(message, 'no promise that an import restores it').not.toContain('Importing a previous export');
+    expect(message, 'no diagnosis of the connection').not.toMatch(/connection/i);
+    expect(message, 'no storage key').not.toMatch(/msb:/);
+    expect(
+      describeWriteError(new StorageIntegrityError(T, 'not valid JSON'), fallback),
+      'the write path gives the same sentence',
+    ).toBe(message);
   });
 
   it('[CRITERION 6] an export whose file is short says so', () => {

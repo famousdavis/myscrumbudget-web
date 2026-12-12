@@ -478,6 +478,71 @@ describe('useImportState', () => {
     }
   });
 
+  /**
+   * v0.49.1 — Layer 1's message, and why each preview read failed.
+   *
+   * ⚠️ Layer 1 used to say "Please try again." for an unreadable stored list,
+   * where trying again cannot help. Only that case changes; a read that may
+   * succeed next time (a cloud read) keeps the old wording.
+   */
+  it('[FAILS-TODAY] Layer 1: an unreadable stored project list gives the integrity wording', async () => {
+    localStorage.setItem('msb:projects', '{not json');
+    const { result } = setupHook();
+    const file = makeFile(validAppStateJson({ projects: [makeProject()] }));
+    await act(async () => {
+      await result.current.handleFileChange(makeChangeEvent(file));
+    });
+    expect(result.current.fileError).toBe(
+      'Some of your stored data could not be read, so nothing was changed or deleted. ' +
+        'For help, see Help Center at the top of the page.',
+    );
+    expect(result.current.phase.phase).toBe('idle');
+  });
+
+  it('[REGRESSION] Layer 1: any other read failure keeps "Please try again."', async () => {
+    const spy = vi.spyOn(repo, 'getProjects').mockRejectedValueOnce(new Error('Network unavailable'));
+    const { result } = setupHook();
+    const file = makeFile(validAppStateJson({ projects: [makeProject()] }));
+    await act(async () => {
+      await result.current.handleFileChange(makeChangeEvent(file));
+    });
+    expect(result.current.fileError).toBe('Could not read existing projects. Please try again.');
+    spy.mockRestore();
+  });
+
+  it('[FALSIFY-AFTER] the preview records which reads failed because the stored data is unreadable', async () => {
+    localStorage.setItem('msb:settings', '{not json');
+    localStorage.setItem('msb:teamPool', '{"a":1}');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { preview } = await pickFile();
+      expect(preview.existingSettings).toBeNull();
+      expect(preview.existingTeamPool).toBeNull();
+      expect(preview.unreadable).toEqual({ settings: true, teamPool: true });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[FALSIFY-AFTER] a read that fails for any other reason is null but NOT unreadable', async () => {
+    // ⚠️ The case that must not invite Replace: a cloud read can fail and succeed
+    // a moment later, and the settings behind it are fine. The reason is carried,
+    // never inferred from a null.
+    const s = vi.spyOn(repo, 'getSettings').mockRejectedValueOnce(new Error('unavailable'));
+    const t = vi.spyOn(repo, 'getTeamPool').mockRejectedValueOnce(new Error('unavailable'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { preview } = await pickFile();
+      expect(preview.existingSettings).toBeNull();
+      expect(preview.existingTeamPool).toBeNull();
+      expect(preview.unreadable).toEqual({ settings: false, teamPool: false });
+    } finally {
+      warn.mockRestore();
+      s.mockRestore();
+      t.mockRestore();
+    }
+  });
+
   it('fileError cleared on new file pick', async () => {
     const { result } = setupHook();
     // First trigger an error

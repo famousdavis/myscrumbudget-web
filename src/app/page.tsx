@@ -36,6 +36,7 @@ import { HeadingRow } from '@/components/HeadingRow';
 import { WelcomePanel } from '@/features/projects/components/WelcomePanel';
 import { ToolbarIcon } from '@/components/icons/ToolbarIcon';
 import { TOOLBAR_ICON_PATHS } from '@/components/icons/toolbarIconPaths';
+import { HELP_CENTER_URL } from '@/lib/constants';
 
 /** The tile shown in place of a project the dashboard cannot render (v0.44.6). */
 function ProjectTileFailed({ name }: { name: string }) {
@@ -64,6 +65,7 @@ export default function DashboardPage() {
     exportProject,
     archiveProject,
     unarchiveProject,
+    unreadable,
   } = useProjects();
   const { settings } = useSettings();
   const { pool } = useTeamPool();
@@ -122,7 +124,7 @@ export default function DashboardPage() {
   // implementation which appended the ids it was not handed.
   const archivedProjects = projects.filter((p) => p.archived);
   const visibleProjects = showArchived ? projects : projects.filter((p) => !p.archived);
-  const emptyState = getDashboardEmptyState(projects.length, visibleProjects.length);
+  const emptyState = getDashboardEmptyState(projects.length, visibleProjects.length, unreadable);
 
   const importFileRef = useRef<HTMLInputElement>(null);
   const {
@@ -371,6 +373,27 @@ export default function DashboardPage() {
             <SkeletonProjectCard key={i} />
           ))}
         </div>
+      ) : emptyState === 'unreadable' ? (
+        // v0.49.1: the stored list exists but cannot be read. Not the Welcome
+        // panel (the user is not new) and not a connection toast (there is no
+        // connection to check in local mode). One line in the frame's empty slot,
+        // after the all-archived line below, with the navigation row's Help Center
+        // link markup: the spaces sit OUTSIDE both spans so the accessible name
+        // reads "Help Center (opens in a new tab)".
+        <p className="sf-below italic text-zinc-500 dark:text-zinc-400" data-sf="empty">
+          Your saved projects could not be read, so they are not shown. Nothing was changed or deleted.
+          For help, see the{' '}
+          <a
+            href={HELP_CENTER_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-blue-600 underline hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+          >
+            Help Center{' '}<span aria-hidden="true">↗</span>{' '}
+            <span className="sr-only">(opens in a new tab)</span>
+          </a>
+          .
+        </p>
       ) : emptyState === 'onboarding' ? (
         // `data-sf="empty"`: the Welcome panel stands in for the tile grid (contract §7, v0.46.0).
         <WelcomePanel ratesReviewed={ratesReviewed} poolCount={pool.length} />

@@ -76,15 +76,23 @@ export function isReforecastStale(
  * Separated from the component so the branching logic is unit-testable
  * without mounting the page or mocking its data hooks.
  *
+ * - 'unreadable'          → the stored project list exists but cannot be read
+ *                           (v0.49.1). Checked FIRST: the list is then empty,
+ *                           and an empty list must not read as a new user.
  * - 'onboarding'          → no projects at all (Getting Started checklist)
  * - 'no-visible-projects' → projects exist but all are filtered out (every
  *                           project archived while "Show archived" is off)
  * - 'has-projects'        → render the grid
+ *
+ * `unreadable` is REQUIRED, not optional, so no caller can omit it and silently
+ * get the Welcome panel for unreadable storage.
  */
 export function getDashboardEmptyState(
   totalCount: number,
   visibleCount: number,
-): 'onboarding' | 'no-visible-projects' | 'has-projects' {
+  unreadable: boolean,
+): 'unreadable' | 'onboarding' | 'no-visible-projects' | 'has-projects' {
+  if (unreadable) return 'unreadable';
   if (totalCount === 0) return 'onboarding';
   if (visibleCount === 0) return 'no-visible-projects';
   return 'has-projects';

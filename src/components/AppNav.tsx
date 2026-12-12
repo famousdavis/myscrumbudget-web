@@ -7,6 +7,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { activeNavHref, type NavHref } from '@/lib/nav/activeNav';
+import { HELP_CENTER_URL } from '@/lib/constants';
 
 /** The app's work items, left: the collection first (contract §3, "Navigation zones"). */
 const WORK_ITEMS: readonly { href: NavHref; label: string }[] = [
@@ -20,11 +21,8 @@ const APP_ITEMS: readonly { href: NavHref; label: string }[] = [
   { href: '/about', label: 'About' },
 ];
 
-/**
- * MyScrumBudget's page in the SPERT® Suite Help Center. Defined here, unexported, beside its one link.
- * `AppNav.frame.test.tsx` pins it as a literal string rather than importing it, so a wrong slug here fails that test.
- */
-const HELP_CENTER_URL = 'https://spertsuite.com/help/myscrumbudget';
+// The Help Center URL lives in `@/lib/constants` since v0.49.1, when the Projects page gained a second link to it.
+// `AppNav.frame.test.tsx` still pins the rendered href as a literal string, so a wrong slug there fails that test.
 
 function NavItem({ href, label, active }: { href: NavHref; label: string; active: NavHref | null }) {
   // The active item is marked by `aria-current="page"` alone: the frame's stylesheet draws its underline and colour

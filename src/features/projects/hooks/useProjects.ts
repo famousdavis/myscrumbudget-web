@@ -15,7 +15,7 @@ import { ensureOriginRef, appendToChangeLog } from '@/lib/storage/fingerprint';
 import { cancelByKey } from '@/lib/storage/pendingSaveRegistry';
 import { nextCopyName, cloneProjectData } from '@/features/projects/lib/dashboardCard';
 import { addToastGlobal } from '@/components/Toast';
-import { describeStorageError, describeWriteError } from '@/lib/storage/localStorage';
+import { describeStorageError, describeWriteError, StorageIntegrityError } from '@/lib/storage/localStorage';
 
 export function useProjects() {
   const { repository, isCloud } = useRepository();
@@ -24,6 +24,9 @@ export function useProjects() {
   // projects and never on them: the Project objects are what an export writes.
   const [ownership, setOwnership] = useState<ProjectOwnership>({});
   const [loading, setLoading] = useState(true);
+  // v0.49.1: the stored project list exists but cannot be read at all. The
+  // Projects page shows its own line for this state instead of the Welcome panel.
+  const [unreadable, setUnreadable] = useState(false);
 
   /**
    * One preference seed per repository instance (v0.42.0).
@@ -80,6 +83,7 @@ export function useProjects() {
       const { projects: all, ownership: owners } = await repository.getProjectsWithOwners();
       setProjects(all);
       setOwnership(owners);
+      setUnreadable(false);
       if (isCloud) seedProjectPrefs();
     } catch (err) {
       const code = (err as { code?: string })?.code;
@@ -98,6 +102,17 @@ export function useProjects() {
         // reloading; a failed save loses the edit. Pinned by row C3.
         setProjects([]);
         setOwnership({});
+      } else if (err instanceof StorageIntegrityError) {
+        // v0.49.1: stored data that cannot be read is not a connection problem,
+        // and there is no connection in local mode to check. NO TOAST: the
+        // Projects page says so in its empty slot, once, with a Help Center
+        // link. Other pages that mount this hook say nothing here; a project
+        // page toasts through `useProject`, and Create through the write path.
+        // The list is cleared rather than kept: tiles from an earlier read would
+        // offer actions on data that can no longer be read.
+        setProjects([]);
+        setOwnership({});
+        setUnreadable(true);
       } else {
         addToastGlobal('Failed to load projects. Please check your connection.', 'error');
       }
@@ -373,6 +388,7 @@ export function useProjects() {
     projects,
     ownership,
     loading,
+    unreadable,
     reload,
     createProject,
     deleteProject,

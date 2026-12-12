@@ -10,6 +10,7 @@ import { runMigrations } from '@/lib/storage/migrations';
 import { validateAppState } from '@/lib/utils/validation';
 import { parseImportJson } from '@/lib/utils/safeJsonParse';
 import { sanitizeAppState } from '@/lib/utils/sanitizeImport';
+import { describeStorageError, StorageIntegrityError } from '@/lib/storage/localStorage';
 import {
   buildMergePreview,
   applyImportMerge,
@@ -24,19 +25,24 @@ import type { AppState, Project, Settings, PoolMember } from '@/types/domain';
 const MAX_IMPORT_SIZE = 10 * 1024 * 1024; // 10 MB
 
 /**
- * A settled read, or null when it failed (v0.49.0).
+ * A settled read: its value, or null when it failed (v0.49.0), and whether it
+ * failed because the stored data cannot be read at all (v0.49.1).
+ *
+ * ⚠️ `unreadable` is the REASON, kept beside the null rather than inferred from
+ * it: only a `StorageIntegrityError` sets it, so a cloud read that failed for a
+ * moment is never mistaken for unreadable storage.
  *
  * ⚠️ LOGS THE ERROR'S NAME ONLY. A storage error's message can carry a storage
  * key and a description of what was found there, and a Firestore error can
  * carry a document path; neither belongs in the console for a read that is
  * only feeding a preview notice.
  */
-function settledOrNull<T>(result: PromiseSettledResult<T>, what: string): T | null {
-  if (result.status === 'fulfilled') return result.value;
+function settledRead<T>(result: PromiseSettledResult<T>, what: string): { value: T | null; unreadable: boolean } {
+  if (result.status === 'fulfilled') return { value: result.value, unreadable: false };
   const reason: unknown = result.reason;
   const name = reason instanceof Error ? reason.name : typeof reason;
   console.warn(`[import] Could not read the current ${what} for the preview: ${name}`);
-  return null;
+  return { value: null, unreadable: reason instanceof StorageIntegrityError };
 }
 
 export interface UseImportStateReturn {
@@ -174,8 +180,11 @@ export function useImportState(
       let existingProjects: Project[];
       try {
         existingProjects = await repository.getProjects();
-      } catch {
-        setFileError('Could not read existing projects. Please try again.');
+      } catch (err) {
+        // v0.49.1: "Please try again" stays for a read that may succeed next
+        // time (a cloud read). A stored list that cannot be read will not, so
+        // that case gets the integrity wording, which points at the Help Center.
+        setFileError(describeStorageError(err, 'Could not read existing projects. Please try again.'));
         return;
       }
 
@@ -190,8 +199,8 @@ export function useImportState(
         repository.getSettings(),
         repository.getTeamPool(),
       ]);
-      const existingSettings: Settings | null = settledOrNull(settingsRead, 'settings');
-      const existingTeamPool: PoolMember[] | null = settledOrNull(poolRead, 'team pool');
+      const settings = settledRead<Settings>(settingsRead, 'settings');
+      const pool = settledRead<PoolMember[]>(poolRead, 'team pool');
 
       // No fast-path (pitfall #69): always show preview regardless of conflict
       // count and mode. Simplest and safest approach.
@@ -199,8 +208,9 @@ export function useImportState(
         sanitized,
         existingProjects,
         mode,
-        existingSettings,
-        existingTeamPool,
+        settings.value,
+        pool.value,
+        { settings: settings.unreadable, teamPool: pool.unreadable },
       );
       setPhase({ phase: 'preview', preview });
     },

@@ -10,6 +10,16 @@ export const APP_NAME = 'MyScrumBudget';
  * type, not only Scrum. (It replaced `APP_DESCRIPTION`, which nothing used.)
  */
 export const APP_TAGLINE = 'Project budget forecasting for any project type';
+/**
+ * MyScrumBudget's page in the SPERT® Suite Help Center. Linked from the
+ * navigation row (`AppNav`) and, since v0.49.1, from the Projects page when the
+ * stored project list cannot be read.
+ *
+ * ⚠️ Both links are pinned by tests as a LITERAL string, never by importing this
+ * constant (`AppNav.frame.test.tsx`, `page.test.tsx`), so a wrong slug here fails
+ * both.
+ */
+export const HELP_CENTER_URL = 'https://spertsuite.com/help/myscrumbudget';
 export const HOURS_PER_DAY = 8;
 export const REFORECAST_NOTES_MAX_LENGTH = 2000;
 export const UNDO_STACK_LIMIT = 50;
