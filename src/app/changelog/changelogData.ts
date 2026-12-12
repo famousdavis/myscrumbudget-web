@@ -13,6 +13,34 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.49.1',
+    date: '2026-12-12',
+    sections: [
+      {
+        title: 'Fixed',
+        items: [
+          'When stored data cannot be read at all, the app no longer says that importing a previous export will restore it. That was true only for settings, and only when you choose Replace with imported: an unreadable project list stops the import, and an import cannot write an unreadable team pool. The message now says that nothing was changed or deleted, and points you to the Help Center at the top of the page.',
+          'The Projects page no longer treats an unreadable project list as a new workspace. It used to say "Please check your connection." and show the Welcome panel. It now shows one line saying that your saved projects could not be read and that nothing was changed or deleted, with a link to the Help Center.',
+          'Importing a file while your project list cannot be read now gives the same message, instead of "Please try again.", which could not help. Any other failure there still says "Please try again."',
+          'Import results no longer show an internal storage name. When your team pool cannot be read, the result says that the imported team members were not added.',
+          'The Settings page no longer says an import will restore settings it cannot read. It now says to import a previous export and choose "Replace with imported" for Settings.',
+        ],
+      },
+      {
+        title: 'Added',
+        items: [
+          'The import preview now says what happens when your saved settings or team pool cannot be read. Under Settings: Replace with imported replaces the unreadable settings with the file\'s, and Keep current leaves them unreadable. Under Team Pool, with Merge or Replace: the file\'s team members cannot be added, so imported projects show them as (Unknown).',
+        ],
+      },
+      {
+        title: 'Notes',
+        items: [
+          'No one has reported reaching this state. It needs stored data damaged outside the app; the app itself does not write such data. Every other error keeps its wording, and nothing about how your data is stored changes.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.49.0',
     date: '2026-12-10',
     sections: [
