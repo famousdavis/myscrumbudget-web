@@ -70,9 +70,18 @@ export class StorageIntegrityError extends Error {
  * connection wording as the fallback; only the integrity case is reworded.
  *
  * ⚠️ The message deliberately does NOT name the storage key. `err.key` is there
- * for the console; a user reading a toast cannot act on `msb:projects`, and
- * what they can act on — nothing was lost, and an import restores it — is what
- * the sentence says instead.
+ * for the console; a user reading a toast cannot act on `msb:projects`.
+ *
+ * ⚠️⚠️ CORRECTED v0.49.1. Until then the message ended "Importing a previous
+ * export will restore it." Measured at v0.49.0, that was false for two of the
+ * three keys: an unreadable project list blocks the import outright, and an
+ * unreadable team pool cannot be written by Merge or Replace. Only settings are
+ * restored, and only under "Replace with imported", which the import preview
+ * now says where it applies. The message also stopped calling the data
+ * "intact": the app cannot know that unreadable data is whole, only that it
+ * changed nothing. It now points at the Help Center instead of at an action
+ * that fails. The sentence must be true at all 21 call sites; every one reads
+ * before it writes or switches mode, so "nothing was changed or deleted" holds.
  *
  * ⚠️⚠️ RESOLVED 2026-09-14 (v0.41.0). The deferral recorded here — that a
  * Firestore `permission-denied` on a SAVE reaches the caller's "Please check
@@ -100,8 +109,8 @@ export class StorageIntegrityError extends Error {
  */
 export function describeStorageError(err: unknown, fallback: string): string {
   if (err instanceof StorageIntegrityError) {
-    return 'Some of your stored data could not be read, so nothing was changed. ' +
-      'Your existing data is intact. Importing a previous export will restore it.';
+    return 'Some of your stored data could not be read, so nothing was changed or deleted. ' +
+      'For help, see Help Center at the top of the page.';
   }
   return fallback;
 }

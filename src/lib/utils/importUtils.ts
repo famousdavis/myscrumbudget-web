@@ -8,6 +8,7 @@ import type { Repository } from '@/lib/storage/repository';
 import { generateId } from '@/lib/utils/id';
 import { appendToChangeLog } from '@/lib/storage/fingerprint';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
+import { StorageIntegrityError } from '@/lib/storage/localStorage';
 
 export type ImportDecision = 'add' | 'skip' | 'replace';
 export type SettingsDecision = 'keep' | 'replace';
@@ -40,6 +41,17 @@ export interface MergePreview {
    */
   existingSettings: Settings | null;
   existingTeamPool: PoolMember[] | null;
+  /**
+   * Which of the two reads above failed because the STORED DATA cannot be read
+   * at all (a `StorageIntegrityError`), as opposed to failing for any other
+   * reason (v0.49.1). Only `true` when the matching value above is `null`.
+   *
+   * ⚠️ The reason is carried, never inferred from the null or from the mode. A
+   * cloud read can fail for a moment over good settings; telling that user to
+   * Replace would invite them to overwrite them. Firestore never throws
+   * `StorageIntegrityError`, so in cloud this is always false.
+   */
+  unreadable: { settings: boolean; teamPool: boolean };
   decisions: Record<string, ImportDecision>;
   conflicts: Record<string, ConflictReason>;
   settingsDecision: SettingsDecision;
@@ -151,6 +163,7 @@ export function buildMergePreview(
   mode: StorageMode,
   existingSettings: Settings | null,
   existingTeamPool: PoolMember[] | null,
+  unreadable: MergePreview['unreadable'],
 ): MergePreview {
   const seenIds = new Set<string>();
   const dedupedProjects: Project[] = [];
@@ -174,6 +187,7 @@ export function buildMergePreview(
     existingProjects,
     existingSettings,
     existingTeamPool,
+    unreadable,
     decisions,
     conflicts,
     // v0.49.0 (R3): in an empty local workspace there is nothing of the user's
@@ -224,6 +238,45 @@ export function describeSettingsDefault(
 ): string | null {
   if (preview.settingsDecision !== 'replace' || !isEmptyLocalWorkspace(preview)) return null;
   return "Your workspace has no projects or team members yet, so the file's settings are selected.";
+}
+
+/**
+ * The line under Settings when the stored settings cannot be read at all
+ * (v0.49.1), or null.
+ *
+ * This is the one case where an import restores unreadable data: `saveSettings`
+ * never reads, so Replace with imported overwrites the unreadable value with the
+ * file's settings (pinned by an end-to-end test in importUtils.test.ts). Shown
+ * under both choices, so it also explains what Keep leaves behind.
+ *
+ * ⚠️ Keyed on `unreadable.settings`, never on `existingSettings === null`; see
+ * `MergePreview.unreadable`.
+ */
+export function describeUnreadableSettings(preview: Pick<MergePreview, 'unreadable'>): string | null {
+  if (!preview.unreadable.settings) return null;
+  return (
+    'Your saved settings could not be read. Choosing “Replace with imported” replaces them ' +
+    "with this file's settings; with “Keep current” they stay unreadable."
+  );
+}
+
+/**
+ * The line under Team Pool when the stored pool cannot be read at all
+ * (v0.49.1), or null.
+ *
+ * Measured at v0.49.0: with an unreadable pool, Merge fails at `getTeamPool` and
+ * Replace fails at `saveTeamPool`'s read of the stored value, so neither writes
+ * the file's members; Keep does not try. The imported projects then resolve
+ * their members against nothing, and the grid shows them as "(Unknown)".
+ */
+export function describeUnreadablePool(
+  preview: Pick<MergePreview, 'unreadable' | 'teamPoolDecision'>,
+): string | null {
+  if (!preview.unreadable.teamPool || preview.teamPoolDecision === 'keep') return null;
+  return (
+    "Your saved team pool could not be read, so this file's team members cannot be added. " +
+    'Imported projects will show them as (Unknown).'
+  );
 }
 
 // ── Roles the import would leave with no rate (v0.49.0, R2) ──────────────
@@ -532,6 +585,27 @@ function collectPrefPatch(
   if (patch) patches.push(patch);
 }
 
+/**
+ * The text for one failed step of `applyImportMerge` (v0.49.1).
+ *
+ * ⚠️ Only stored data that cannot be read gets its own sentence. That error's
+ * own message names the storage key and says nothing about what the failure
+ * means for the import, so each step passes a sentence that does. Every other
+ * error keeps its message character for character.
+ */
+function stepErrorText(err: unknown, unreadable: string): string {
+  if (err instanceof StorageIntegrityError) return unreadable;
+  return err instanceof Error ? err.message : 'Unknown error';
+}
+
+const UNREADABLE_POOL_STEP = 'your saved team pool could not be read, so the imported team members were not added.';
+const UNREADABLE_PROJECT = 'your saved projects could not be read, so this project was not imported.';
+// No integrity error reaches the Settings or Project colours steps today:
+// `saveSettings` never reads, and the colours step is cloud-only, where
+// Firestore never throws it. They still go through the helper, so a future
+// read in either step cannot surface a storage key.
+const UNREADABLE_STEP = 'some of your stored data could not be read, so this step was not completed.';
+
 export async function applyImportMerge(
   preview: MergePreview,
   repository: Repository,
@@ -570,7 +644,7 @@ export async function applyImportMerge(
     } catch (err) {
       errorCount++;
       errorMessages.push(
-        `Team pool: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        `Team pool: ${stepErrorText(err, UNREADABLE_POOL_STEP)}`,
       );
     }
   } else if (teamPoolDecision === 'merge') {
@@ -581,7 +655,7 @@ export async function applyImportMerge(
     } catch (err) {
       errorCount++;
       errorMessages.push(
-        `Team pool merge: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        `Team pool merge: ${stepErrorText(err, UNREADABLE_POOL_STEP)}`,
       );
     }
   }
@@ -595,7 +669,7 @@ export async function applyImportMerge(
     } catch (err) {
       errorCount++;
       errorMessages.push(
-        `Settings: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        `Settings: ${stepErrorText(err, UNREADABLE_STEP)}`,
       );
     }
   }
@@ -612,7 +686,7 @@ export async function applyImportMerge(
   } catch (err) {
     errorCount++;
     errorMessages.push(
-      `Projects: ${err instanceof Error ? err.message : 'Unknown error'}`,
+      `Projects: ${stepErrorText(err, 'your saved projects could not be read, so no projects were imported.')}`,
     );
     return { addedCount, replacedCount, skippedCount, errorCount, errorMessages };
   }
@@ -726,7 +800,7 @@ export async function applyImportMerge(
     } catch (err) {
       errorCount++;
       errorMessages.push(
-        `"${project.name}": ${err instanceof Error ? err.message : 'Unknown error'}`,
+        `"${project.name}": ${stepErrorText(err, UNREADABLE_PROJECT)}`,
       );
     }
   }
@@ -741,7 +815,7 @@ export async function applyImportMerge(
     } catch (err) {
       errorCount++;
       errorMessages.push(
-        `Project colours: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        `Project colours: ${stepErrorText(err, UNREADABLE_STEP)}`,
       );
     }
   }

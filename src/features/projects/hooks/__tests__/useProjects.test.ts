@@ -93,6 +93,7 @@ vi.mock('@/lib/utils/id', () => ({ generateId: vi.fn(() => 'new-id') }));
 vi.mock('@/components/Toast', () => ({ addToastGlobal: mocks.addToastGlobal }));
 
 import { useProjects } from '../useProjects';
+import { StorageIntegrityError } from '@/lib/storage/localStorage';
 
 const makeProject = (id: string): Project => ({
   id, name: `Project ${id}`, startDate: '2026-01-01', endDate: '2026-12-31',
@@ -160,6 +161,52 @@ describe('useProjects', () => {
         'error',
       );
       // Projects must NOT be cleared on generic network errors
+      expect(result.current.projects).toHaveLength(1);
+    });
+
+    /**
+     * v0.49.1 — an unreadable stored project list is not a connection problem.
+     *
+     * ⚠️ The dashboard shows its own line for this state (page.test.tsx), so the
+     * hook says nothing: one message, in one place. Every other load failure keeps
+     * its toast exactly, and I2's permission-denied silence is row C3 below.
+     */
+    it('[FAILS-TODAY] an unreadable project list toasts nothing and is flagged', async () => {
+      mocks.getProjects.mockRejectedValueOnce(new StorageIntegrityError('msb:projects', 'not valid JSON'));
+      const { result } = renderHook(() => useProjects());
+      await act(async () => {});
+
+      expect(mocks.addToastGlobal, 'no connection toast for unreadable storage').not.toHaveBeenCalled();
+      expect(result.current.unreadable, 'the page needs to know the list was unreadable').toBe(true);
+      expect(result.current.projects).toEqual([]);
+      expect(result.current.loading).toBe(false);
+    });
+
+    it('[REGRESSION] any other load failure keeps the connection toast, character for character', async () => {
+      mocks.getProjects.mockRejectedValueOnce(new Error('Network unavailable'));
+      renderHook(() => useProjects());
+      await act(async () => {});
+
+      expect(mocks.addToastGlobal).toHaveBeenCalledTimes(1);
+      expect(mocks.addToastGlobal).toHaveBeenCalledWith(
+        'Failed to load projects. Please check your connection.',
+        'error',
+      );
+    });
+
+    it('[FALSIFY-AFTER] the unreadable flag is set only by the integrity error, and a later good read clears it', async () => {
+      mocks.getProjects.mockRejectedValueOnce(new Error('Network unavailable'));
+      const { result } = renderHook(() => useProjects());
+      await act(async () => {});
+      expect(result.current.unreadable, 'a plain failure is not unreadable storage').toBe(false);
+
+      mocks.getProjects.mockRejectedValueOnce(new StorageIntegrityError('msb:projects', 'not valid JSON'));
+      await act(async () => { await result.current.reload(); });
+      expect(result.current.unreadable).toBe(true);
+
+      mocks.getProjects.mockResolvedValueOnce([makeProject('p1')]);
+      await act(async () => { await result.current.reload(); });
+      expect(result.current.unreadable, 'a successful read clears the state').toBe(false);
       expect(result.current.projects).toHaveLength(1);
     });
   });

@@ -593,3 +593,70 @@ describe('DashboardPage — toolbar', () => {
     held.mockRestore();
   });
 });
+
+/**
+ * v0.49.1 — a stored project list that cannot be read at all.
+ *
+ * ⚠️ Before v0.49.1 this state said "Please check your connection." (wrong in
+ * local mode, where there is no connection to check) and showed the Welcome
+ * panel, as if the user had no projects. Their projects are stored; they are
+ * unreadable, not absent. The dashboard now says so in its empty slot, once,
+ * with no toast.
+ *
+ * ⚠️ The Help Center href is pinned as a LITERAL, as AppNav.frame.test.tsx pins
+ * the navigation link: importing the constant would make a wrong slug pass.
+ */
+describe('DashboardPage — an unreadable project list (v0.49.1)', () => {
+  const HELP_URL = 'https://spertsuite.com/help/myscrumbudget';
+
+  function toastTexts(): string[] {
+    return screen.queryAllByRole('status').map((e) => (e.textContent ?? '').trim());
+  }
+
+  it.each([
+    ['not JSON', '{not json'],
+    ['not an array', '{"a":1}'],
+  ])('[FAILS-TODAY] stored list %s: a line with the Help Center, no Welcome panel, no connection toast', async (_label, raw) => {
+    localStorage.setItem('msb:projects', raw);
+    renderDashboard();
+
+    // The page has finished loading once the skeleton tiles are gone.
+    await waitFor(() => expect(document.querySelector('.sf-tiles')).toBeNull());
+    expect(
+      toastTexts().some((t) => t.includes('check your connection')),
+      'no connection toast: there is no connection to check in local mode',
+    ).toBe(false);
+    expect(
+      screen.queryByRole('heading', { level: 2, name: 'Welcome to MyScrumBudget™' }),
+      'no Welcome panel: the projects are stored, just not readable',
+    ).toBeNull();
+
+    const line = screen.getByText(/Your saved projects could not be read/);
+    expect(line.tagName).toBe('P');
+    expect(line.getAttribute('data-sf')).toBe('empty');
+    expect(line.className.split(/\s+/)).toContain('sf-below');
+    expect(line.textContent).toBe(
+      'Your saved projects could not be read, so they are not shown. Nothing was changed or deleted. ' +
+        'For help, see the Help Center ↗ (opens in a new tab).',
+    );
+
+    const link = within(line).getByRole('link', { name: 'Help Center (opens in a new tab)' });
+    expect(link.getAttribute('href')).toBe(HELP_URL);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')?.split(/\s+/).sort()).toEqual(['noopener', 'noreferrer']);
+    const said = [...link.querySelectorAll('span')].find((s) => s.textContent === '(opens in a new tab)');
+    expect(said?.classList.contains('sr-only'), 'the new-tab words are for screen readers').toBe(true);
+  });
+
+  it('[REGRESSION] any other load failure keeps the connection toast and the Welcome panel, as before', async () => {
+    const spy = vi.spyOn(repo, 'getProjectsWithOwners').mockRejectedValueOnce(new Error('Network unavailable'));
+    renderDashboard();
+
+    await waitFor(() =>
+      expect(toastTexts().some((t) => t.includes('Failed to load projects. Please check your connection.'))).toBe(true),
+    );
+    expect(screen.getByRole('heading', { level: 2, name: 'Welcome to MyScrumBudget™' })).toBeInTheDocument();
+    expect(screen.queryByText(/Your saved projects could not be read/)).toBeNull();
+    spy.mockRestore();
+  });
+});

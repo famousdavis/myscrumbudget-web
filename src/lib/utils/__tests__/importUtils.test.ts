@@ -12,13 +12,15 @@ import {
   applyImportMerge,
   findUnpricedRoles,
   describeUnpricedRoles,
+  describeUnreadableSettings,
+  describeUnreadablePool,
   type MergePreview,
   type ImportDecision,
   type SettingsDecision,
   type TeamPoolDecision,
 } from '../importUtils';
 import { getHourlyRate } from '@/lib/calc/costs';
-import { createLocalStorageRepository } from '@/lib/storage/localStorage';
+import { createLocalStorageRepository, StorageIntegrityError } from '@/lib/storage/localStorage';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { appendToChangeLog } from '@/lib/storage/fingerprint';
 import type { AppState, Project, PoolMember, Settings, LaborRate } from '@/types/domain';
@@ -43,6 +45,9 @@ function makeSettings(): Settings {
     trafficLightThresholds: { amberPercent: 5, redPercent: 15, violetPercent: 20 },
   };
 }
+
+/** Both preview reads succeeded, or failed for a reason other than unreadable storage (v0.49.1). */
+const READ_OK = { settings: false, teamPool: false } as const;
 
 function makeProject(overrides: Partial<Project> = {}): Project {
   return {
@@ -192,7 +197,7 @@ describe('buildMergePreview', () => {
     projects[8] = makeProject({ id: 'p2', name: 'dupe of p2' });
 
     const state = makeAppState(projects);
-    const preview = buildMergePreview(state, [], 'local', makeSettings(), []);
+    const preview = buildMergePreview(state, [], 'local', makeSettings(), [], READ_OK);
 
     expect(preview.incomingState.projects).toHaveLength(8);
     expect(preview.duplicatesDropped).toBe(2);
@@ -200,7 +205,7 @@ describe('buildMergePreview', () => {
   });
 
   it('teamPool default is merge', () => {
-    const preview = buildMergePreview(makeAppState([]), [], 'local', makeSettings(), []);
+    const preview = buildMergePreview(makeAppState([]), [], 'local', makeSettings(), [], READ_OK);
     expect(preview.teamPoolDecision).toBe('merge');
   });
 
@@ -213,44 +218,50 @@ describe('buildMergePreview', () => {
 
   it('[REGRESSION] settings default is keep when the workspace holds a project, even an archived one', () => {
     const archived = makeProject({ id: 'old', name: 'Old', archived: true });
-    const preview = buildMergePreview(makeAppState([]), [archived], 'local', makeSettings(), []);
+    const preview = buildMergePreview(makeAppState([]), [archived], 'local', makeSettings(), [], READ_OK);
     expect(preview.settingsDecision).toBe('keep');
   });
 
   it('[FAILS-TODAY] settings default is replace in local mode with no projects and an empty team pool', () => {
-    const preview = buildMergePreview(makeAppState([]), [], 'local', makeSettings(), []);
+    const preview = buildMergePreview(makeAppState([]), [], 'local', makeSettings(), [], READ_OK);
     expect(preview.settingsDecision).toBe('replace');
   });
 
   it('[REGRESSION] settings default is keep when the team pool has a member, even with no projects', () => {
     const pool: PoolMember[] = [{ id: 'm1', name: 'Kept Member', role: 'Dev' }];
-    const preview = buildMergePreview(makeAppState([]), [], 'local', makeSettings(), pool);
+    const preview = buildMergePreview(makeAppState([]), [], 'local', makeSettings(), pool, READ_OK);
     expect(preview.settingsDecision).toBe('keep');
   });
 
   it('[REGRESSION] settings default is keep in cloud mode, even with no projects and no team pool', () => {
     // Cloud is excluded on purpose: existingProjects can be empty there only
     // because Firestore has not loaded yet, and the default is computed once.
-    const preview = buildMergePreview(makeAppState([]), [], 'cloud', makeSettings(), []);
+    const preview = buildMergePreview(makeAppState([]), [], 'cloud', makeSettings(), [], READ_OK);
     expect(preview.settingsDecision).toBe('keep');
   });
 
   it('[REGRESSION] settings default is keep when the team pool could not be read', () => {
-    const preview = buildMergePreview(makeAppState([]), [], 'local', makeSettings(), null);
+    const preview = buildMergePreview(makeAppState([]), [], 'local', makeSettings(), null, READ_OK);
     expect(preview.settingsDecision).toBe('keep');
   });
 
   it('[REGRESSION] settings default is keep when the current settings could not be read', () => {
-    const preview = buildMergePreview(makeAppState([]), [], 'local', null, []);
+    const preview = buildMergePreview(makeAppState([]), [], 'local', null, [], READ_OK);
     expect(preview.settingsDecision).toBe('keep');
   });
 
   it('[FALSIFY-AFTER] carries the current settings and team pool read at parse time', () => {
     const settings = makeSettings();
     const pool: PoolMember[] = [{ id: 'm1', name: 'Kept Member', role: 'Dev' }];
-    const preview = buildMergePreview(makeAppState([]), [], 'local', settings, pool);
+    const preview = buildMergePreview(makeAppState([]), [], 'local', settings, pool, READ_OK);
     expect(preview.existingSettings).toBe(settings);
     expect(preview.existingTeamPool).toBe(pool);
+  });
+
+  it('[FALSIFY-AFTER] carries which reads failed because the stored data is unreadable (v0.49.1)', () => {
+    const unreadable = { settings: true, teamPool: false };
+    const preview = buildMergePreview(makeAppState([]), [], 'local', null, [], unreadable);
+    expect(preview.unreadable).toEqual({ settings: true, teamPool: false });
   });
 });
 
@@ -303,6 +314,7 @@ function rolePreview(o: RolePreviewOpts): MergePreview {
     existingProjects: [],
     existingSettings: o.existingSettings,
     existingTeamPool: o.existingTeamPool,
+    unreadable: READ_OK,
     decisions,
     conflicts: {},
     settingsDecision: o.settingsDecision,
@@ -634,6 +646,59 @@ describe('describeUnpricedRoles', () => {
   });
 });
 
+// ── unreadable stored data in the preview (v0.49.1) ─────────────────────
+//
+// ⚠️ Keyed on the REASON a read failed, never on the null it leaves. A cloud read
+// can fail for a moment over good settings, and telling that user to Replace
+// would invite them to overwrite them. Only stored data that cannot be read at
+// all (StorageIntegrityError) gets these lines.
+
+describe('describeUnreadableSettings', () => {
+  const SETTINGS_LINE =
+    "Your saved settings could not be read. Choosing “Replace with imported” replaces them " +
+    "with this file's settings; with “Keep current” they stay unreadable.";
+
+  it('[FALSIFY-AFTER] unreadable settings: the line, under both choices; a plain failure: nothing', () => {
+    const unreadable = { settings: true, teamPool: false };
+    expect(
+      describeUnreadableSettings(makePreview({}, [], { existingSettings: null, unreadable, settingsDecision: 'keep' })),
+    ).toBe(SETTINGS_LINE);
+    expect(
+      describeUnreadableSettings(makePreview({}, [], { existingSettings: null, unreadable, settingsDecision: 'replace' })),
+    ).toBe(SETTINGS_LINE);
+    expect(
+      describeUnreadableSettings(makePreview({}, [], { existingSettings: null, unreadable: READ_OK })),
+      'settings that failed to load for any other reason must not invite Replace',
+    ).toBeNull();
+  });
+});
+
+describe('describeUnreadablePool', () => {
+  const POOL_LINE =
+    "Your saved team pool could not be read, so this file's team members cannot be added. " +
+    'Imported projects will show them as (Unknown).';
+  const unreadable = { settings: false, teamPool: true };
+
+  it('[FALSIFY-AFTER] unreadable pool: the line under Merge and Replace, which both fail to write it', () => {
+    expect(
+      describeUnreadablePool(makePreview({}, [], { existingTeamPool: null, unreadable, teamPoolDecision: 'merge' })),
+    ).toBe(POOL_LINE);
+    expect(
+      describeUnreadablePool(makePreview({}, [], { existingTeamPool: null, unreadable, teamPoolDecision: 'replace' })),
+    ).toBe(POOL_LINE);
+    expect(
+      describeUnreadablePool(makePreview({}, [], { existingTeamPool: null, unreadable, teamPoolDecision: 'keep' })),
+      'Keep does not try to write the pool',
+    ).toBeNull();
+  });
+
+  it('[FALSIFY-AFTER] a pool that failed to load for any other reason gets no line', () => {
+    expect(
+      describeUnreadablePool(makePreview({}, [], { existingTeamPool: null, unreadable: READ_OK, teamPoolDecision: 'merge' })),
+    ).toBeNull();
+  });
+});
+
 // ── mergeTeamPool ──────────────────────────────────────────────────────
 
 describe('mergeTeamPool', () => {
@@ -707,6 +772,7 @@ function makePreview(
     existingProjects: opts.existingProjects ?? [],
     existingSettings: opts.existingSettings === undefined ? makeSettings() : opts.existingSettings,
     existingTeamPool: opts.existingTeamPool === undefined ? [] : opts.existingTeamPool,
+    unreadable: opts.unreadable ?? READ_OK,
     decisions,
     conflicts: opts.conflicts ?? {},
     settingsDecision: opts.settingsDecision ?? 'keep',
@@ -1168,6 +1234,94 @@ describe('applyImportMerge', () => {
       for (const msg of result.errorMessages) {
         expect(msg).toContain('Unknown error');
       }
+    });
+
+    // ── v0.49.1: stored data that cannot be read gets a sentence, not a key ──
+    //
+    // ⚠️ An integrity error's own message names the storage key and says nothing
+    // about what the failure means for the import. Every other error keeps its
+    // message exactly; see the REGRESSION row.
+    const POOL_UNREADABLE = 'your saved team pool could not be read, so the imported team members were not added.';
+
+    it('[FAILS-TODAY] an unreadable stored pool under Merge: no key, and says the members were not added', async () => {
+      localStorage.setItem('msb:teamPool', '{not json');
+      const result = await applyImportMerge(
+        makePreview({}, [], { teamPoolDecision: 'merge', existingTeamPool: null, unreadable: { settings: false, teamPool: true } }),
+        activeRepo,
+      );
+      expect(result.errorMessages).toEqual([`Team pool merge: ${POOL_UNREADABLE}`]);
+      expect(result.errorMessages[0]).not.toMatch(/msb:/);
+      expect(localStorage.getItem('msb:teamPool'), 'the stored value is left as it was').toBe('{not json');
+    });
+
+    it('[FAILS-TODAY] an unreadable stored pool under Replace: no key, and says the members were not added', async () => {
+      localStorage.setItem('msb:teamPool', '{"a":1}');
+      const result = await applyImportMerge(
+        makePreview({}, [], { teamPoolDecision: 'replace', existingTeamPool: null, unreadable: { settings: false, teamPool: true } }),
+        activeRepo,
+      );
+      expect(result.errorMessages).toEqual([`Team pool: ${POOL_UNREADABLE}`]);
+      expect(localStorage.getItem('msb:teamPool')).toBe('{"a":1}');
+    });
+
+    it('[FAILS-TODAY] an unreadable project list at the apply-time re-read: no key, and says nothing was imported', async () => {
+      const unreadableList: Repository = {
+        ...createLocalStorageRepository(),
+        getProjects: async () => { throw new StorageIntegrityError('msb:projects', 'not valid JSON'); },
+      };
+      switchRepoImpl(unreadableList);
+      const result = await applyImportMerge(
+        makePreview({ p1: 'add' }, [makeProject({ id: 'p1' })]), activeRepo,
+      );
+      expect(result.errorMessages).toEqual([
+        'Projects: your saved projects could not be read, so no projects were imported.',
+      ]);
+    });
+
+    it('[FAILS-TODAY] a project write that meets an unreadable list: no key, and says that project was not imported', async () => {
+      const unreadableWrite: Repository = {
+        ...createLocalStorageRepository(),
+        createProject: async () => { throw new StorageIntegrityError('msb:projects', 'not valid JSON'); },
+      };
+      switchRepoImpl(unreadableWrite);
+      const result = await applyImportMerge(
+        makePreview({ p1: 'add' }, [makeProject({ id: 'p1', name: 'Lantern' })]), activeRepo,
+      );
+      expect(result.errorMessages).toEqual([
+        '"Lantern": your saved projects could not be read, so this project was not imported.',
+      ]);
+    });
+
+    it('[REGRESSION] any other error keeps its own message, character for character', async () => {
+      const throwing: Repository = {
+        ...createLocalStorageRepository(),
+        saveTeamPool: async () => { throw new Error('pool down'); },
+      };
+      switchRepoImpl(throwing);
+      const result = await applyImportMerge(
+        makePreview({}, [], { teamPoolDecision: 'merge' }), activeRepo,
+      );
+      expect(result.errorMessages).toEqual(['Team pool merge: pool down']);
+    });
+
+    it('[REGRESSION] unreadable stored settings are restored by Replace with imported', async () => {
+      // The one case where an import does restore unreadable data, measured at
+      // v0.49.0 outside the suite and pinned here. saveSettings never reads, so
+      // the unreadable value is simply overwritten with the file's settings.
+      localStorage.setItem('msb:settings', '{not json');
+      await expect(repo.getSettings(), 'precondition: the settings are unreadable').rejects.toBeInstanceOf(
+        StorageIntegrityError,
+      );
+      const result = await applyImportMerge(
+        makePreview({}, [], {
+          settingsDecision: 'replace',
+          existingSettings: null,
+          unreadable: { settings: true, teamPool: false },
+        }),
+        activeRepo,
+      );
+      expect(result.errorCount).toBe(0);
+      expect(await repo.getSettings()).toEqual(makeSettings());
     });
   });
 

@@ -161,6 +161,9 @@ export default function SettingsPage() {
   // DEFAULT_SETTINGS and this branch was unreachable with `loading` false.
   // FRAME26 (v0.45.0): Settings' body is capped (exception X4), so every state returns the heading row and its body as
   // DIRECT children of `main` (a fragment): the stylesheet caps every child of `main` except the heading row.
+  // ⚠️ v0.49.1: the panel used to say an import "will restore them". An import
+  // restores unreadable settings only under "Replace with imported" (the
+  // preview defaults to Keep here), so the panel now names that choice.
   if (!loading && !settings) {
     return (
       <>
@@ -169,8 +172,8 @@ export default function SettingsPage() {
           <p className="max-w-prose rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
             Your saved settings could not be read, so they are not shown here and
             cannot be edited — this avoids overwriting them with defaults. Nothing
-            has been changed. Importing a previous export from the Projects page will
-            restore them.
+            has been changed. To replace them, import a previous export from the
+            Projects page and choose “Replace with imported” for Settings.
           </p>
         </div>
       </>

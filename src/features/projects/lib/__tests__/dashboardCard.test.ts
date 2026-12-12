@@ -123,14 +123,22 @@ describe('isReforecastStale', () => {
 
 describe('getDashboardEmptyState', () => {
   it('returns onboarding when there are no projects at all', () => {
-    expect(getDashboardEmptyState(0, 0)).toBe('onboarding');
+    expect(getDashboardEmptyState(0, 0, false)).toBe('onboarding');
   });
 
   it('returns no-visible-projects when projects exist but none are visible', () => {
-    expect(getDashboardEmptyState(1, 0)).toBe('no-visible-projects');
+    expect(getDashboardEmptyState(1, 0, false)).toBe('no-visible-projects');
   });
 
   it('returns has-projects when at least one project is visible', () => {
-    expect(getDashboardEmptyState(1, 1)).toBe('has-projects');
+    expect(getDashboardEmptyState(1, 1, false)).toBe('has-projects');
+  });
+
+  it('[FALSIFY-AFTER] returns unreadable ahead of every count when the stored list could not be read (v0.49.1)', () => {
+    // An unreadable list is not an empty one: the user's projects are stored,
+    // just not readable, so the Welcome panel must never answer for it.
+    expect(getDashboardEmptyState(0, 0, true)).toBe('unreadable');
+    expect(getDashboardEmptyState(1, 0, true)).toBe('unreadable');
+    expect(getDashboardEmptyState(2, 2, true)).toBe('unreadable');
   });
 });

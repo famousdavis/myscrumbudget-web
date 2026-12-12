@@ -55,6 +55,7 @@ function makePreview(over: Partial<MergePreview> = {}): MergePreview {
     existingSettings:
       over.existingSettings === undefined ? incomingState.settings : over.existingSettings,
     existingTeamPool: over.existingTeamPool === undefined ? [] : over.existingTeamPool,
+    unreadable: over.unreadable ?? { settings: false, teamPool: false },
     decisions: over.decisions ?? { p1: 'add' },
     conflicts: over.conflicts ?? {},
     settingsDecision: over.settingsDecision ?? 'keep',
@@ -411,6 +412,7 @@ function rolesPreview(fileRates: Settings['laborRates'], over: Partial<MergePrev
     existingProjects: [makeProject({ id: 'local', name: 'Local Project' })],
     existingSettings: settingsWith([{ role: 'Dev', hourlyRate: 100 }]),
     existingTeamPool: [],
+    unreadable: { settings: false, teamPool: false },
     decisions: { pa: 'add', pb: 'add' },
     conflicts: {},
     settingsDecision: 'keep',
@@ -545,6 +547,69 @@ describe('ImportPreviewSection — settings selected in an empty workspace (v0.4
       />,
     );
     expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
+/**
+ * v0.49.1 — stored settings or a stored team pool that cannot be read at all.
+ *
+ * ⚠️ The lines key on the REASON (`preview.unreadable`), never on a null: a
+ * cloud read can fail for a moment over good data. Each absence test below is
+ * evidence only beside its present twin.
+ */
+describe('ImportPreviewSection — unreadable stored data (v0.49.1)', () => {
+  const SETTINGS_LINE = /Your saved settings could not be read/;
+  const POOL_LINE = /Your saved team pool could not be read/;
+
+  function clickTeamPool(label: 'Keep current' | 'Merge (add new)' | 'Replace') {
+    const group = screen.getByRole('group', { name: 'Team pool import decision' });
+    fireEvent.click(within(group).getByRole('button', { name: label }));
+  }
+
+  it('[FAILS-TODAY] unreadable settings: the preview says Replace with imported replaces them, under either choice', () => {
+    render(
+      <StatefulHost
+        initial={makePreview({ existingSettings: null, unreadable: { settings: true, teamPool: false } })}
+      />,
+    );
+    expect(screen.getByText(SETTINGS_LINE).textContent).toBe(
+      "Your saved settings could not be read. Choosing “Replace with imported” replaces them " +
+        "with this file's settings; with “Keep current” they stay unreadable.",
+    );
+    clickSettings('Replace with imported');
+    expect(screen.getByText(SETTINGS_LINE)).toBeInTheDocument();
+  });
+
+  it('[REGRESSION] settings that failed to load for any other reason get no such line', () => {
+    render(<StatefulHost initial={makePreview({ existingSettings: null })} />);
+    expect(screen.queryByText(SETTINGS_LINE)).toBeNull();
+  });
+
+  it('[FAILS-TODAY] unreadable pool: the preview says the members cannot be added, under Merge and Replace only', () => {
+    render(
+      <StatefulHost
+        initial={makePreview({
+          existingTeamPool: null,
+          unreadable: { settings: false, teamPool: true },
+          teamPoolDecision: 'merge',
+        })}
+      />,
+    );
+    expect(screen.getByText(POOL_LINE).textContent).toBe(
+      "Your saved team pool could not be read, so this file's team members cannot be added. " +
+        'Imported projects will show them as (Unknown).',
+    );
+    clickTeamPool('Keep current');
+    expect(screen.queryByText(POOL_LINE), 'Keep does not try to write the pool').toBeNull();
+    clickTeamPool('Replace');
+    expect(screen.getByText(POOL_LINE)).toBeInTheDocument();
+  });
+
+  it('[REGRESSION] a pool that failed to load for any other reason gets no such line', () => {
+    render(
+      <StatefulHost initial={makePreview({ existingTeamPool: null, teamPoolDecision: 'merge' })} />,
+    );
+    expect(screen.queryByText(POOL_LINE)).toBeNull();
   });
 });
 
