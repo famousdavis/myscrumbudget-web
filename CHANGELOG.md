@@ -4,7 +4,7 @@ All notable changes to MyScrumBudget are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [0.49.2] - 2026-12-12
+## [0.49.2] - 2026-12-13
 
 ### Fixed
 - **A change you just made is no longer lost when something else in your account changes at the same moment.** With cloud storage, an edit to a project could be undone if, within about half a second, a collaborator saved another project or you were added to a project. A change in Settings or the Team Pool could be undone the same way when another part of your settings was saved at that moment, such as a project's colour or archive setting. The page went back to the earlier version, and your next change then saved that older version over it. Your change now stays on screen and in your account. When someone else changes the same project, or the same Settings or Team Pool, at the same moment, the result is as before.
