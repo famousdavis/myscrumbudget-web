@@ -597,9 +597,13 @@ describe('useProject — fix round 2: own write in flight; read order and count'
   it("[FALSIFY-AFTER] a save that failed is not the person's own copy: an answer equal to it is someone else's change (rule 5, v0.49.1's outcome)", async () => {
     // Edit 1's save is refused, so the account never held it. A collaborator
     // then sets the same end date; the answer equals edit 1's copy but is
-    // THEIR write. The hook must treat it as someone else's change and do what
-    // v0.49.1 did (apply it). Nothing is lost either way; this pins that a
-    // failed save's copy leaves the set in `finally`.
+    // THEIR write. A refused copy leaves the set in `finally`, so the hook
+    // treats the answer as someone else's change and does what v0.49.1 did
+    // (rule 5: apply it). The edit waiting in the debounce is then LOST, as in
+    // any same-project concurrent edit: its save lands, and the next edit is
+    // built on the applied copy and writes the old name back. This test pins
+    // that outcome on the screen and in the account (v0.49.1's, at 225e622
+    // too).
     h.state.saveError = Object.assign(new Error('refused'), { code: 'permission-denied' });
     const hk = await mount();
     await edit1(hk);
@@ -612,6 +616,13 @@ describe('useProject — fix round 2: own write in flight; read order and count'
     await deliverProjectsSnapshot();
     await tick(0);
     expect(hk.result.current.project?.name, 'rule 5: the answer is applied, as v0.49.1').toBe('Alpha');
+    await tick(1500);
+    expect(A().name, "edit 2's save landed").toBe('Alpha renamed');
+    await edit3(hk);
+    await tick(1500);
+    expect(A().name, "v0.49.1's outcome: edit 2 lost, written back by edit 3").toBe('Alpha');
+    expect(A().endDate, "the collaborator's end date kept").toBe('2027-09-30');
+    expect(A().startDate).toBe('2027-02-01');
   });
 
   it("[FALSIFY-AFTER] answers that arrive out of order: an older read's answer is never applied over a newer one", async () => {

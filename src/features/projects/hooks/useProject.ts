@@ -83,8 +83,11 @@ export function useProject(id: string) {
   // content field, so the sent copy IS the account's). `baseVersionRef` moves
   // whenever `baseRef` is set. An emission reads at once, and the answer is:
   //   1. dropped, if the hook has unmounted;
-  //      dropped, if a read issued AFTER it has already been applied (the
-  //      newest read issued wins; fix round 2);
+  //      dropped, if it is older than the read last APPLIED (fix round 2).
+  //      This does not drop an older answer that arrives after a newer one
+  //      was KEPT by rule 4 (nothing applied, so the mark does not move): that
+  //      case is v0.49.1's outcome and belongs to the later simultaneous-
+  //      editing design item;
   //   2. dropped, if a save of this hook landed while the read was out (the
   //      answer may be older than what the hook already knows), and read again
   //      if it is the newest read issued (a newer read answers for it);
@@ -166,7 +169,7 @@ export function useProject(id: string) {
     try {
       const p = await repository.getProject(id);
       if (!mountedRef.current) return; // v0.49.2 rule 1
-      if (seq < appliedSeqRef.current) return; // newest issued wins
+      if (seq < appliedSeqRef.current) return; // older than the read last applied
       if (saveVersionRef.current !== saveVersion) {
         // v0.49.2 rule 2: a save landed while this read was out. Read again,
         // unless a newer read is already out.

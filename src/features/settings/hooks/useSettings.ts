@@ -89,7 +89,7 @@ export function useSettings() {
     try {
       const s = await repository.getSettings();
       if (!mountedRef.current) return; // v0.49.2 rule 1
-      if (seq < appliedSeqRef.current) return; // newest issued wins
+      if (seq < appliedSeqRef.current) return; // older than the read last applied
       if (saveVersionRef.current !== saveVersion) {
         // v0.49.2 rule 2: a save landed while this read was out. Read again,
         // unless a newer read is already out.
