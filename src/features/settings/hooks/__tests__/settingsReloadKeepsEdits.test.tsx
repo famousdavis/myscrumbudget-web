@@ -25,6 +25,13 @@
  *
  * Labels as in the project file. Screen checks inside the loss cases are
  * `expect.soft`, so a failure also reports the account-level loss.
+ *
+ * Fix round 1 (the review's M-01): "the other tab" here changes the part of the
+ * document the hook under test does NOT write (the pool for `useSettings`, the
+ * settings for `useTeamPool`), so it is unrelated to the edit. When the other
+ * tab changes the very data the hook writes, the hook does exactly what v0.49.1
+ * did; those cases (R8 and its settings twin) assert v0.49.1's outcome for both
+ * parties, and pass at v0.49.1.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -38,7 +45,15 @@ const h = vi.hoisted(() => {
     doc: {} as Record<string, unknown>,
     saveHold: null as Promise<void> | null,
     readHold: null as Promise<void> | null,
+    readError: null as Error | null,
+    reorderKeys: false,
     reads: 0,
+  };
+  // Firestore answers with map keys in its own order: reverse every object's.
+  const reorder = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(reorder);
+    if (v === null || typeof v !== 'object') return v;
+    return Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reorder(x)]));
   };
   const settingsOf = (d: Record<string, unknown>) => {
     const { teamPool: _pool, ...rest } = d;
@@ -47,8 +62,10 @@ const h = vi.hoisted(() => {
   };
   const read = async <T,>(pick: (d: Record<string, unknown>) => T): Promise<T> => {
     state.reads += 1;
-    const answer = clone(pick(state.doc));
+    const copy = clone(pick(state.doc));
+    const answer = (state.reorderKeys ? reorder(copy) : copy) as T;
     if (state.readHold) await state.readHold;
+    if (state.readError) throw state.readError;
     return answer;
   };
   const repo = {
@@ -86,6 +103,7 @@ vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ user: h.user }) 
 vi.mock('@/components/RepositoryProvider', () => ({ useRepository: () => h.repoValue }));
 vi.mock('@/components/Toast', () => ({ addToastGlobal: vi.fn() }));
 
+import { addToastGlobal } from '@/components/Toast';
 import { useCloudSync } from '@/hooks/useCloudSync';
 import { useSettings } from '../useSettings';
 import { useTeamPool } from '@/features/team/hooks/useTeamPool';
@@ -97,10 +115,11 @@ async function deliverSettingsSnapshot() {
   await act(async () => { h.state.subs[SETTINGS_SUB].onNext({ metadata: { hasPendingWrites: false } }); });
 }
 type Trigger = 'other tab' | 'transaction';
-async function fire(trigger: Trigger) {
+async function fire(trigger: Trigger, sub: Subject) {
   if (trigger === 'other tab') {
-    // The person's other tab adds a holiday (a field neither test edits).
-    h.state.doc = { ...h.state.doc, holidays: [{ id: 'h9', name: 'Other tab', startDate: '2027-07-05', endDate: '2027-07-05' }] };
+    // The person's other tab changes the part of the document this hook does
+    // not write.
+    sub.unrelatedOtherTab();
   } else {
     // A per-user preference transaction (colour, archive, the seed).
     h.state.doc = { ...h.state.doc, projectPrefs: { P1: { color: 'teal' } } };
@@ -119,6 +138,11 @@ interface Subject {
   accountHasEdit2: () => boolean;
   /** Another tab's change to the very thing this hook shows. */
   remoteChange: () => void;
+  /** Another tab's change to the part of the document this hook does NOT write. */
+  unrelatedOtherTab: () => void;
+  /** An edit to yet another part, for "a third edit". */
+  edit3: (r: unknown) => void;
+  accountHasEdit3: () => boolean;
   screenHasRemote: (r: unknown) => boolean;
 }
 type SR = ReturnType<typeof useSettings>;
@@ -136,6 +160,9 @@ const SUBJECTS: Subject[] = [
     accountHasEdit2: () => settingsOfDoc().trafficLightThresholds.amberPercent === 7,
     remoteChange: () => { h.state.doc = { ...h.state.doc, discountRateAnnual: 0.08 }; },
     screenHasRemote: (r) => (r as SR).settings?.discountRateAnnual === 0.08,
+    unrelatedOtherTab: () => { h.state.doc = { ...h.state.doc, teamPool: [...poolOfDoc(), { id: 'p8', name: 'Other tab', role: 'Developer' }] }; },
+    edit3: (r) => (r as SR).updateSettings((s) => ({ ...s, trafficLightThresholds: { ...s.trafficLightThresholds, redPercent: 21 } })),
+    accountHasEdit3: () => settingsOfDoc().trafficLightThresholds.redPercent === 21,
   },
   {
     name: 'useTeamPool',
@@ -147,6 +174,9 @@ const SUBJECTS: Subject[] = [
     accountHasEdit2: () => poolOfDoc().some((m) => m.name === 'Grace'),
     remoteChange: () => { h.state.doc = { ...h.state.doc, teamPool: [...poolOfDoc(), { id: 'p9', name: 'Linus', role: 'Developer' }] }; },
     screenHasRemote: (r) => (r as PR).pool.some((m) => m.name === 'Linus'),
+    unrelatedOtherTab: () => { h.state.doc = { ...h.state.doc, holidays: [{ id: 'h9', name: 'Other tab', startDate: '2027-07-05', endDate: '2027-07-05' }] }; },
+    edit3: (r) => { (r as PR).addPoolMember('Edsger', 'Architect'); },
+    accountHasEdit3: () => poolOfDoc().some((m) => m.name === 'Edsger'),
   },
 ];
 
@@ -168,7 +198,10 @@ beforeEach(() => {
   h.state.subs = [];
   h.state.saveHold = null;
   h.state.readHold = null;
+  h.state.readError = null;
+  h.state.reorderKeys = false;
   h.state.reads = 0;
+  vi.mocked(addToastGlobal).mockClear();
   h.state.doc = JSON.parse(JSON.stringify({ ...DEFAULT_SETTINGS, teamPool: [{ id: 'p1', name: 'Alan', role: 'Developer' }] }));
 });
 afterEach(() => {
@@ -183,7 +216,7 @@ for (const sub of SUBJECTS) {
           const hk = await mount(sub);
           await edit(sub.edit1, hk);
           await tick(delay);
-          await fire(trigger);
+          await fire(trigger, sub);
           await tick(150);
           expect.soft(sub.screenHasEdit1(hk.result.current), 'screen after the trigger').toBe(true);
           await tick(1500);
@@ -203,7 +236,7 @@ for (const sub of SUBJECTS) {
       await edit(sub.edit1, hk);
       await tick(520);
       expect(sub.accountHasEdit1(), 'precondition: not written yet').toBe(false);
-      await fire('other tab');
+      await fire('other tab', sub);
       await tick(150);
       expect.soft(sub.screenHasEdit1(hk.result.current), 'screen while the save is in flight').toBe(true);
       h.state.saveHold = null;
@@ -219,7 +252,7 @@ for (const sub of SUBJECTS) {
       const hk = await mount(sub);
       let release!: () => void;
       h.state.readHold = new Promise<void>((r) => { release = r; });
-      await fire('transaction');
+      await fire('transaction', sub);
       await edit(sub.edit1, hk);
       h.state.readHold = null;
       await act(async () => { release(); });
@@ -247,7 +280,7 @@ for (const sub of SUBJECTS) {
       await edit(sub.edit1, hk);
       await tick(750);
       const before = h.state.reads;
-      await fire('other tab');
+      await fire('other tab', sub);
       await tick(0);
       expect(h.state.reads, 'nothing unsent, so the reload is not deferred').toBeGreaterThan(before);
       expect(sub.screenHasEdit1(hk.result.current)).toBe(true);
@@ -265,17 +298,119 @@ for (const sub of SUBJECTS) {
       expect(sub.screenHasRemote(hk.result.current)).toBe(true);
     });
 
-    it('[FALSIFY-AFTER] a trigger while an edit is unsent makes no read until the save settles, then one', async () => {
+    it('[FALSIFY-AFTER] an emission while an edit is unsent reads the account at once (no deferral)', async () => {
       const hk = await mount(sub);
       const before = h.state.reads;
       await edit(sub.edit1, hk);
       await tick(50);
-      await fire('other tab');
-      await tick(100);
-      expect(h.state.reads, 'no read while the edit is in the debounce').toBe(before);
-      await tick(450);
-      expect(h.state.reads, 'one read after the save settled').toBe(before + 1);
+      await fire('other tab', sub);
+      await tick(0);
+      expect(h.state.reads, 'one read, sent at once').toBe(before + 1);
       expect(sub.screenHasEdit1(hk.result.current)).toBe(true);
+    });
+
+    it('[FAILS-TODAY] after a save has landed, a second unsent edit survives an unrelated trigger', async () => {
+      const hk = await mount(sub);
+      await edit(sub.edit1, hk);
+      await tick(750);
+      expect(sub.accountHasEdit1()).toBe(true);
+      await edit(sub.edit2, hk);
+      await tick(50);
+      await fire('transaction', sub);
+      await tick(0);
+      await edit(sub.edit3, hk);
+      await tick(1500);
+      expect(sub.accountHasEdit1()).toBe(true);
+      expect(sub.accountHasEdit2(), 'the second edit survives the third').toBe(true);
+      expect(sub.accountHasEdit3()).toBe(true);
+    });
+
+    it('[FAILS-TODAY] an answer whose keys come back in another order is not mistaken for someone else\'s change', async () => {
+      const hk = await mount(sub);
+      h.state.reorderKeys = true;
+      await edit(sub.edit1, hk);
+      await tick(50);
+      await fire('transaction', sub);
+      await tick(0);
+      expect.soft(sub.screenHasEdit1(hk.result.current), 'screen after the trigger').toBe(true);
+      await tick(1500);
+      await edit(sub.edit2, hk);
+      await tick(1500);
+      expect(sub.accountHasEdit1(), 'the first edit survives the second').toBe(true);
+      expect(sub.accountHasEdit2()).toBe(true);
+    });
+
+    it('[FAILS-TODAY] a save that lands while a read is out: the older answer is not applied', async () => {
+      const hk = await mount(sub);
+      await edit(sub.edit1, hk);
+      await tick(50);
+      let release!: () => void;
+      h.state.readHold = new Promise<void>((r) => { release = r; });
+      await fire('transaction', sub); // the read answers with the pre-edit copy...
+      await tick(750); // ...and the edit's save lands before it does
+      expect(sub.accountHasEdit1()).toBe(true);
+      h.state.readHold = null;
+      await act(async () => { release(); });
+      await tick(0);
+      expect.soft(sub.screenHasEdit1(hk.result.current), 'screen after the older answer').toBe(true);
+      await edit(sub.edit2, hk);
+      await tick(1500);
+      expect(sub.accountHasEdit1(), 'the first edit survives the second').toBe(true);
+      expect(sub.accountHasEdit2()).toBe(true);
+    });
+
+    it('[FALSIFY-AFTER] nothing runs after the page unmounts: a refused read raises no toast', async () => {
+      const hk = await mount(sub);
+      let release!: () => void;
+      h.state.readHold = new Promise<void>((r) => { release = r; });
+      await fire('other tab', sub);
+      hk.unmount();
+      h.state.readError = Object.assign(new Error('gone'), { code: 'unavailable' });
+      h.state.readHold = null;
+      await act(async () => { release(); });
+      await tick(0);
+      expect(addToastGlobal).not.toHaveBeenCalled();
     });
   });
 }
+
+/**
+ * The person's other tab changes the very data this hook writes while an edit
+ * is unsent here. The hook does what v0.49.1 did, so these assert v0.49.1's
+ * outcome for both parties, and pass at v0.49.1 (`225e622`). At the first build
+ * of this PR (`339c3b1`, a deferral) the other tab's change was the one lost.
+ */
+describe('someone else changes the same data while an edit is unsent: as v0.49.1', () => {
+  it('[REGRESSION] R8 (useTeamPool): Ann renamed here, Bob added in the other tab, a second edit here', async () => {
+    h.state.doc = { ...h.state.doc, teamPool: [{ id: 'p1', name: 'Ann', role: 'Developer' }] };
+    const hk = await mount(SUBJECTS[1]);
+    await act(() => { (hk.result.current as PR).updatePoolMember('p1', { name: 'Ann Lee' }); });
+    await tick(50);
+    h.state.doc = { ...h.state.doc, teamPool: [...poolOfDoc(), { id: 'p2', name: 'Bob', role: 'Tester' }] };
+    await deliverSettingsSnapshot();
+    await tick(0);
+    expect((hk.result.current as PR).pool.map((m) => m.name), 'the screen shows the other tab\'s pool').toEqual(['Ann', 'Bob']);
+    await tick(1500);
+    await act(() => { (hk.result.current as PR).addPoolMember('Grace', 'Tester'); });
+    await tick(1500);
+    expect(poolOfDoc().some((m) => m.name === 'Bob'), 'other tab: Bob is kept').toBe(true);
+    expect(poolOfDoc().some((m) => m.name === 'Grace'), 'this tab: the second edit is kept').toBe(true);
+    expect(poolOfDoc().find((m) => m.id === 'p1')?.name, 'this tab: the rename is lost, as at v0.49.1').toBe('Ann');
+  });
+
+  it('[REGRESSION] its useSettings twin: a rate change here, a holiday added in the other tab, a second edit here', async () => {
+    const hk = await mount(SUBJECTS[0]);
+    await edit(SUBJECTS[0].edit1, hk); // discount 0.05
+    await tick(50);
+    h.state.doc = { ...h.state.doc, holidays: [{ id: 'h9', name: 'Other tab', startDate: '2027-07-05', endDate: '2027-07-05' }] };
+    await deliverSettingsSnapshot();
+    await tick(0);
+    expect((hk.result.current as SR).settings?.holidays.map((x) => x.name), 'the screen shows the other tab\'s holiday').toEqual(['Other tab']);
+    await tick(1500);
+    await edit(SUBJECTS[0].edit2, hk); // amber 7
+    await tick(1500);
+    expect(settingsOfDoc().holidays.map((x) => x.name), 'other tab: the holiday is kept').toEqual(['Other tab']);
+    expect(SUBJECTS[0].accountHasEdit2(), 'this tab: the second edit is kept').toBe(true);
+    expect(SUBJECTS[0].accountHasEdit1(), 'this tab: the first edit is lost, as at v0.49.1').toBe(false);
+  });
+});

@@ -13,6 +13,7 @@ import { UNDO_STACK_LIMIT } from '@/lib/constants';
 import { addToastGlobal } from '@/components/Toast';
 import { describeStorageError, describeWriteError } from '@/lib/storage/localStorage';
 import { isLeaving } from '@/lib/firebase/leftProjects';
+import { sameProjectContent } from '@/lib/storage/sameContent';
 
 function pushBounded(stack: Project[], snapshot: Project): Project[] {
   const next = [...stack, snapshot];
@@ -77,24 +78,39 @@ export function useProject(id: string) {
   // not an event without `includeMetadataChanges`). The person's NEXT edit was
   // then built on the reverted copy and wrote the old value back.
   //
-  // The rule now: while an edit is unsent (waiting in the debounce, or its
-  // save not yet settled) a reload is DEFERRED, and it runs once the last save
-  // settles. A read whose answer predates a local edit (the edit was made
-  // while the read was out) is discarded and re-run the same way. Nothing
-  // about WHEN or WHAT a save writes changes; only when the re-read runs and
-  // whether its answer is applied.
-  //
-  // ⚠️ Settled means resolved OR rejected. After a refused save the account is
-  // the truth and the person has already been told by the save's toast.
+  // The rule now. `baseRef` is the last copy of the account this hook KNOWS:
+  // set by a read it applied and by a save it saw land (a save writes every
+  // content field, so the sent copy IS the account's). `baseVersionRef` moves
+  // whenever `baseRef` is set. An emission reads at once, and the answer is:
+  //   1. dropped, if the hook has unmounted;
+  //   2. dropped and read again, if `baseRef` moved while the read was out
+  //      (the answer is older than what the hook already knows);
+  //   3. applied, if nothing is unsent (as before v0.49.2);
+  //   4. NOT applied, if something is unsent and the answer's content equals
+  //      `baseRef`: nobody else changed this project, so the person's copy is
+  //      kept and their queued save writes it;
+  //   5. applied, if something is unsent and the answer differs from `baseRef`:
+  //      someone else changed this project, and the hook does exactly what
+  //      v0.49.1 did (the queued save is left as it is). Concurrent edits to
+  //      the same project are a later design item.
+  // "Unsent" = waiting in the debounce, or its save not yet settled (resolved
+  // or rejected). A refused save does not move `baseRef`.
   const inFlightRef = useRef(0);
-  const editGenRef = useRef(0);
-  const reloadDeferredRef = useRef(false);
-  const afterSaveSettledRef = useRef<() => void>(() => {});
+  const baseRef = useRef<Project | null>(null);
+  const baseVersionRef = useRef(0);
+  const mountedRef = useRef(true);
+  const reloadRef = useRef<() => Promise<void>>(async () => {});
+
+  const setBase = useCallback((p: Project | null) => {
+    baseRef.current = p;
+    baseVersionRef.current += 1;
+  }, []);
 
   const persistProjectFn = useCallback(async (p: Project) => {
     inFlightRef.current += 1;
     try {
       await repository.saveProject(p);
+      setBase(p);
     } catch (err) {
       addToastGlobal(
         describeWriteError(err, 'Failed to save project. Please check your connection.'),
@@ -103,9 +119,8 @@ export function useProject(id: string) {
       throw err;
     } finally {
       inFlightRef.current -= 1;
-      afterSaveSettledRef.current();
     }
-  }, [repository]);
+  }, [repository, setBase]);
   const { save: persistProject, flush, isPending } = useDebouncedSave<Project>(persistProjectFn, id);
 
   const hasUnsentEdit = useCallback(
@@ -114,11 +129,7 @@ export function useProject(id: string) {
   );
 
   const reload = useCallback(async () => {
-    if (hasUnsentEdit()) {
-      reloadDeferredRef.current = true;
-      return;
-    }
-    const gen = editGenRef.current;
+    const version = baseVersionRef.current;
     // v0.38.0: `getProject` reads through `getProjects`, which now THROWS when
     // stored data is unreadable rather than silently reporting an empty list.
     // Without this catch that rejection is unhandled and the page sits on the
@@ -126,15 +137,18 @@ export function useProject(id: string) {
     // app, so a read that can throw needs its handler at the call site.
     try {
       const p = await repository.getProject(id);
-      if (editGenRef.current !== gen) {
-        // v0.49.2: the person edited while this read was out, so its answer
-        // predates that edit. Do not apply it; read again once it has landed.
-        reloadDeferredRef.current = true;
-        afterSaveSettledRef.current();
+      if (!mountedRef.current) return; // v0.49.2 rule 1
+      if (baseVersionRef.current !== version) {
+        // v0.49.2 rule 2: older than what this hook already knows. Read again.
+        void reloadRef.current();
         return;
       }
+      // v0.49.2 rule 4: nobody else changed it; keep the person's copy.
+      if (hasUnsentEdit() && sameProjectContent(p, baseRef.current)) return;
+      setBase(p); // rules 3 and 5
       applyProject(p);
     } catch (err) {
+      if (!mountedRef.current) return; // v0.49.2 rule 1
       // v0.47.6 (A-01): the reader is leaving this project, so a refused read is
       // the expected result, not a fault. Stay quiet and keep what is on screen
       // until the page navigates away. See `leftProjects.ts`.
@@ -145,19 +159,19 @@ export function useProject(id: string) {
       );
       applyProject(null);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
-  }, [id, applyProject, repository, hasUnsentEdit]);
+  }, [id, applyProject, repository, hasUnsentEdit, setBase]);
 
-  // v0.49.2: runs a deferred reload once nothing is unsent. Called when a save
-  // settles, and when a read was discarded because an edit overtook it.
   useEffect(() => {
-    afterSaveSettledRef.current = () => {
-      if (!reloadDeferredRef.current || hasUnsentEdit()) return;
-      reloadDeferredRef.current = false;
-      void reload();
-    };
-  }, [reload, hasUnsentEdit]);
+    reloadRef.current = reload;
+  }, [reload]);
+
+  // v0.49.2 rule 1: nothing this hook started runs on after it unmounts.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // Fetch-on-mount + cloudSyncBus subscription — externally driven, not cascading.
   useEffect(() => {
@@ -190,7 +204,6 @@ export function useProject(id: string) {
         redoRef.current = [];
       }
 
-      editGenRef.current += 1; // v0.49.2: see reload()
       projectRef.current = updated;
       setProject(updated);
       // Persist SYNCHRONOUSLY (not inside a deferred setState updater) so a
@@ -230,7 +243,6 @@ export function useProject(id: string) {
     const current = projectRef.current;
     if (current) redoRef.current = pushBounded(redoRef.current, current);
 
-    editGenRef.current += 1; // v0.49.2: see reload()
     projectRef.current = snapshot;
     setProject(snapshot);
     // Persist immediately, bypassing the 500ms debounce. persistProject queues
@@ -253,7 +265,6 @@ export function useProject(id: string) {
     const current = projectRef.current;
     if (current) undoRef.current = pushBounded(undoRef.current, current);
 
-    editGenRef.current += 1; // v0.49.2: see reload()
     projectRef.current = snapshot;
     setProject(snapshot);
     persistProject(snapshot);

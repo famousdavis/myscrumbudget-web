@@ -11,6 +11,7 @@ import { useDebouncedSave } from '@/hooks/useDebouncedSave';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { addToastGlobal } from '@/components/Toast';
 import { describeStorageError, describeWriteError } from '@/lib/storage/localStorage';
+import { sameSettingsContent } from '@/lib/storage/sameContent';
 
 export function useSettings() {
   const { repository } = useRepository();
@@ -25,18 +26,32 @@ export function useSettings() {
   // reload replaced them at once, even with an edit still in the 500 ms
   // debounce or its save not yet settled; the save then landed, and the next
   // edit was built on the reverted copy and wrote the old value back. The rule
-  // is `useProject`'s: while an edit is unsent a reload is DEFERRED until the
-  // last save settles (resolved or rejected), and a read an edit overtook is
-  // discarded and re-run. When and what a save writes is unchanged.
+  // is `useProject`'s (read its comment): `baseRef` is the last copy this hook
+  // knows, and an answer that arrives while an edit is unsent is applied only
+  // if someone else changed the four keys this hook writes, exactly as v0.49.1
+  // did; otherwise the person's copy is kept.
+  //
+  // v0.49.2 (F4): the live value is held in `settingsRef` and every edit is
+  // computed from it and saved OUTSIDE any `setState` updater, as in
+  // `useProject`, so whether an edit is unsent never depends on when React
+  // runs an updater.
+  const settingsRef = useRef<Settings | null>(null);
   const inFlightRef = useRef(0);
-  const editGenRef = useRef(0);
-  const reloadDeferredRef = useRef(false);
-  const afterSaveSettledRef = useRef<() => void>(() => {});
+  const baseRef = useRef<Settings | null>(null);
+  const baseVersionRef = useRef(0);
+  const mountedRef = useRef(true);
+  const reloadRef = useRef<() => Promise<void>>(async () => {});
+
+  const setBase = useCallback((s: Settings | null) => {
+    baseRef.current = s;
+    baseVersionRef.current += 1;
+  }, []);
 
   const persistSettingsFn = useCallback(async (s: Settings) => {
     inFlightRef.current += 1;
     try {
       await repository.saveSettings(s);
+      setBase(s);
     } catch (err) {
       addToastGlobal(
         describeWriteError(err, 'Failed to save settings. Please check your connection.'),
@@ -45,15 +60,9 @@ export function useSettings() {
       throw err;
     } finally {
       inFlightRef.current -= 1;
-      afterSaveSettledRef.current();
     }
-  }, [repository]);
-  const { save: queueSave, flush, isPending } = useDebouncedSave<Settings>(persistSettingsFn);
-  // v0.49.2: every edit goes through here, so the edit counter sees it.
-  const persistSettings = useCallback((value: Settings) => {
-    editGenRef.current += 1;
-    queueSave(value);
-  }, [queueSave]);
+  }, [repository, setBase]);
+  const { save: persistSettings, flush, isPending } = useDebouncedSave<Settings>(persistSettingsFn);
 
   const hasUnsentEdit = useCallback(
     () => isPending() || inFlightRef.current > 0,
@@ -61,22 +70,22 @@ export function useSettings() {
   );
 
   const reload = useCallback(async () => {
-    if (hasUnsentEdit()) {
-      reloadDeferredRef.current = true;
-      return;
-    }
-    const gen = editGenRef.current;
+    const version = baseVersionRef.current;
     try {
       const s = await repository.getSettings();
-      if (editGenRef.current !== gen) {
-        // v0.49.2: an edit was made while this read was out, so its answer
-        // predates it. Do not apply it; read again once the edit has landed.
-        reloadDeferredRef.current = true;
-        afterSaveSettledRef.current();
+      if (!mountedRef.current) return; // v0.49.2 rule 1
+      if (baseVersionRef.current !== version) {
+        // v0.49.2 rule 2: older than what this hook already knows. Read again.
+        void reloadRef.current();
         return;
       }
+      // v0.49.2 rule 4: nobody else changed them; keep the person's copy.
+      if (hasUnsentEdit() && sameSettingsContent(s, baseRef.current)) return;
+      setBase(s); // rules 3 and 5
+      settingsRef.current = s;
       setSettings(s);
     } catch (err) {
+      if (!mountedRef.current) return; // v0.49.2 rule 1
       const code = (err as { code?: string })?.code;
       if (code !== 'permission-denied') {
         // v0.31.0 (I2): permission-denied is silent across the cloud-sync
@@ -96,18 +105,19 @@ export function useSettings() {
         );
       }
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
-  }, [repository, hasUnsentEdit]);
+  }, [repository, hasUnsentEdit, setBase]);
 
-  // v0.49.2: runs a deferred reload once nothing is unsent.
   useEffect(() => {
-    afterSaveSettledRef.current = () => {
-      if (!reloadDeferredRef.current || hasUnsentEdit()) return;
-      reloadDeferredRef.current = false;
-      void reload();
-    };
-  }, [reload, hasUnsentEdit]);
+    reloadRef.current = reload;
+  }, [reload]);
+
+  // v0.49.2 rule 1: nothing this hook started runs on after it unmounts.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // Fetch-on-mount + cloudSyncBus subscription — externally driven, not cascading.
   useEffect(() => {
@@ -125,12 +135,12 @@ export function useSettings() {
 
   const updateSettings = useCallback(
     (updater: (prev: Settings) => Settings) => {
-      setSettings((prev) => {
-        if (!prev) return prev;
-        const updated = updater(prev);
-        persistSettings(updated);
-        return updated;
-      });
+      const prev = settingsRef.current;
+      if (!prev) return;
+      const updated = updater(prev);
+      settingsRef.current = updated;
+      setSettings(updated);
+      persistSettings(updated);
     },
     [persistSettings]
   );

@@ -34,6 +34,10 @@
  * The screen checks inside the loss cases are `expect.soft`, so at v0.49.1 the
  * failure also reports the account-level loss the person suffers.
  *
+ * Fix round 1 (the review's M-01): when someone ELSE changes this project while
+ * an edit is unsent, the hook does exactly what v0.49.1 did. The tests for that
+ * (R1e, R2) assert v0.49.1's outcome for BOTH parties, and pass at v0.49.1.
+ *
  * Labels: [FAILS-TODAY] fails at v0.49.1 on a real assertion; [REGRESSION]
  * passes at v0.49.1 and must keep passing (the controls); [FALSIFY-AFTER]
  * pins a rule that has no v0.49.1 counterpart.
@@ -46,11 +50,19 @@ import type { Project } from '@/types/domain';
 const h = vi.hoisted(() => {
   type SnapHandler = (snap: unknown) => void;
   const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+  // Firestore answers with map keys in its own order: reverse every object's.
+  const reorder = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(reorder);
+    if (v === null || typeof v !== 'object') return v;
+    return Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reorder(x)]));
+  };
   const state = {
     subs: [] as { onNext: SnapHandler }[],
     account: {} as Record<string, unknown>,
     saveHold: null as Promise<void> | null,
     readHold: null as Promise<void> | null,
+    readError: null as Error | null,
+    reorderKeys: false,
     reads: 0,
     saves: 0,
     saveError: null as Error | null,
@@ -58,8 +70,10 @@ const h = vi.hoisted(() => {
   const repo = {
     async getProject(id: string) {
       state.reads += 1;
-      const answer = state.account[id] ? clone(state.account[id]) : null;
+      const copy = state.account[id] ? clone(state.account[id]) : null;
+      const answer = state.reorderKeys ? reorder(copy) : copy;
       if (state.readHold) await state.readHold;
+      if (state.readError) throw state.readError;
       return answer;
     },
     async saveProject(p: { id: string }) {
@@ -97,6 +111,7 @@ vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ user: h.user }) 
 vi.mock('@/components/RepositoryProvider', () => ({ useRepository: () => h.repoValue }));
 vi.mock('@/components/Toast', () => ({ addToastGlobal: vi.fn() }));
 
+import { addToastGlobal } from '@/components/Toast';
 import { useCloudSync } from '@/hooks/useCloudSync';
 import { useProject } from '../useProject';
 
@@ -153,7 +168,10 @@ beforeEach(() => {
   h.state.subs = [];
   h.state.saveHold = null;
   h.state.readHold = null;
+  h.state.readError = null;
+  h.state.reorderKeys = false;
   h.state.reads = 0;
+  vi.mocked(addToastGlobal).mockClear();
   h.state.saves = 0;
   h.state.saveError = null;
   h.state.account = {
@@ -298,23 +316,6 @@ describe('useProject — a reload from the account keeps an unsent edit (v0.49.2
     expect(hk.result.current.project?.name).toBe('Alpha (renamed by u2)');
   });
 
-  it('[FAILS-TODAY] a collaborator\'s change to THIS project while an edit is unsent: the screen ends equal to the account', async () => {
-    // A save writes the whole project (all content fields), so the later save
-    // wins the document: last write wins, as before v0.49.2. What changes is
-    // that the screen no longer shows a copy the account does not hold.
-    const hk = await mount();
-    await edit1(hk);
-    await tick(50);
-    h.state.account.A = { ...A(), name: 'Alpha (renamed by u2)' };
-    await deliverProjectsSnapshot();
-    await tick(150);
-    expect(hk.result.current.project?.endDate, 'the unsent edit stays on screen').toBe('2027-09-30');
-    await tick(1500);
-    expect(A().endDate).toBe('2027-09-30');
-    expect(A().name, 'last write wins: this save carried "Alpha"').toBe('Alpha');
-    expect(hk.result.current.project, 'screen equals the account').toEqual(A());
-  });
-
   it('[REGRESSION] a collaborator\'s change to THIS project after the save landed reaches the screen', async () => {
     const hk = await mount();
     await edit1(hk);
@@ -326,31 +327,158 @@ describe('useProject — a reload from the account keeps an unsent edit (v0.49.2
     expect(hk.result.current.project?.endDate).toBe('2027-09-30');
   });
 
-  it('[FALSIFY-AFTER] several triggers while an edit is unsent make no read until it settles, then one', async () => {
+  it('[FALSIFY-AFTER] an emission while an edit is unsent reads the account at once (no deferral)', async () => {
     const hk = await mount();
     const before = h.state.reads;
     await edit1(hk);
     await tick(50);
     await fire('membership');
-    await tick(50);
-    await fire('collaborator');
-    await tick(100);
-    expect(h.state.reads, 'no read while the edit is in the debounce').toBe(before);
-    await tick(400);
-    expect(h.state.reads, 'one read after the save settled').toBe(before + 1);
+    await tick(0);
+    expect(h.state.reads, 'one read, sent at once').toBe(before + 1);
     expect(hk.result.current.project?.endDate).toBe('2027-09-30');
   });
 
-  it('[FALSIFY-AFTER] a refused save still settles: the deferred reload then shows the account', async () => {
-    h.state.saveError = Object.assign(new Error('denied'), { code: 'permission-denied' });
+  it('[FAILS-TODAY] an unrelated trigger leaves the open project untouched (the same object), so an open field\'s draft is never replaced', async () => {
     const hk = await mount();
+    await edit1(hk);
+    const before = hk.result.current.project;
+    await tick(50);
+    await fire('collaborator');
+    await tick(0);
+    expect(hk.result.current.project).toBe(before);
+  });
+
+  it('[FAILS-TODAY] after a save has landed, a second unsent edit survives an unrelated trigger', async () => {
+    // The hook's copy of the account moves when a save lands; without that
+    // the account (edit 1 in it) looks like someone else's change.
+    const hk = await mount();
+    await edit1(hk);
+    await tick(750);
+    expect(A().endDate).toBe('2027-09-30');
+    await edit2(hk);
+    await tick(50);
+    await fire('collaborator');
+    await tick(0);
+    expect.soft(hk.result.current.project?.name, 'screen after the trigger').toBe('Alpha renamed');
+    await act(() => { hk.result.current.updateProject((p) => ({ ...p, startDate: '2027-02-01' })); });
+    await tick(1500);
+    expect(A().endDate).toBe('2027-09-30');
+    expect(A().name, 'the second edit survives the third').toBe('Alpha renamed');
+    expect(A().startDate).toBe('2027-02-01');
+  });
+
+  it('[FAILS-TODAY] an answer whose keys come back in another order is not mistaken for someone else\'s change', async () => {
+    const hk = await mount();
+    h.state.reorderKeys = true;
     await edit1(hk);
     await tick(50);
     await fire('membership');
-    await tick(150);
-    expect(hk.result.current.project?.endDate, 'kept while the save is pending').toBe('2027-09-30');
-    await tick(500);
-    expect(A().endDate, 'refused: the account never got it').toBe('2027-06-30');
-    expect(hk.result.current.project?.endDate, 'after it settles the screen shows the account').toBe('2027-06-30');
+    await tick(0);
+    expect.soft(hk.result.current.project?.endDate, 'screen after the trigger').toBe('2027-09-30');
+    await tick(1500);
+    await edit2(hk);
+    await tick(1500);
+    expect(A().endDate, 'the first edit survives the second').toBe('2027-09-30');
+    expect(A().name).toBe('Alpha renamed');
+  });
+
+  it('[FAILS-TODAY] a save that lands while a read is out: the older answer is not applied', async () => {
+    const hk = await mount();
+    await edit1(hk);
+    await tick(50);
+    let release!: () => void;
+    h.state.readHold = new Promise<void>((r) => { release = r; });
+    await fire('membership'); // the read answers with the pre-edit copy...
+    await tick(750); // ...and the edit's save lands before it does
+    expect(A().endDate).toBe('2027-09-30');
+    h.state.readHold = null;
+    await act(async () => { release(); });
+    await tick(0);
+    expect.soft(hk.result.current.project?.endDate, 'screen after the older answer').toBe('2027-09-30');
+    await edit2(hk);
+    await tick(1500);
+    expect(A().endDate, 'the first edit survives the second').toBe('2027-09-30');
+    expect(A().name).toBe('Alpha renamed');
+  });
+
+  it('[FALSIFY-AFTER] nothing runs after the page unmounts: a refused read raises no toast', async () => {
+    const hk = await mount();
+    let release!: () => void;
+    h.state.readHold = new Promise<void>((r) => { release = r; });
+    await fire('collaborator');
+    hk.unmount();
+    h.state.readError = Object.assign(new Error('gone'), { code: 'not-found' });
+    h.state.readHold = null;
+    await act(async () => { release(); });
+    await tick(0);
+    expect(addToastGlobal).not.toHaveBeenCalled();
+  });
+
+  it('[FALSIFY-AFTER] nothing runs after the page unmounts: an overtaken read is not sent again', async () => {
+    const hk = await mount();
+    let release!: () => void;
+    h.state.readHold = new Promise<void>((r) => { release = r; });
+    await fire('collaborator'); // read out
+    await edit1(hk);
+    await tick(750); // the save lands while the read is out
+    expect(A().endDate).toBe('2027-09-30');
+    hk.unmount();
+    const before = h.state.reads;
+    h.state.readHold = null;
+    await act(async () => { release(); });
+    await tick(0);
+    expect(h.state.reads, 'no read after unmount').toBe(before);
+  });
+});
+
+/**
+ * Someone ELSE changes this project while the person has an edit unsent. The
+ * hook does what v0.49.1 did, so these assert v0.49.1's outcome for both
+ * parties, and pass at v0.49.1 (`225e622`). At the first build of this PR
+ * (`339c3b1`, a deferral) the collaborator's change was the one lost.
+ */
+describe('useProject — someone else changes THIS project while an edit is unsent: as v0.49.1', () => {
+  it('[REGRESSION] R2: edit, a collaborator renames this project, a second edit to another field', async () => {
+    const hk = await mount();
+    await edit1(hk); // endDate 2027-09-30
+    await tick(50);
+    h.state.account.A = { ...A(), name: 'Alpha (renamed by u2)' };
+    await deliverProjectsSnapshot();
+    await tick(0);
+    expect(hk.result.current.project?.name, 'the screen shows the collaborator\'s change').toBe('Alpha (renamed by u2)');
+    await tick(1500);
+    await act(() => { hk.result.current.updateProject((p) => ({ ...p, startDate: '2027-02-01' })); });
+    await tick(1500);
+    expect(A().name, 'collaborator: the rename is kept').toBe('Alpha (renamed by u2)');
+    expect(A().startDate, 'person: the second edit is kept').toBe('2027-02-01');
+    expect(A().endDate, 'person: the first edit is lost, as at v0.49.1').toBe('2027-06-30');
+  });
+
+  it('[REGRESSION] R1e: the person types Notes every 200 ms while a collaborator moves the end date; both kept', async () => {
+    h.state.account.A = {
+      ...A(),
+      reforecasts: [{ id: 'rf1', name: 'Baseline', notes: '' }],
+      activeReforecastId: 'rf1',
+    };
+    const hk = await mount();
+    const text = 'Waiting on the vendor quote';
+    const type = (n: number) => act(() => {
+      hk.result.current.updateProject((p) => ({
+        ...p,
+        reforecasts: p.reforecasts.map((rf) => (rf.id === 'rf1' ? { ...rf, notes: text.slice(0, n) } : rf)),
+      }));
+    });
+    for (let n = 1; n <= 12; n += 1) {
+      await type(n);
+      if (n === 3) {
+        h.state.account.A = { ...A(), endDate: '2027-12-31' };
+        await deliverProjectsSnapshot();
+      }
+      await tick(200);
+    }
+    await tick(1500);
+    expect(A().endDate, 'collaborator: the new end date is kept').toBe('2027-12-31');
+    expect(A().reforecasts[0].notes, 'person: the typed text is kept').toBe(text.slice(0, 12));
+    expect(hk.result.current.project?.endDate, 'and the screen shows both').toBe('2027-12-31');
   });
 });
