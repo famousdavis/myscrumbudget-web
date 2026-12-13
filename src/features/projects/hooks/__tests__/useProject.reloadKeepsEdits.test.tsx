@@ -31,6 +31,9 @@
  * trigger, but the hook cannot tell them apart. The emulator probe kept with
  * the PR as evidence ran both through the real SDK and the deployed rules.
  *
+ * The screen checks inside the loss cases are `expect.soft`, so at v0.49.1 the
+ * failure also reports the account-level loss the person suffers.
+ *
  * Labels: [FAILS-TODAY] fails at v0.49.1 on a real assertion; [REGRESSION]
  * passes at v0.49.1 and must keep passing (the controls); [FALSIFY-AFTER]
  * pins a rule that has no v0.49.1 counterpart.
@@ -172,10 +175,10 @@ describe('useProject — a reload from the account keeps an unsent edit (v0.49.2
         await tick(delay);
         await fire(trigger);
         await tick(150);
-        expect(hk.result.current.project?.endDate, 'screen after the trigger').toBe('2027-09-30');
+        expect.soft(hk.result.current.project?.endDate, 'screen after the trigger').toBe('2027-09-30');
         await tick(1500);
         expect(A().endDate, 'account after the save').toBe('2027-09-30');
-        expect(hk.result.current.project?.endDate, 'screen after the save').toBe('2027-09-30');
+        expect.soft(hk.result.current.project?.endDate, 'screen after the save').toBe('2027-09-30');
         await edit2(hk);
         await tick(1500);
         expect(A().endDate, 'the first edit survives the second').toBe('2027-09-30');
@@ -193,12 +196,12 @@ describe('useProject — a reload from the account keeps an unsent edit (v0.49.2
     expect(A().endDate, 'precondition: not written yet').toBe('2027-06-30');
     await fire('membership');
     await tick(150);
-    expect(hk.result.current.project?.endDate, 'screen while the save is in flight').toBe('2027-09-30');
+    expect.soft(hk.result.current.project?.endDate, 'screen while the save is in flight').toBe('2027-09-30');
     h.state.saveHold = null;
     await act(async () => { release(); });
     await tick(50);
     expect(A().endDate).toBe('2027-09-30');
-    expect(hk.result.current.project?.endDate, 'screen after the deferred reload').toBe('2027-09-30');
+    expect.soft(hk.result.current.project?.endDate, 'screen after the deferred reload').toBe('2027-09-30');
     await edit2(hk);
     await tick(1500);
     expect(A().endDate, 'the first edit survives the second').toBe('2027-09-30');
@@ -214,7 +217,7 @@ describe('useProject — a reload from the account keeps an unsent edit (v0.49.2
     h.state.readHold = null;
     await act(async () => { release(); });
     await tick(0);
-    expect(hk.result.current.project?.endDate, 'screen after the stale answer').toBe('2027-09-30');
+    expect.soft(hk.result.current.project?.endDate, 'screen after the stale answer').toBe('2027-09-30');
     await tick(1500);
     await edit2(hk);
     await tick(1500);
