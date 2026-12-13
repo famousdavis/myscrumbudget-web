@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { ProjectSummary } from '../ProjectSummary';
 import type { Project, ProjectMetrics, Reforecast } from '@/types/domain';
 
@@ -112,5 +112,49 @@ describe('Actual Cost tile — spend to date', () => {
     expect(screen.queryByText(/plan$/)).toBeNull();
     renderTile(30_000, 32_360, '2026-10-31', false);
     expect(screen.queryByText(/plan$/)).toBeNull();
+  });
+});
+
+describe('Actual Cost tile — a typed draft survives a reload (v0.49.2)', () => {
+  function renderEditable(actualCost: number) {
+    return (
+      <ProjectSummary
+        project={PROJECT}
+        activeReforecast={reforecast()}
+        metrics={null}
+        actualCost={actualCost}
+        baselineBudget={254_633}
+        onActualCostChange={() => {}}
+      />
+    );
+  }
+  const openAndType = (text: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Actual Cost' }));
+    const input = screen.getByRole('spinbutton') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: text } });
+    return input;
+  };
+
+  it('[FAILS-TODAY] a new value from the account does not replace the draft being typed', () => {
+    // A collaborator changes Actual Cost while this person is typing in it:
+    // the reload hands the tile a new value with the field still open.
+    const view = render(renderEditable(30_000));
+    openAndType('41000');
+    view.rerender(renderEditable(35_000));
+    expect((screen.getByRole('spinbutton') as HTMLInputElement).value).toBe('41000');
+  });
+
+  it('[REGRESSION] Escape after such a reload shows the account\'s value', () => {
+    const view = render(renderEditable(30_000));
+    const input = openAndType('41000');
+    view.rerender(renderEditable(35_000));
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.getByText('$35,000')).toBeInTheDocument();
+  });
+
+  it('[REGRESSION] with the field closed, a new value from the account is shown', () => {
+    const view = render(renderEditable(30_000));
+    view.rerender(renderEditable(35_000));
+    expect(screen.getByText('$35,000')).toBeInTheDocument();
   });
 });

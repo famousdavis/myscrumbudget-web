@@ -62,11 +62,16 @@ export function useDebouncedSave<T>(saveFn: (value: T) => void, registryKey?: st
     pendingRef.current = null;
   }, []);
 
+  // v0.49.2: read-only. True while a value waits in the debounce, i.e. an edit
+  // has been made and its save has not started. Changes nothing; `useProject`
+  // reads it so a reload from the account does not overwrite an unsent edit.
+  const isPending = useCallback(() => pendingRef.current !== null, []);
+
   useEffect(() => {
     const unregisterGlobal = register(cancel, flush);
     const unregisterKeyed = registryKey ? registerKeyed(registryKey, cancel) : () => {};
     return () => { unregisterGlobal(); unregisterKeyed(); };
   }, [cancel, flush, registryKey]);
 
-  return { save, flush, cancel };
+  return { save, flush, cancel, isPending };
 }

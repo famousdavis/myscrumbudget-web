@@ -62,7 +62,63 @@ export function useProject(id: string) {
     setProject(p);
   }, []);
 
+  // ── v0.49.2: a reload from the account never overwrites an unsent edit ──
+  //
+  // A projects-listener emission reloads the open project. Any non-pending
+  // snapshot of the projects QUERY does it: a membership change on the server
+  // (an invitation claimed from any SPERT app's tab, a share, a removal) and a
+  // collaborator's write to ANY project this person can see. Until v0.49.2 the
+  // reload replaced the open project at once, even while the person's last
+  // edit was still in the 500 ms debounce or its save was still on its way
+  // (`saveProject` awaits a settings read before its `setDoc`). The read
+  // answered with the pre-edit copy, the screen and `projectRef` reverted, the
+  // queued save landed anyway, and its confirmation raised no event (the
+  // listener skips our own pending echo, and the server's acknowledgement is
+  // not an event without `includeMetadataChanges`). The person's NEXT edit was
+  // then built on the reverted copy and wrote the old value back.
+  //
+  // The rule now: while an edit is unsent (waiting in the debounce, or its
+  // save not yet settled) a reload is DEFERRED, and it runs once the last save
+  // settles. A read whose answer predates a local edit (the edit was made
+  // while the read was out) is discarded and re-run the same way. Nothing
+  // about WHEN or WHAT a save writes changes; only when the re-read runs and
+  // whether its answer is applied.
+  //
+  // ⚠️ Settled means resolved OR rejected. After a refused save the account is
+  // the truth and the person has already been told by the save's toast.
+  const inFlightRef = useRef(0);
+  const editGenRef = useRef(0);
+  const reloadDeferredRef = useRef(false);
+  const afterSaveSettledRef = useRef<() => void>(() => {});
+
+  const persistProjectFn = useCallback(async (p: Project) => {
+    inFlightRef.current += 1;
+    try {
+      await repository.saveProject(p);
+    } catch (err) {
+      addToastGlobal(
+        describeWriteError(err, 'Failed to save project. Please check your connection.'),
+        'error',
+      );
+      throw err;
+    } finally {
+      inFlightRef.current -= 1;
+      afterSaveSettledRef.current();
+    }
+  }, [repository]);
+  const { save: persistProject, flush, isPending } = useDebouncedSave<Project>(persistProjectFn, id);
+
+  const hasUnsentEdit = useCallback(
+    () => isPending() || inFlightRef.current > 0,
+    [isPending],
+  );
+
   const reload = useCallback(async () => {
+    if (hasUnsentEdit()) {
+      reloadDeferredRef.current = true;
+      return;
+    }
+    const gen = editGenRef.current;
     // v0.38.0: `getProject` reads through `getProjects`, which now THROWS when
     // stored data is unreadable rather than silently reporting an empty list.
     // Without this catch that rejection is unhandled and the page sits on the
@@ -70,6 +126,13 @@ export function useProject(id: string) {
     // app, so a read that can throw needs its handler at the call site.
     try {
       const p = await repository.getProject(id);
+      if (editGenRef.current !== gen) {
+        // v0.49.2: the person edited while this read was out, so its answer
+        // predates that edit. Do not apply it; read again once it has landed.
+        reloadDeferredRef.current = true;
+        afterSaveSettledRef.current();
+        return;
+      }
       applyProject(p);
     } catch (err) {
       // v0.47.6 (A-01): the reader is leaving this project, so a refused read is
@@ -84,7 +147,17 @@ export function useProject(id: string) {
     } finally {
       setLoading(false);
     }
-  }, [id, applyProject, repository]);
+  }, [id, applyProject, repository, hasUnsentEdit]);
+
+  // v0.49.2: runs a deferred reload once nothing is unsent. Called when a save
+  // settles, and when a read was discarded because an edit overtook it.
+  useEffect(() => {
+    afterSaveSettledRef.current = () => {
+      if (!reloadDeferredRef.current || hasUnsentEdit()) return;
+      reloadDeferredRef.current = false;
+      void reload();
+    };
+  }, [reload, hasUnsentEdit]);
 
   // Fetch-on-mount + cloudSyncBus subscription — externally driven, not cascading.
   useEffect(() => {
@@ -102,19 +175,6 @@ export function useProject(id: string) {
     });
   }, [reload]);
 
-  const persistProjectFn = useCallback(async (p: Project) => {
-    try {
-      await repository.saveProject(p);
-    } catch (err) {
-      addToastGlobal(
-        describeWriteError(err, 'Failed to save project. Please check your connection.'),
-        'error',
-      );
-      throw err;
-    }
-  }, [repository]);
-  const { save: persistProject, flush } = useDebouncedSave<Project>(persistProjectFn, id);
-
   const updateProject = useCallback(
     (updater: (prev: Project) => Project) => {
       const prev = projectRef.current;
@@ -130,6 +190,7 @@ export function useProject(id: string) {
         redoRef.current = [];
       }
 
+      editGenRef.current += 1; // v0.49.2: see reload()
       projectRef.current = updated;
       setProject(updated);
       // Persist SYNCHRONOUSLY (not inside a deferred setState updater) so a
@@ -169,6 +230,7 @@ export function useProject(id: string) {
     const current = projectRef.current;
     if (current) redoRef.current = pushBounded(redoRef.current, current);
 
+    editGenRef.current += 1; // v0.49.2: see reload()
     projectRef.current = snapshot;
     setProject(snapshot);
     // Persist immediately, bypassing the 500ms debounce. persistProject queues
@@ -191,6 +253,7 @@ export function useProject(id: string) {
     const current = projectRef.current;
     if (current) undoRef.current = pushBounded(undoRef.current, current);
 
+    editGenRef.current += 1; // v0.49.2: see reload()
     projectRef.current = snapshot;
     setProject(snapshot);
     persistProject(snapshot);

@@ -44,11 +44,16 @@ function InlineEditableField({ label, value, onChange, tooltip, badge }: InlineE
   const [editValue, setEditValue] = useState(String(value));
   const describedById = useId();
 
-  // Sync when prop changes (e.g., reforecast switch)
+  // Sync when prop changes (e.g., reforecast switch).
+  // v0.49.2: NOT while the field is open. A reload from the account (a
+  // collaborator's change to this project) used to replace the typed draft
+  // under the cursor. Same rule as the notes and toolbar date inputs (v0.31.0
+  // A3): a focused draft is the person's until they commit or cancel it, and
+  // cancel() puts the current value back itself.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setEditValue(String(value));
-  }, [value]);
+    if (!editing) setEditValue(String(value));
+  }, [value, editing]);
 
   const save = () => {
     const parsed = parseFloat(editValue);
