@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.49.2',
+    date: '2026-12-12',
+    sections: [
+      {
+        title: 'Fixed',
+        items: [
+          'An edit to a project is no longer lost when something else in your account changes at the same moment. With cloud storage, if a collaborator saved another project, or you were added to a project, within about half a second of your edit, the project page went back to the version before your edit, and your next change then saved that older version over it. Your edit now stays on screen and in your account. A value you are typing in Actual Cost or Baseline Budget is also no longer replaced while the field is open.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.49.1',
     date: '2026-12-12',
     sections: [
