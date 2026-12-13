@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.49.2',
+    date: '2026-12-13',
+    sections: [
+      {
+        title: 'Fixed',
+        items: [
+          'A change you just made is no longer lost when something else in your account changes at the same moment. With cloud storage, an edit to a project could be undone if, within about half a second, a collaborator saved another project or you were added to a project. A change in Settings or the Team Pool could be undone the same way when another part of your settings was saved at that moment, such as a project\'s colour or archive setting. The page went back to the earlier version, and your next change then saved that older version over it. Your change now stays on screen and in your account. When the same project is changed elsewhere at the same moment (by a collaborator, or by you in another tab or on another device), when your Settings or Team Pool are changed at the same moment in another tab or on another device, or when you make another change in Settings or the Team Pool while a role rename in Settings is still being saved, the result is as before.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.49.1',
     date: '2026-12-12',
     sections: [

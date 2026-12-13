@@ -4,7 +4,7 @@
 
 'use client';
 
-import { useState, useEffect, useId, type ReactNode } from 'react';
+import { useState, useEffect, useId, useRef, type ReactNode } from 'react';
 import Link from 'next/link';
 import type { Project, ProjectMetrics, Reforecast, TrafficLightThresholds, CharterBudget } from '@/types/domain';
 import { formatCurrency, formatDateMedium } from '@/lib/utils/format';
@@ -44,13 +44,27 @@ function InlineEditableField({ label, value, onChange, tooltip, badge }: InlineE
   const [editValue, setEditValue] = useState(String(value));
   const describedById = useId();
 
-  // Sync when prop changes (e.g., reforecast switch)
+  // v0.49.2 (F2): the draft the field opened with, or last took from the
+  // account. Closing a field nobody typed in writes nothing.
+  const openedWithRef = useRef<string | null>(null);
+
+  // Sync when prop changes (e.g., reforecast switch), open or not, as before
+  // v0.49.2. The value changes under an open field only when someone else
+  // changed this figure (or the person's own Undo): an unrelated reload no
+  // longer touches the project at all (`useProject`, v0.49.2), so a draft is
+  // never replaced by an unrelated change.
   useEffect(() => {
+    const draft = String(value);
+    openedWithRef.current = draft;
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setEditValue(String(value));
+    setEditValue(draft);
   }, [value]);
 
   const save = () => {
+    if (editValue === openedWithRef.current) {
+      setEditing(false);
+      return;
+    }
     const parsed = parseFloat(editValue);
     const clamped = Math.max(0, Number.isFinite(parsed) ? parsed : 0);
     onChange?.(clamped);
@@ -69,7 +83,9 @@ function InlineEditableField({ label, value, onChange, tooltip, badge }: InlineE
 
   const activate = () => {
     if (!editing) {
-      setEditValue(value ? String(value) : '');
+      const draft = value ? String(value) : '';
+      openedWithRef.current = draft;
+      setEditValue(draft);
       setEditing(true);
     }
   };

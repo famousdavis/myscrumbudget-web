@@ -53,12 +53,13 @@ export default function SettingsPage() {
         // mergeFields cover `laborRates` but NOT `teamPool`; landing after the atomic
         // write it reverts the rates only and orphans everyone.
         //
-        // ⚠️ NEVER WRITE `updateSettings(...); await flush();` IN ONE HANDLER. `persist`
-        // sits inside the `setState` updater, so a same-tick flush finds nothing pending
-        // and returns a RESOLVED PROMISE having written nothing — a silent no-op that
-        // reports success. The rule is "a completed render must have handed the value to
-        // persist", not "synchronous vs unmount". This call site is safe because the
-        // mutation it flushes came from an earlier event.
+        // Since v0.49.2, `updateSettings` computes the edit from a ref and hands it to
+        // `persist` at once, outside any `setState` updater, so `updateSettings(...);
+        // await flush();` in one handler does write the edit. Until v0.49.2 `persist`
+        // sat inside the updater, a same-tick flush found nothing pending, and it
+        // returned a RESOLVED PROMISE having written nothing — a silent no-op that
+        // reported success. This call site flushes a mutation from an earlier event,
+        // which was safe then and is now.
         await flush();
 
         const [storedSettings, storedPool] = await Promise.all([

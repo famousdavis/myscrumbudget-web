@@ -13,6 +13,7 @@ import { UNDO_STACK_LIMIT } from '@/lib/constants';
 import { addToastGlobal } from '@/components/Toast';
 import { describeStorageError, describeWriteError } from '@/lib/storage/localStorage';
 import { isLeaving } from '@/lib/firebase/leftProjects';
+import { sameProjectContent } from '@/lib/storage/sameContent';
 
 function pushBounded(stack: Project[], snapshot: Project): Project[] {
   const next = [...stack, snapshot];
@@ -62,7 +63,104 @@ export function useProject(id: string) {
     setProject(p);
   }, []);
 
+  // ── v0.49.2: a reload from the account never overwrites an unsent edit ──
+  //
+  // A projects-listener emission reloads the open project. Any non-pending
+  // snapshot of the projects QUERY does it: a membership change on the server
+  // (an invitation claimed from any SPERT app's tab, a share, a removal) and a
+  // collaborator's write to ANY project this person can see. Until v0.49.2 the
+  // reload replaced the open project at once, even while the person's last
+  // edit was still in the 500 ms debounce or its save was still on its way
+  // (`saveProject` awaits a settings read before its `setDoc`). The read
+  // answered with the pre-edit copy, the screen and `projectRef` reverted, the
+  // queued save landed anyway, and its confirmation raised no event (the
+  // listener skips our own pending echo, and the server's acknowledgement is
+  // not an event without `includeMetadataChanges`). The person's NEXT edit was
+  // then built on the reverted copy and wrote the old value back.
+  //
+  // The rule now. `baseRef` is the last copy of the account this hook KNOWS:
+  // set by a read it applied and by a save it saw land (a save writes every
+  // content field, so the sent copy IS the account's). `baseVersionRef` moves
+  // whenever `baseRef` is set. An emission reads at once, and the answer is:
+  //   1. dropped, if the hook has unmounted;
+  //      dropped, if it is older than the read last APPLIED (fix round 2).
+  //      This does not drop an older answer that arrives after a newer one
+  //      was KEPT by rule 4 (nothing applied, so the mark does not move): that
+  //      case is v0.49.1's outcome and belongs to the later simultaneous-
+  //      editing design item;
+  //   2. dropped, if a save of this hook landed while the read was out (the
+  //      answer may be older than what the hook already knows), and read again
+  //      if it is the newest read issued (a newer read answers for it);
+  //   3. applied, if nothing is unsent (as before v0.49.2);
+  //   4. NOT applied, if something is unsent and the answer's content equals
+  //      `baseRef` OR a copy this hook has handed to a save that has not settled
+  //      (the answer is then the person's own write, which a read shows once
+  //      the SDK holds it): nobody else changed this project, so the person's
+  //      copy is kept and their queued save writes it;
+  //   5. applied, if something is unsent and the answer differs from all of
+  //      those: someone else changed this project, and the hook does exactly
+  //      what v0.49.1 did (the queued save is left as it is). Concurrent edits
+  //      to the same project are a later design item.
+  // "Unsent" = waiting in the debounce, or its save not yet settled (resolved
+  // or rejected). A refused save does not move `baseRef`.
+  //
+  // Fix round 2 (the review's M-10, M-11). Rule 4 used to compare with `baseRef`
+  // only, and `baseRef` moves when a save RESOLVES. Between `setDoc` being
+  // handed to the SDK and its acknowledgement, a read answers with the
+  // person's own write, which differs from `baseRef`; rule 5 then applied it
+  // over a second edit still in the debounce, and the next edit wrote the old
+  // value back. `inFlightCopiesRef` closes that window. And rule 2 used to
+  // re-read whenever `baseRef` moved, including when another read's answer was
+  // applied, so a burst of n emissions cost n(n+1)/2 reads; now only a landed
+  // save sends a read again, once.
+  const inFlightRef = useRef(0);
+  const inFlightCopiesRef = useRef(new Set<{ copy: Project }>());
+  const baseRef = useRef<Project | null>(null);
+  const saveVersionRef = useRef(0);
+  const readSeqRef = useRef(0);
+  const appliedSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const reloadRef = useRef<() => Promise<void>>(async () => {});
+
+  const persistProjectFn = useCallback(async (p: Project) => {
+    inFlightRef.current += 1;
+    // Registered BEFORE the save is called: from here a read may show it.
+    const entry = { copy: p };
+    inFlightCopiesRef.current.add(entry);
+    try {
+      await repository.saveProject(p);
+      baseRef.current = p; // a save this hook saw land
+      saveVersionRef.current += 1; // rule 2
+    } catch (err) {
+      addToastGlobal(
+        describeWriteError(err, 'Failed to save project. Please check your connection.'),
+        'error',
+      );
+      throw err;
+    } finally {
+      inFlightRef.current -= 1;
+      inFlightCopiesRef.current.delete(entry);
+    }
+  }, [repository]);
+  const { save: persistProject, flush, isPending } = useDebouncedSave<Project>(persistProjectFn, id);
+
+  const hasUnsentEdit = useCallback(
+    () => isPending() || inFlightRef.current > 0,
+    [isPending],
+  );
+
+  /** Rule 4: the answer is a copy this hook already knows (base or in flight). */
+  const isOwnCopy = useCallback((p: Project | null) => {
+    if (sameProjectContent(p, baseRef.current)) return true;
+    for (const { copy } of inFlightCopiesRef.current) {
+      if (sameProjectContent(p, copy)) return true;
+    }
+    return false;
+  }, []);
+
   const reload = useCallback(async () => {
+    const seq = ++readSeqRef.current;
+    const saveVersion = saveVersionRef.current;
     // v0.38.0: `getProject` reads through `getProjects`, which now THROWS when
     // stored data is unreadable rather than silently reporting an empty list.
     // Without this catch that rejection is unhandled and the page sits on the
@@ -70,8 +168,21 @@ export function useProject(id: string) {
     // app, so a read that can throw needs its handler at the call site.
     try {
       const p = await repository.getProject(id);
+      if (!mountedRef.current) return; // v0.49.2 rule 1
+      if (seq < appliedSeqRef.current) return; // older than the read last applied
+      if (saveVersionRef.current !== saveVersion) {
+        // v0.49.2 rule 2: a save landed while this read was out. Read again,
+        // unless a newer read is already out.
+        if (seq === readSeqRef.current) void reloadRef.current();
+        return;
+      }
+      // v0.49.2 rule 4: nobody else changed it; keep the person's copy.
+      if (hasUnsentEdit() && isOwnCopy(p)) return;
+      baseRef.current = p; // rules 3 and 5
+      appliedSeqRef.current = seq;
       applyProject(p);
     } catch (err) {
+      if (!mountedRef.current) return; // v0.49.2 rule 1
       // v0.47.6 (A-01): the reader is leaving this project, so a refused read is
       // the expected result, not a fault. Stay quiet and keep what is on screen
       // until the page navigates away. See `leftProjects.ts`.
@@ -82,9 +193,19 @@ export function useProject(id: string) {
       );
       applyProject(null);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
-  }, [id, applyProject, repository]);
+  }, [id, applyProject, repository, hasUnsentEdit, isOwnCopy]);
+
+  useEffect(() => {
+    reloadRef.current = reload;
+  }, [reload]);
+
+  // v0.49.2 rule 1: nothing this hook started runs on after it unmounts.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // Fetch-on-mount + cloudSyncBus subscription — externally driven, not cascading.
   useEffect(() => {
@@ -101,19 +222,6 @@ export function useProject(id: string) {
       if (event === 'projects') reload();
     });
   }, [reload]);
-
-  const persistProjectFn = useCallback(async (p: Project) => {
-    try {
-      await repository.saveProject(p);
-    } catch (err) {
-      addToastGlobal(
-        describeWriteError(err, 'Failed to save project. Please check your connection.'),
-        'error',
-      );
-      throw err;
-    }
-  }, [repository]);
-  const { save: persistProject, flush } = useDebouncedSave<Project>(persistProjectFn, id);
 
   const updateProject = useCallback(
     (updater: (prev: Project) => Project) => {

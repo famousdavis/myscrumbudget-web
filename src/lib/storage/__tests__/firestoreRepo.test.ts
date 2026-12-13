@@ -2334,3 +2334,65 @@ describe('getProjects — one unreadable document does not empty the list (v0.44
     vi.restoreAllMocks();
   });
 });
+
+/**
+ * v0.49.2 fix round 2 (the review's M-14; DISPOSITION-msbhf2 G1). Rule 4 of the
+ * reload rule (`useProject`) keeps the person's copy when a read's answer
+ * equals a copy the hook saved (or has handed to a save). That needs a copy
+ * written by `saveProject` and read back through `getProject` to compare equal
+ * on the fields `saveProject` writes, even though `docToProject` derives a
+ * pre-v0.29.0 reforecast window and hydrates legacy top-level `assignments` on
+ * every read. It does: the copy the person edits came from such a read, so it
+ * already carries the derived window and the hydrated assignments, and the
+ * save stores them; on the next read `withWindow` sees an `endDate` and
+ * changes nothing, and each reforecast has its own `assignments`, so the
+ * legacy list (left in the document, outside the mask) is not used.
+ */
+describe('saveProject → getProject round trip compares equal on the written fields (M-14)', () => {
+  /** What Firestore stores for a `mergeFields` set: the masked keys replaced. */
+  function storeLikeFirestore(id: string) {
+    const call = setDocCalls[setDocCalls.length - 1];
+    const merged = { ...(existingDocs.get(id) ?? {}) };
+    for (const f of call.options?.mergeFields ?? []) {
+      if (typeof f === 'string') merged[f] = JSON.parse(JSON.stringify(call.data[f] ?? null));
+    }
+    existingDocs.set(id, merged);
+  }
+
+  it('[REGRESSION] a legacy-shaped document (YYYY-MM reforecast start, no endDate, top-level assignments)', async () => {
+    const { sameProjectContent } = await import('../sameContent');
+    existingDocs.set('p1', {
+      name: 'Legacy', startDate: '2026-01-15', endDate: '2026-12-31', activeReforecastId: 'rf1',
+      assignments: [{ id: 'a1', poolMemberId: 'pm1' }],
+      reforecasts: [{ id: 'rf1', name: 'Baseline', createdAt: '2026-01-01T00:00:00Z', reforecastDate: '2026-01-01',
+        startDate: '2026-01', allocations: [{ memberId: 'a1', month: '2026-01', allocation: 0.5 }],
+        productivityWindows: [], actualCost: 0, baselineBudget: 1000 }],
+      owner: UID, members: { [UID]: 'owner' }, schemaVersion: 1,
+    });
+    const repo = createFirestoreRepository(UID);
+    const read = await repo.getProject('p1');
+    expect(read?.reforecasts[0].endDate, 'precondition: the window was derived on read').toBe('2026-12-31');
+    expect(read?.reforecasts[0].assignments, 'precondition: legacy assignments hydrated').toEqual([{ id: 'a1', poolMemberId: 'pm1' }]);
+    const edited = { ...read!, name: 'Legacy renamed' };
+    await repo.saveProject(edited);
+    storeLikeFirestore('p1');
+    expect(existingDocs.get('p1')?.assignments, 'the legacy list stays in the document').toBeDefined();
+    const back = await repo.getProject('p1');
+    expect(sameProjectContent(back, edited)).toBe(true);
+    expect(sameProjectContent(back, read), 'control: the comparison sees the rename').toBe(false);
+  });
+
+  it('[REGRESSION] a current-shape document', async () => {
+    const { sameProjectContent } = await import('../sameContent');
+    const { id: _id, ...data } = makeProject();
+    void _id;
+    existingDocs.set('p1', { ...data, owner: UID, members: { [UID]: 'owner' }, schemaVersion: 2 });
+    const repo = createFirestoreRepository(UID);
+    const read = await repo.getProject('p1');
+    const edited = { ...read!, endDate: '2027-03-31' };
+    await repo.saveProject(edited);
+    storeLikeFirestore('p1');
+    const back = await repo.getProject('p1');
+    expect(sameProjectContent(back, edited)).toBe(true);
+  });
+});

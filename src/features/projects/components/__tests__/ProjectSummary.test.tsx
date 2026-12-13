@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { ProjectSummary } from '../ProjectSummary';
 import type { Project, ProjectMetrics, Reforecast } from '@/types/domain';
 
@@ -112,5 +112,91 @@ describe('Actual Cost tile — spend to date', () => {
     expect(screen.queryByText(/plan$/)).toBeNull();
     renderTile(30_000, 32_360, '2026-10-31', false);
     expect(screen.queryByText(/plan$/)).toBeNull();
+  });
+});
+
+describe('Actual Cost and Baseline Budget tiles — an open field and the account (v0.49.2)', () => {
+  // R7: someone else changes the figure while this person has the field open.
+  // The tile does what it did at v0.49.1 (the draft takes the account's value),
+  // so the other person's figure is never overwritten unseen. An UNRELATED
+  // reload does not reach the tile at all: `useProject` keeps the same project
+  // object (useProject.reloadKeepsEdits.test.tsx).
+  function renderEditable(actualCost: number, onActualCostChange: (n: number) => void = () => {}, baselineBudget = 254_633, onBaselineBudgetChange?: (n: number) => void) {
+    return (
+      <ProjectSummary
+        project={PROJECT}
+        activeReforecast={reforecast()}
+        metrics={null}
+        actualCost={actualCost}
+        baselineBudget={baselineBudget}
+        onActualCostChange={onActualCostChange}
+        onBaselineBudgetChange={onBaselineBudgetChange}
+      />
+    );
+  }
+  const open = (label = 'Edit Actual Cost') => {
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    return screen.getByRole('spinbutton') as HTMLInputElement;
+  };
+
+  it('[REGRESSION] R7, typed: the account\'s new value replaces the draft, as at v0.49.1', () => {
+    const calls: number[] = [];
+    const view = render(renderEditable(30_000, (n) => calls.push(n)));
+    fireEvent.change(open(), { target: { value: '41000' } });
+    view.rerender(renderEditable(35_000, (n) => calls.push(n)));
+    expect((screen.getByRole('spinbutton') as HTMLInputElement).value, 'the draft shows the collaborator\'s figure').toBe('35000');
+    fireEvent.blur(screen.getByRole('spinbutton'));
+    expect(calls, 'the collaborator\'s figure is not overwritten').not.toContain(41_000);
+    expect(screen.getByText('$35,000')).toBeInTheDocument();
+  });
+
+  it('[FALSIFY-AFTER] R7, untouched: closing a field nobody typed in writes nothing (F2)', () => {
+    const calls: number[] = [];
+    const view = render(renderEditable(30_000, (n) => calls.push(n)));
+    open();
+    view.rerender(renderEditable(35_000, (n) => calls.push(n)));
+    fireEvent.blur(screen.getByRole('spinbutton'));
+    expect(calls).toEqual([]);
+    expect(screen.getByText('$35,000')).toBeInTheDocument();
+  });
+
+  it('[FALSIFY-AFTER] F2: opened at 0 and left empty, Enter writes nothing', () => {
+    const calls: number[] = [];
+    render(renderEditable(0, (n) => calls.push(n)));
+    const input = open();
+    expect(input.value).toBe('');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(calls).toEqual([]);
+  });
+
+  it('[FALSIFY-AFTER] F2: Baseline Budget opened and closed untouched writes nothing (its charter link stays)', () => {
+    const calls: number[] = [];
+    render(renderEditable(30_000, () => {}, 254_633, (n) => calls.push(n)));
+    fireEvent.blur(open('Edit Baseline Budget'));
+    expect(calls).toEqual([]);
+  });
+
+  it('[REGRESSION] a typed value is written on blur', () => {
+    const calls: number[] = [];
+    render(renderEditable(30_000, (n) => calls.push(n)));
+    const input = open();
+    fireEvent.change(input, { target: { value: '41000' } });
+    fireEvent.blur(input);
+    expect(calls).toEqual([41_000]);
+  });
+
+  it('[REGRESSION] Escape after such a reload shows the account\'s value', () => {
+    const view = render(renderEditable(30_000));
+    const input = open();
+    fireEvent.change(input, { target: { value: '41000' } });
+    view.rerender(renderEditable(35_000));
+    fireEvent.keyDown(screen.getByRole('spinbutton'), { key: 'Escape' });
+    expect(screen.getByText('$35,000')).toBeInTheDocument();
+  });
+
+  it('[REGRESSION] with the field closed, a new value from the account is shown', () => {
+    const view = render(renderEditable(30_000));
+    view.rerender(renderEditable(35_000));
+    expect(screen.getByText('$35,000')).toBeInTheDocument();
   });
 });
