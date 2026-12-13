@@ -44,7 +44,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { renderHook, render, screen, fireEvent, act } from '@testing-library/react';
 import type { Project } from '@/types/domain';
 
 const h = vi.hoisted(() => {
@@ -110,10 +110,15 @@ vi.mock('@/lib/firebase/config', () => ({ db: {} as unknown }));
 vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ user: h.user }) }));
 vi.mock('@/components/RepositoryProvider', () => ({ useRepository: () => h.repoValue }));
 vi.mock('@/components/Toast', () => ({ addToastGlobal: vi.fn() }));
+vi.mock('next/link', () => ({
+  default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a>,
+}));
 
 import { addToastGlobal } from '@/components/Toast';
 import { useCloudSync } from '@/hooks/useCloudSync';
 import { useProject } from '../useProject';
+import { ProjectSummary } from '@/features/projects/components/ProjectSummary';
+import type { Reforecast } from '@/types/domain';
 
 function projectDoc(id: string, name: string): Project {
   return {
@@ -485,3 +490,56 @@ describe('useProject — someone else changes THIS project while an edit is unse
     expect(hk.result.current.project?.endDate, 'and the screen shows both').toBe('2027-12-31');
   });
 });
+
+/**
+ * R7 through the real hook. The Actual Cost tile follows the account again, as
+ * at v0.49.1 (a4477df's guard is gone), so a draft is safe from an UNRELATED
+ * trigger only because the hook keeps the project untouched. Here the person
+ * commits an Actual Cost (unsent), reopens the field and types again when a
+ * membership change arrives. At v0.49.1 the reload reverted the figure under
+ * the open field and the draft took the old value.
+ */
+describe('useProject + the Actual Cost tile — a draft and an unrelated trigger', () => {
+  function Page() {
+    useCloudSync();
+    const { project, updateProject } = useProject('A');
+    if (!project) return null;
+    const rf = project.reforecasts[0] as Reforecast;
+    return (
+      <ProjectSummary
+        project={project}
+        activeReforecast={rf}
+        metrics={null}
+        actualCost={rf.actualCost}
+        baselineBudget={rf.baselineBudget}
+        onActualCostChange={(n) => updateProject((p) => ({ ...p, reforecasts: p.reforecasts.map((r) => ({ ...r, actualCost: n })) }))}
+      />
+    );
+  }
+
+  it('[FAILS-TODAY] a draft typed into Actual Cost survives an unrelated trigger and is saved', async () => {
+    h.state.account.A = {
+      ...A(),
+      reforecasts: [{ id: 'rf1', name: 'Baseline', createdAt: '2026-12-01', startDate: '2027-01-04', endDate: '2027-06-30', reforecastDate: '2026-12-01', assignments: [], allocations: [], productivityWindows: [], actualCost: 30000, baselineBudget: 120000 }],
+      activeReforecastId: 'rf1',
+    };
+    render(<Page />);
+    await tick(0);
+    await tick(0);
+    const tile = () => screen.getByRole('button', { name: 'Edit Actual Cost' });
+    const input = () => screen.getByRole('spinbutton') as HTMLInputElement;
+    fireEvent.click(tile());
+    fireEvent.change(input(), { target: { value: '41000' } });
+    fireEvent.keyDown(input(), { key: 'Enter' }); // committed, not yet saved
+    await tick(50);
+    fireEvent.click(tile());
+    fireEvent.change(input(), { target: { value: '45000' } });
+    await fire('membership');
+    await tick(150);
+    expect(input().value, 'the draft is untouched by the unrelated change').toBe('45000');
+    fireEvent.blur(input());
+    await tick(1500);
+    expect((A().reforecasts[0] as Reforecast).actualCost).toBe(45000);
+  });
+});
+
