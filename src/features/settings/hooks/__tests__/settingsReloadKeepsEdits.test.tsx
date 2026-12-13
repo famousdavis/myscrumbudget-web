@@ -35,7 +35,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { renderHook, render, screen, fireEvent, act } from '@testing-library/react';
+import { useEffect } from 'react';
 import type { PoolMember, Settings } from '@/types/domain';
 
 const h = vi.hoisted(() => {
@@ -48,6 +49,10 @@ const h = vi.hoisted(() => {
     readError: null as Error | null,
     reorderKeys: false,
     reads: 0,
+    // Fix round 2: see the project file.
+    ackHold: null as Promise<void> | null,
+    readDelayMs: 0,
+    saveError: null as Error | null,
   };
   // Firestore answers with map keys in its own order: reverse every object's.
   const reorder = (v: unknown): unknown => {
@@ -65,6 +70,7 @@ const h = vi.hoisted(() => {
     const copy = clone(pick(state.doc));
     const answer = (state.reorderKeys ? reorder(copy) : copy) as T;
     if (state.readHold) await state.readHold;
+    if (state.readDelayMs) await new Promise((r) => setTimeout(r, state.readDelayMs));
     if (state.readError) throw state.readError;
     return answer;
   };
@@ -72,12 +78,18 @@ const h = vi.hoisted(() => {
     getSettings: () => read((d) => settingsOf(d)),
     getTeamPool: () => read((d) => (d.teamPool ?? []) as unknown[]),
     async saveSettings(s: Record<string, unknown>) {
+      const ack = state.ackHold;
       if (state.saveHold) await state.saveHold;
+      if (state.saveError) throw state.saveError;
       state.doc = { ...state.doc, ...clone(s) };
+      if (ack) await ack;
     },
     async saveTeamPool(p: unknown[]) {
+      const ack = state.ackHold;
       if (state.saveHold) await state.saveHold;
+      if (state.saveError) throw state.saveError;
       state.doc = { ...state.doc, teamPool: clone(p) };
+      if (ack) await ack;
     },
   };
   const repoValue = { repository: repo, mode: 'cloud' as const, isCloud: true, switchMode: () => {} };
@@ -108,6 +120,7 @@ import { useCloudSync } from '@/hooks/useCloudSync';
 import { useSettings } from '../useSettings';
 import { useTeamPool } from '@/features/team/hooks/useTeamPool';
 import { DEFAULT_SETTINGS } from '@/lib/storage/localStorage';
+import { ThresholdSettings } from '@/features/settings/components/ThresholdSettings';
 
 const SETTINGS_SUB = 1; // useCloudSync subscribes projects first, then settings
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -144,6 +157,10 @@ interface Subject {
   edit3: (r: unknown) => void;
   accountHasEdit3: () => boolean;
   screenHasRemote: (r: unknown) => boolean;
+  /** Fix round 2: whether the screen shows edit 2. */
+  screenHasEdit2: (r: unknown) => boolean;
+  /** Fix round 2: someone else writes exactly what the hook shows now. */
+  writeShownAsRemote: (r: unknown) => void;
 }
 type SR = ReturnType<typeof useSettings>;
 type PR = ReturnType<typeof useTeamPool>;
@@ -163,6 +180,8 @@ const SUBJECTS: Subject[] = [
     unrelatedOtherTab: () => { h.state.doc = { ...h.state.doc, teamPool: [...poolOfDoc(), { id: 'p8', name: 'Other tab', role: 'Developer' }] }; },
     edit3: (r) => (r as SR).updateSettings((s) => ({ ...s, trafficLightThresholds: { ...s.trafficLightThresholds, redPercent: 21 } })),
     accountHasEdit3: () => settingsOfDoc().trafficLightThresholds.redPercent === 21,
+    screenHasEdit2: (r) => (r as SR).settings?.trafficLightThresholds.amberPercent === 7,
+    writeShownAsRemote: (r) => { h.state.doc = { ...h.state.doc, ...JSON.parse(JSON.stringify((r as SR).settings)) }; },
   },
   {
     name: 'useTeamPool',
@@ -177,6 +196,8 @@ const SUBJECTS: Subject[] = [
     unrelatedOtherTab: () => { h.state.doc = { ...h.state.doc, holidays: [{ id: 'h9', name: 'Other tab', startDate: '2027-07-05', endDate: '2027-07-05' }] }; },
     edit3: (r) => { (r as PR).addPoolMember('Edsger', 'Architect'); },
     accountHasEdit3: () => poolOfDoc().some((m) => m.name === 'Edsger'),
+    screenHasEdit2: (r) => (r as PR).pool.some((m) => m.name === 'Grace'),
+    writeShownAsRemote: (r) => { h.state.doc = { ...h.state.doc, teamPool: JSON.parse(JSON.stringify((r as PR).pool)) }; },
   },
 ];
 
@@ -201,6 +222,9 @@ beforeEach(() => {
   h.state.readError = null;
   h.state.reorderKeys = false;
   h.state.reads = 0;
+  h.state.ackHold = null;
+  h.state.readDelayMs = 0;
+  h.state.saveError = null;
   vi.mocked(addToastGlobal).mockClear();
   h.state.doc = JSON.parse(JSON.stringify({ ...DEFAULT_SETTINGS, teamPool: [{ id: 'p1', name: 'Alan', role: 'Developer' }] }));
 });
@@ -412,5 +436,136 @@ describe('someone else changes the same data while an edit is unsent: as v0.49.1
     expect(settingsOfDoc().holidays.map((x) => x.name), 'other tab: the holiday is kept').toEqual(['Other tab']);
     expect(SUBJECTS[0].accountHasEdit2(), 'this tab: the second edit is kept').toBe(true);
     expect(SUBJECTS[0].accountHasEdit1(), 'this tab: the first edit is lost, as at v0.49.1').toBe(false);
+  });
+});
+
+/**
+ * Fix round 2 (the review's M-10 and M-11; DISPOSITION-msbhf2 G1, G2), for both
+ * hooks. Read the project file's fix-round-2 header first.
+ */
+describe('settings and team pool — fix round 2: own write in flight; read order and count', () => {
+  for (const sub of SUBJECTS) {
+    it(`[FAILS-TODAY] ${sub.name}: M-10: own save written but not acknowledged, a second edit unsent, an unrelated trigger, then a third edit`, async () => {
+      let releaseAck!: () => void;
+      h.state.ackHold = new Promise<void>((r) => { releaseAck = r; });
+      const hk = await mount(sub);
+      await edit(sub.edit1, hk);
+      await tick(520); // save 1 wrote the account and waits for its acknowledgement
+      expect(sub.accountHasEdit1(), 'precondition: save 1 written').toBe(true);
+      h.state.ackHold = null;
+      await edit(sub.edit2, hk); // in the debounce
+      await tick(30);
+      await fire('other tab', sub); // the read answers with the person's own first write
+      await tick(0);
+      expect.soft(sub.screenHasEdit2(hk.result.current), 'screen after the trigger').toBe(true);
+      await act(async () => { releaseAck(); });
+      await tick(1500);
+      expect(sub.accountHasEdit2(), 'save 2 landed').toBe(true);
+      await edit(sub.edit3, hk);
+      await tick(1500);
+      expect(sub.accountHasEdit2(), 'the second edit survives the third').toBe(true);
+      expect(sub.accountHasEdit1()).toBe(true);
+      expect(sub.accountHasEdit3()).toBe(true);
+    });
+
+    it(`[FALSIFY-AFTER] ${sub.name}: a save that failed is not the person's own copy: an answer equal to it is someone else's change (rule 5)`, async () => {
+      h.state.saveError = Object.assign(new Error('refused'), { code: 'permission-denied' });
+      const hk = await mount(sub);
+      await edit(sub.edit1, hk);
+      await tick(520); // save 1 refused
+      expect(sub.accountHasEdit1(), 'precondition: save 1 refused').toBe(false);
+      h.state.saveError = null;
+      sub.writeShownAsRemote(hk.result.current); // someone else writes exactly edit 1's copy
+      await edit(sub.edit2, hk); // in the debounce
+      await tick(30);
+      await deliverSettingsSnapshot();
+      await tick(0);
+      expect(sub.screenHasEdit2(hk.result.current), 'rule 5: the answer is applied, as v0.49.1').toBe(false);
+    });
+
+    it(`[FALSIFY-AFTER] ${sub.name}: answers that arrive out of order: an older read's answer is never applied over a newer one`, async () => {
+      const hk = await mount(sub);
+      let release1!: () => void;
+      let release2!: () => void;
+      h.state.readHold = new Promise<void>((r) => { release1 = r; });
+      await deliverSettingsSnapshot(); // read 1 sent
+      sub.remoteChange();
+      h.state.readHold = new Promise<void>((r) => { release2 = r; });
+      await deliverSettingsSnapshot(); // read 2 sent, after the change
+      h.state.readHold = null;
+      await act(async () => { release2(); });
+      await tick(0);
+      expect(sub.screenHasRemote(hk.result.current), 'read 2 applied').toBe(true);
+      await act(async () => { release1(); });
+      await tick(0);
+      expect(sub.screenHasRemote(hk.result.current), 'read 1 is older: not applied').toBe(true);
+    });
+
+    it(`[FAILS-TODAY] ${sub.name}: a burst of 20 emissions with nothing unsent issues 20 reads`, async () => {
+      await mount(sub);
+      h.state.readDelayMs = 30;
+      const before = h.state.reads;
+      for (let i = 0; i < 20; i++) {
+        h.state.doc = { ...h.state.doc, projectPrefs: { P1: { color: i % 2 ? 'teal' : 'blue' } } };
+        await deliverSettingsSnapshot();
+        await tick(2);
+      }
+      await tick(500);
+      expect(h.state.reads - before, 'reads for 20 emissions').toBe(20);
+    });
+
+    it(`[FAILS-TODAY] ${sub.name}: a save that lands while 5 reads are out sends one read again, not five, and keeps the edit`, async () => {
+      const hk = await mount(sub);
+      await edit(sub.edit1, hk);
+      await tick(50);
+      let release!: () => void;
+      h.state.readHold = new Promise<void>((r) => { release = r; });
+      const before = h.state.reads;
+      for (let i = 0; i < 5; i++) {
+        await fire('transaction', sub);
+        await tick(2);
+      }
+      await tick(750); // edit 1's save lands while the five reads are out
+      expect(sub.accountHasEdit1()).toBe(true);
+      h.state.readHold = null;
+      await act(async () => { release(); });
+      await tick(0);
+      await tick(0);
+      expect(h.state.reads - before, '5 reads + 1 read again').toBe(6);
+      expect(sub.screenHasEdit1(hk.result.current), 'the older answers are not applied').toBe(true);
+    });
+  }
+});
+
+/**
+ * The review's M-13 (DISPOSITION-msbhf2 G4). Since round 1 (F4), `updateSettings`
+ * computes the edit from a ref and hands it to the debounce at once, outside
+ * any `setState` updater. `ThresholdSettings` commits a focused field when it
+ * unmounts (leaving the Settings page while typing). At v0.49.1 that commit
+ * went through an updater on an unmounting component, which React drops, so it
+ * was never saved. This establishes what happens now: it is saved.
+ */
+describe('ThresholdSettings — the unmount commit (M-13)', () => {
+  function SettingsLikePage() {
+    const { settings, updateSettings, flush } = useSettings();
+    // As the Settings page: flush on unmount.
+    useEffect(() => () => { void flush(); }, [flush]);
+    if (!settings) return null;
+    const t = settings.trafficLightThresholds;
+    return <ThresholdSettings amberPercent={t.amberPercent} redPercent={t.redPercent} violetPercent={t.violetPercent} onUpdate={updateSettings} />;
+  }
+
+  it('[FALSIFY-AFTER] a value typed into a focused threshold field is saved when the page is left', async () => {
+    const page = render(<SettingsLikePage />);
+    await tick(0);
+    await tick(0);
+    fireEvent.click(screen.getByRole('button', { name: /Dashboard Thresholds/ }));
+    const amber = screen.getByLabelText('Amber above (%)');
+    fireEvent.focus(amber);
+    fireEvent.change(amber, { target: { value: '9' } });
+    expect(settingsOfDoc().trafficLightThresholds.amberPercent, 'precondition: not saved yet').not.toBe(9);
+    page.unmount(); // leaving the page with the field focused
+    await tick(600);
+    expect(settingsOfDoc().trafficLightThresholds.amberPercent, 'saved after the page was left').toBe(9);
   });
 });

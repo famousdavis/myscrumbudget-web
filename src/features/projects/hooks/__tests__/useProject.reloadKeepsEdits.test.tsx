@@ -66,6 +66,11 @@ const h = vi.hoisted(() => {
     reads: 0,
     saves: 0,
     saveError: null as Error | null,
+    // Fix round 2: `ackHold` makes `saveProject` write the account FIRST and
+    // then wait (setDoc handed to the SDK, its acknowledgement not back yet);
+    // `readDelayMs` makes every read answer that much later.
+    ackHold: null as Promise<void> | null,
+    readDelayMs: 0,
   };
   const repo = {
     async getProject(id: string) {
@@ -73,14 +78,17 @@ const h = vi.hoisted(() => {
       const copy = state.account[id] ? clone(state.account[id]) : null;
       const answer = state.reorderKeys ? reorder(copy) : copy;
       if (state.readHold) await state.readHold;
+      if (state.readDelayMs) await new Promise((r) => setTimeout(r, state.readDelayMs));
       if (state.readError) throw state.readError;
       return answer;
     },
     async saveProject(p: { id: string }) {
+      const ack = state.ackHold;
       if (state.saveHold) await state.saveHold;
       if (state.saveError) throw state.saveError;
       state.account[p.id] = clone(p);
       state.saves += 1;
+      if (ack) await ack;
     },
   };
   const repoValue = { repository: repo, mode: 'cloud' as const, isCloud: true, switchMode: () => {} };
@@ -179,6 +187,8 @@ beforeEach(() => {
   vi.mocked(addToastGlobal).mockClear();
   h.state.saves = 0;
   h.state.saveError = null;
+  h.state.ackHold = null;
+  h.state.readDelayMs = 0;
   h.state.account = {
     A: projectDoc('A', 'Alpha'),
     B: projectDoc('B', 'Beta (shared with u1)'),
@@ -543,3 +553,117 @@ describe('useProject + the Actual Cost tile — a draft and an unrelated trigger
   });
 });
 
+
+/**
+ * Fix round 2 (the review's M-10 and M-11; DISPOSITION-msbhf2 G1, G2).
+ *
+ * M-10: between `setDoc` being handed to the SDK and its acknowledgement, a
+ * read answers with the person's OWN write. Round 1 compared the answer with
+ * `base` only, which moves when the save resolves, so it took the answer for
+ * someone else's change (rule 5) and applied it over a second edit still in
+ * the debounce. The round-1 "in flight" test held the save BEFORE the account
+ * was written, so its read saw the pre-edit copy and could not show this;
+ * `ackHold` writes first and then waits.
+ *
+ * M-11: every applied answer moved the version rule 2 checks, so every other
+ * read still out was sent again: a burst of n emissions cost n(n+1)/2 reads.
+ */
+describe('useProject — fix round 2: own write in flight; read order and count', () => {
+  const edit3 = (hk: Hook) => act(() => { hk.result.current.updateProject((p) => ({ ...p, startDate: '2027-02-01' })); });
+
+  it('[FAILS-TODAY] M-10: own save written but not acknowledged, a second edit unsent, an unrelated trigger, then a third edit', async () => {
+    let releaseAck!: () => void;
+    h.state.ackHold = new Promise<void>((r) => { releaseAck = r; });
+    const hk = await mount();
+    await edit1(hk);
+    await tick(520); // the debounce fired: save 1 wrote the account and waits for its acknowledgement
+    expect(A().endDate, 'precondition: save 1 written').toBe('2027-09-30');
+    h.state.ackHold = null;
+    await edit2(hk); // in the debounce
+    await tick(30);
+    await fire('collaborator'); // the read answers with the person's own first write
+    await tick(0);
+    expect.soft(hk.result.current.project?.name, 'screen after the trigger').toBe('Alpha renamed');
+    await act(async () => { releaseAck(); });
+    await tick(1500);
+    expect(A().name, 'save 2 landed').toBe('Alpha renamed');
+    await edit3(hk);
+    await tick(1500);
+    expect(A().name, 'the second edit survives the third').toBe('Alpha renamed');
+    expect(A().endDate).toBe('2027-09-30');
+    expect(A().startDate).toBe('2027-02-01');
+  });
+
+  it("[FALSIFY-AFTER] a save that failed is not the person's own copy: an answer equal to it is someone else's change (rule 5, v0.49.1's outcome)", async () => {
+    // Edit 1's save is refused, so the account never held it. A collaborator
+    // then sets the same end date; the answer equals edit 1's copy but is
+    // THEIR write. The hook must treat it as someone else's change and do what
+    // v0.49.1 did (apply it). Nothing is lost either way; this pins that a
+    // failed save's copy leaves the set in `finally`.
+    h.state.saveError = Object.assign(new Error('refused'), { code: 'permission-denied' });
+    const hk = await mount();
+    await edit1(hk);
+    await tick(520); // save 1 refused
+    expect(A().endDate, 'precondition: save 1 refused').toBe('2027-06-30');
+    h.state.saveError = null;
+    h.state.account.A = { ...A(), endDate: '2027-09-30' }; // the collaborator's write
+    await edit2(hk); // in the debounce
+    await tick(30);
+    await deliverProjectsSnapshot();
+    await tick(0);
+    expect(hk.result.current.project?.name, 'rule 5: the answer is applied, as v0.49.1').toBe('Alpha');
+  });
+
+  it("[FALSIFY-AFTER] answers that arrive out of order: an older read's answer is never applied over a newer one", async () => {
+    const hk = await mount();
+    let release1!: () => void;
+    let release2!: () => void;
+    h.state.readHold = new Promise<void>((r) => { release1 = r; });
+    await fire('collaborator'); // read 1 sent: A is "Alpha"
+    h.state.account.A = { ...A(), name: 'Alpha (newer)' };
+    h.state.readHold = new Promise<void>((r) => { release2 = r; });
+    await deliverProjectsSnapshot(); // read 2 sent: A is "Alpha (newer)"
+    h.state.readHold = null;
+    await act(async () => { release2(); });
+    await tick(0);
+    expect(hk.result.current.project?.name, 'read 2 applied').toBe('Alpha (newer)');
+    await act(async () => { release1(); });
+    await tick(0);
+    expect(hk.result.current.project?.name, 'read 1 is older: not applied').toBe('Alpha (newer)');
+  });
+
+  it('[FAILS-TODAY] a burst of 20 emissions with nothing unsent issues 20 reads', async () => {
+    const hk = await mount();
+    h.state.readDelayMs = 30;
+    const before = h.state.reads;
+    for (let i = 0; i < 20; i++) {
+      h.state.account.B = { ...(h.state.account.B as object), name: `Beta ${i}` };
+      await deliverProjectsSnapshot();
+      await tick(2);
+    }
+    await tick(500);
+    expect(h.state.reads - before, 'reads for 20 emissions').toBe(20);
+    expect(hk.result.current.project?.name).toBe('Alpha');
+  });
+
+  it('[FAILS-TODAY] a save that lands while 5 reads are out sends one read again, not five, and keeps the edit', async () => {
+    const hk = await mount();
+    await edit1(hk);
+    await tick(50);
+    let release!: () => void;
+    h.state.readHold = new Promise<void>((r) => { release = r; });
+    const before = h.state.reads;
+    for (let i = 0; i < 5; i++) {
+      await fire('membership');
+      await tick(2);
+    }
+    await tick(750); // edit 1's save lands while the five reads are out
+    expect(A().endDate).toBe('2027-09-30');
+    h.state.readHold = null;
+    await act(async () => { release(); });
+    await tick(0);
+    await tick(0);
+    expect(h.state.reads - before, '5 reads + 1 read again').toBe(6);
+    expect(hk.result.current.project?.endDate, 'the older answers are not applied').toBe('2027-09-30');
+  });
+});

@@ -36,22 +36,26 @@ export function useSettings() {
   // `useProject`, so whether an edit is unsent never depends on when React
   // runs an updater.
   const settingsRef = useRef<Settings | null>(null);
+  // Fix round 2 (M-10, M-11): the copies handed to a save that has not
+  // settled, and the read order. See `useProject`.
   const inFlightRef = useRef(0);
+  const inFlightCopiesRef = useRef(new Set<{ copy: Settings }>());
   const baseRef = useRef<Settings | null>(null);
-  const baseVersionRef = useRef(0);
+  const saveVersionRef = useRef(0);
+  const readSeqRef = useRef(0);
+  const appliedSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const reloadRef = useRef<() => Promise<void>>(async () => {});
 
-  const setBase = useCallback((s: Settings | null) => {
-    baseRef.current = s;
-    baseVersionRef.current += 1;
-  }, []);
-
   const persistSettingsFn = useCallback(async (s: Settings) => {
     inFlightRef.current += 1;
+    // Registered BEFORE the save is called: from here a read may show it.
+    const entry = { copy: s };
+    inFlightCopiesRef.current.add(entry);
     try {
       await repository.saveSettings(s);
-      setBase(s);
+      baseRef.current = s; // a save this hook saw land
+      saveVersionRef.current += 1; // rule 2
     } catch (err) {
       addToastGlobal(
         describeWriteError(err, 'Failed to save settings. Please check your connection.'),
@@ -60,8 +64,9 @@ export function useSettings() {
       throw err;
     } finally {
       inFlightRef.current -= 1;
+      inFlightCopiesRef.current.delete(entry);
     }
-  }, [repository, setBase]);
+  }, [repository]);
   const { save: persistSettings, flush, isPending } = useDebouncedSave<Settings>(persistSettingsFn);
 
   const hasUnsentEdit = useCallback(
@@ -69,19 +74,32 @@ export function useSettings() {
     [isPending],
   );
 
+  /** Rule 4: the answer is a copy this hook already knows (base or in flight). */
+  const isOwnCopy = useCallback((s: Settings | null) => {
+    if (sameSettingsContent(s, baseRef.current)) return true;
+    for (const { copy } of inFlightCopiesRef.current) {
+      if (sameSettingsContent(s, copy)) return true;
+    }
+    return false;
+  }, []);
+
   const reload = useCallback(async () => {
-    const version = baseVersionRef.current;
+    const seq = ++readSeqRef.current;
+    const saveVersion = saveVersionRef.current;
     try {
       const s = await repository.getSettings();
       if (!mountedRef.current) return; // v0.49.2 rule 1
-      if (baseVersionRef.current !== version) {
-        // v0.49.2 rule 2: older than what this hook already knows. Read again.
-        void reloadRef.current();
+      if (seq < appliedSeqRef.current) return; // newest issued wins
+      if (saveVersionRef.current !== saveVersion) {
+        // v0.49.2 rule 2: a save landed while this read was out. Read again,
+        // unless a newer read is already out.
+        if (seq === readSeqRef.current) void reloadRef.current();
         return;
       }
       // v0.49.2 rule 4: nobody else changed them; keep the person's copy.
-      if (hasUnsentEdit() && sameSettingsContent(s, baseRef.current)) return;
-      setBase(s); // rules 3 and 5
+      if (hasUnsentEdit() && isOwnCopy(s)) return;
+      baseRef.current = s; // rules 3 and 5
+      appliedSeqRef.current = seq;
       settingsRef.current = s;
       setSettings(s);
     } catch (err) {
@@ -107,7 +125,7 @@ export function useSettings() {
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, [repository, hasUnsentEdit, setBase]);
+  }, [repository, hasUnsentEdit, isOwnCopy]);
 
   useEffect(() => {
     reloadRef.current = reload;

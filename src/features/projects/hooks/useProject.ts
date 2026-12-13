@@ -83,34 +83,51 @@ export function useProject(id: string) {
   // content field, so the sent copy IS the account's). `baseVersionRef` moves
   // whenever `baseRef` is set. An emission reads at once, and the answer is:
   //   1. dropped, if the hook has unmounted;
-  //   2. dropped and read again, if `baseRef` moved while the read was out
-  //      (the answer is older than what the hook already knows);
+  //      dropped, if a read issued AFTER it has already been applied (the
+  //      newest read issued wins; fix round 2);
+  //   2. dropped, if a save of this hook landed while the read was out (the
+  //      answer may be older than what the hook already knows), and read again
+  //      if it is the newest read issued (a newer read answers for it);
   //   3. applied, if nothing is unsent (as before v0.49.2);
   //   4. NOT applied, if something is unsent and the answer's content equals
-  //      `baseRef`: nobody else changed this project, so the person's copy is
-  //      kept and their queued save writes it;
-  //   5. applied, if something is unsent and the answer differs from `baseRef`:
-  //      someone else changed this project, and the hook does exactly what
-  //      v0.49.1 did (the queued save is left as it is). Concurrent edits to
-  //      the same project are a later design item.
+  //      `baseRef` OR a copy this hook has handed to a save that has not settled
+  //      (the answer is then the person's own write, which a read shows once
+  //      the SDK holds it): nobody else changed this project, so the person's
+  //      copy is kept and their queued save writes it;
+  //   5. applied, if something is unsent and the answer differs from all of
+  //      those: someone else changed this project, and the hook does exactly
+  //      what v0.49.1 did (the queued save is left as it is). Concurrent edits
+  //      to the same project are a later design item.
   // "Unsent" = waiting in the debounce, or its save not yet settled (resolved
   // or rejected). A refused save does not move `baseRef`.
+  //
+  // Fix round 2 (the review's M-10, M-11). Rule 4 used to compare with `baseRef`
+  // only, and `baseRef` moves when a save RESOLVES. Between `setDoc` being
+  // handed to the SDK and its acknowledgement, a read answers with the
+  // person's own write, which differs from `baseRef`; rule 5 then applied it
+  // over a second edit still in the debounce, and the next edit wrote the old
+  // value back. `inFlightCopiesRef` closes that window. And rule 2 used to
+  // re-read whenever `baseRef` moved, including when another read's answer was
+  // applied, so a burst of n emissions cost n(n+1)/2 reads; now only a landed
+  // save sends a read again, once.
   const inFlightRef = useRef(0);
+  const inFlightCopiesRef = useRef(new Set<{ copy: Project }>());
   const baseRef = useRef<Project | null>(null);
-  const baseVersionRef = useRef(0);
+  const saveVersionRef = useRef(0);
+  const readSeqRef = useRef(0);
+  const appliedSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const reloadRef = useRef<() => Promise<void>>(async () => {});
 
-  const setBase = useCallback((p: Project | null) => {
-    baseRef.current = p;
-    baseVersionRef.current += 1;
-  }, []);
-
   const persistProjectFn = useCallback(async (p: Project) => {
     inFlightRef.current += 1;
+    // Registered BEFORE the save is called: from here a read may show it.
+    const entry = { copy: p };
+    inFlightCopiesRef.current.add(entry);
     try {
       await repository.saveProject(p);
-      setBase(p);
+      baseRef.current = p; // a save this hook saw land
+      saveVersionRef.current += 1; // rule 2
     } catch (err) {
       addToastGlobal(
         describeWriteError(err, 'Failed to save project. Please check your connection.'),
@@ -119,8 +136,9 @@ export function useProject(id: string) {
       throw err;
     } finally {
       inFlightRef.current -= 1;
+      inFlightCopiesRef.current.delete(entry);
     }
-  }, [repository, setBase]);
+  }, [repository]);
   const { save: persistProject, flush, isPending } = useDebouncedSave<Project>(persistProjectFn, id);
 
   const hasUnsentEdit = useCallback(
@@ -128,8 +146,18 @@ export function useProject(id: string) {
     [isPending],
   );
 
+  /** Rule 4: the answer is a copy this hook already knows (base or in flight). */
+  const isOwnCopy = useCallback((p: Project | null) => {
+    if (sameProjectContent(p, baseRef.current)) return true;
+    for (const { copy } of inFlightCopiesRef.current) {
+      if (sameProjectContent(p, copy)) return true;
+    }
+    return false;
+  }, []);
+
   const reload = useCallback(async () => {
-    const version = baseVersionRef.current;
+    const seq = ++readSeqRef.current;
+    const saveVersion = saveVersionRef.current;
     // v0.38.0: `getProject` reads through `getProjects`, which now THROWS when
     // stored data is unreadable rather than silently reporting an empty list.
     // Without this catch that rejection is unhandled and the page sits on the
@@ -138,14 +166,17 @@ export function useProject(id: string) {
     try {
       const p = await repository.getProject(id);
       if (!mountedRef.current) return; // v0.49.2 rule 1
-      if (baseVersionRef.current !== version) {
-        // v0.49.2 rule 2: older than what this hook already knows. Read again.
-        void reloadRef.current();
+      if (seq < appliedSeqRef.current) return; // newest issued wins
+      if (saveVersionRef.current !== saveVersion) {
+        // v0.49.2 rule 2: a save landed while this read was out. Read again,
+        // unless a newer read is already out.
+        if (seq === readSeqRef.current) void reloadRef.current();
         return;
       }
       // v0.49.2 rule 4: nobody else changed it; keep the person's copy.
-      if (hasUnsentEdit() && sameProjectContent(p, baseRef.current)) return;
-      setBase(p); // rules 3 and 5
+      if (hasUnsentEdit() && isOwnCopy(p)) return;
+      baseRef.current = p; // rules 3 and 5
+      appliedSeqRef.current = seq;
       applyProject(p);
     } catch (err) {
       if (!mountedRef.current) return; // v0.49.2 rule 1
@@ -161,7 +192,7 @@ export function useProject(id: string) {
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, [id, applyProject, repository, hasUnsentEdit, setBase]);
+  }, [id, applyProject, repository, hasUnsentEdit, isOwnCopy]);
 
   useEffect(() => {
     reloadRef.current = reload;
