@@ -368,6 +368,9 @@ describe('useProject — a reload from the account keeps an unsent edit (v0.49.2
   });
 
   it('[FAILS-TODAY] an answer whose keys come back in another order is not mistaken for someone else\'s change', async () => {
+    // A reforecast, so the content has a nested map whose keys can come back
+    // reordered (the top level is compared field by field).
+    h.state.account.A = { ...A(), reforecasts: [{ id: 'rf1', name: 'Baseline', notes: '', actualCost: 0 }], activeReforecastId: 'rf1' };
     const hk = await mount();
     h.state.reorderKeys = true;
     await edit1(hk);
