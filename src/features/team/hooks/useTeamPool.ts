@@ -4,7 +4,7 @@
 
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import type { PoolMember, Project } from '@/types/domain';
 import { useRepository } from '@/components/RepositoryProvider';
 import { useDebouncedSave } from '@/hooks/useDebouncedSave';
@@ -19,9 +19,64 @@ export function useTeamPool() {
   const [pool, setPool] = useState<PoolMember[]>([]);
   const [loading, setLoading] = useState(true);
 
+  // ── v0.49.2: a reload from the account never overwrites an unsent edit ──
+  // The team pool lives in the settings document, and the settings listener
+  // emits on any non-pending snapshot of it: this person's other tab or
+  // device, and a per-user preference transaction (v0.42.0), whose own write
+  // reaches the listener as non-pending even in this tab. Until v0.49.2 the
+  // reload replaced the team pool at once, even with an edit still in the 500 ms
+  // debounce or its save not yet settled; the save then landed, and the next
+  // edit was built on the reverted copy and wrote the old value back. The rule
+  // is `useProject`'s: while an edit is unsent a reload is DEFERRED until the
+  // last save settles (resolved or rejected), and a read an edit overtook is
+  // discarded and re-run. When and what a save writes is unchanged.
+  const inFlightRef = useRef(0);
+  const editGenRef = useRef(0);
+  const reloadDeferredRef = useRef(false);
+  const afterSaveSettledRef = useRef<() => void>(() => {});
+
+  const persistFn = useCallback(async (p: PoolMember[]) => {
+    inFlightRef.current += 1;
+    try {
+      await repository.saveTeamPool(p);
+    } catch (err) {
+      addToastGlobal(
+        describeWriteError(err, 'Failed to save team pool. Please check your connection.'),
+        'error',
+      );
+      throw err;
+    } finally {
+      inFlightRef.current -= 1;
+      afterSaveSettledRef.current();
+    }
+  }, [repository]);
+  const { save: queueSave, flush, isPending } = useDebouncedSave<PoolMember[]>(persistFn);
+  // v0.49.2: every edit goes through here, so the edit counter sees it.
+  const persist = useCallback((value: PoolMember[]) => {
+    editGenRef.current += 1;
+    queueSave(value);
+  }, [queueSave]);
+
+  const hasUnsentEdit = useCallback(
+    () => isPending() || inFlightRef.current > 0,
+    [isPending],
+  );
+
   const reload = useCallback(async () => {
+    if (hasUnsentEdit()) {
+      reloadDeferredRef.current = true;
+      return;
+    }
+    const gen = editGenRef.current;
     try {
       const p = await repository.getTeamPool();
+      if (editGenRef.current !== gen) {
+        // v0.49.2: an edit was made while this read was out, so its answer
+        // predates it. Do not apply it; read again once the edit has landed.
+        reloadDeferredRef.current = true;
+        afterSaveSettledRef.current();
+        return;
+      }
       setPool(p);
     } catch (err) {
       const code = (err as { code?: string })?.code;
@@ -32,8 +87,8 @@ export function useTeamPool() {
         //
         // ⚠️ CHECKED 2026-09-14 (v0.41.0) AND UNAFFECTED: the guard above
         // returns before any describe* helper, so the write path's new
-        // permission-aware message (`describeWriteError`, used at `:60`) cannot
-        // un-silence this. `:143` also stays on `describeStorageError` — it
+        // permission-aware message (`describeWriteError`, in `persistFn`) cannot
+        // un-silence this. `deletePoolMember`'s read failure also stays on `describeStorageError` — it
         // returns a `reason` and never toasts, so it is neither path.
         addToastGlobal(
           describeStorageError(err, 'Failed to load team pool. Please check your connection.'),
@@ -43,7 +98,16 @@ export function useTeamPool() {
     } finally {
       setLoading(false);
     }
-  }, [repository]);
+  }, [repository, hasUnsentEdit]);
+
+  // v0.49.2: runs a deferred reload once nothing is unsent.
+  useEffect(() => {
+    afterSaveSettledRef.current = () => {
+      if (!reloadDeferredRef.current || hasUnsentEdit()) return;
+      reloadDeferredRef.current = false;
+      void reload();
+    };
+  }, [reload, hasUnsentEdit]);
 
   // Fetch-on-mount + cloudSyncBus subscription — externally driven, not cascading.
   useEffect(() => {
@@ -58,18 +122,6 @@ export function useTeamPool() {
     });
   }, [reload]);
 
-  const persistFn = useCallback(async (p: PoolMember[]) => {
-    try {
-      await repository.saveTeamPool(p);
-    } catch (err) {
-      addToastGlobal(
-        describeWriteError(err, 'Failed to save team pool. Please check your connection.'),
-        'error',
-      );
-      throw err;
-    }
-  }, [repository]);
-  const { save: persist, flush } = useDebouncedSave<PoolMember[]>(persistFn);
 
   const addPoolMember = useCallback(
     (name: string, role: string) => {
