@@ -541,9 +541,14 @@ describe('settings and team pool — fix round 2: own write in flight; read orde
  * The review's M-13 (DISPOSITION-msbhf2 G4). Since round 1 (F4), `updateSettings`
  * computes the edit from a ref and hands it to the debounce at once, outside
  * any `setState` updater. `ThresholdSettings` commits a focused field when it
- * unmounts (leaving the Settings page while typing). At v0.49.1 that commit
- * went through an updater on an unmounting component, which React drops, so it
- * was never saved. This establishes what happens now: it is saved.
+ * unmounts (leaving the Settings page while typing). The review inferred that
+ * at v0.49.1 this commit went through an updater React drops on unmount, so it
+ * was never saved. MEASURED (fix round 2): this test PASSES at v0.49.1
+ * (`225e622`) as well. The updater ran, most likely because React computes a
+ * state update eagerly when the component has no other update queued. So in
+ * this case nothing changed for the person: the value was saved then and is
+ * saved now. What changed is that saving no longer depends on React running
+ * the updater.
  */
 describe('ThresholdSettings — the unmount commit (M-13)', () => {
   function SettingsLikePage() {
@@ -555,7 +560,7 @@ describe('ThresholdSettings — the unmount commit (M-13)', () => {
     return <ThresholdSettings amberPercent={t.amberPercent} redPercent={t.redPercent} violetPercent={t.violetPercent} onUpdate={updateSettings} />;
   }
 
-  it('[FALSIFY-AFTER] a value typed into a focused threshold field is saved when the page is left', async () => {
+  it('[REGRESSION] a value typed into a focused threshold field is saved when the page is left', async () => {
     const page = render(<SettingsLikePage />);
     await tick(0);
     await tick(0);
