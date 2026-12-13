@@ -19,7 +19,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       {
         title: 'Fixed',
         items: [
-          'An edit to a project is no longer lost when something else in your account changes at the same moment. With cloud storage, if a collaborator saved another project, or you were added to a project, within about half a second of your edit, the project page went back to the version before your edit, and your next change then saved that older version over it. Your edit now stays on screen and in your account. A value you are typing in Actual Cost or Baseline Budget is also no longer replaced while the field is open.',
+          'A change you just made is no longer lost when something else in your account changes at the same moment. With cloud storage, an edit to a project could be undone if, within about half a second, a collaborator saved another project or you were added to a project. A change in Settings or the Team Pool could be undone the same way when your settings were saved from another tab or device. The page went back to the earlier version, and your next change then saved that older version over it. Your change now stays on screen and in your account. A value you are typing in Actual Cost or Baseline Budget is also no longer replaced while the field is open.',
         ],
       },
     ],
