@@ -329,6 +329,7 @@ describe('importAll — beside this tab’s own unsaved edits (K7)', () => {
     });
     await importAll(state);
     unregister();
+    expect(flushes, 'one flush before each pass').toBe(2);
   }
 
   it('puts back what a save made during the upload took away', async () => {
