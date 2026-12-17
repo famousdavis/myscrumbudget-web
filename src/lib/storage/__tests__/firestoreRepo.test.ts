@@ -80,7 +80,7 @@ const existingDocs = new Map<string, Record<string, unknown>>();
  * a round-trip.
  */
 const getDocIds: string[] = [];
-/** When set, getDoc throws — the PERMISSION_DENIED path importAll catches. */
+/** When set, getDoc throws, as the rules refuse a `get` of a project that does not exist. */
 let getDocThrows = false;
 /** Documents the mocked getDocs query will return, as [id, data] pairs. */
 const queryDocs = new Map<string, Record<string, unknown>>();
@@ -94,6 +94,8 @@ const deletedIds: string[] = [];
 const txSetCalls: SetDocCall[] = [];
 /** Every `tx.get` target id, in order. */
 const txGetIds: string[] = [];
+/** Which collection each write went to, direct or through a transaction, in order (v0.49.3). */
+const writeOrder: string[] = [];
 /** How many `runTransaction` calls were made. */
 let runTransactionCalls = 0;
 /**
@@ -122,6 +124,7 @@ vi.mock('firebase/firestore', () => ({
   },
   setDoc: async (ref: SetDocCall['ref'], data: Record<string, unknown>, options?: SetDocCall['options']) => {
     setDocCalls.push({ ref, data, options });
+    writeOrder.push(ref.col);
   },
   deleteDoc: async (ref: { id: string }) => { deletedIds.push(ref.id); },
   collection: (_db: unknown, col: string) => ({ col }),
@@ -149,7 +152,7 @@ vi.mock('firebase/firestore', () => ({
   // ⚠️ `tx.get` IGNORES `getDocThrows` DELIBERATELY. That flag models a DENIED
   // read of a PROJECT document (measured: a `get` of a non-existent
   // myscrumbudget_projects doc is denied because the rule dereferences
-  // `resource.data`), which is why `importAll` catches it and mints a new id.
+  // `resource.data`). Until v0.49.3 `importAll` looked each project up that way.
   // The settings document is the reader's own and never fails that way, so
   // letting the flag reach `tx.get` would model a state the rules cannot
   // produce.
@@ -163,6 +166,7 @@ vi.mock('firebase/firestore', () => ({
       },
       set: (ref: SetDocCall['ref'], data: Record<string, unknown>, options?: SetDocCall['options']) => {
         txSetCalls.push({ ref, data, options });
+        writeOrder.push(ref.col);
       },
     };
     let result: unknown;
@@ -229,6 +233,7 @@ beforeEach(() => {
   getDocsCalls = 0;
   txSetCalls.length = 0;
   txGetIds.length = 0;
+  writeOrder.length = 0;
   runTransactionCalls = 0;
   txInvocations = 1;
   beforeTxInvocation = null;
@@ -595,7 +600,7 @@ describe('getProjects / getProject — the docToProject round-trip', () => {
   });
 });
 
-describe('importAll — RECORDED TECH DEBT, characterised and deliberately not fixed', () => {
+describe('importAll — the project documents an upload writes', () => {
   function makeState(over: Record<string, unknown> = {}) {
     return {
       version: '0.16.0',
@@ -613,27 +618,6 @@ describe('importAll — RECORDED TECH DEBT, characterised and deliberately not f
 
   const projectWrites = () => setDocCalls.filter((c) => c.ref.col === 'myscrumbudget_projects');
 
-  it('DOES NOT preserve a project’s existing createdAt — it stamps import time', async () => {
-    // ⚠️ THE QUALITY CONDITION, pre-registered: assert the OBSERVABLE
-    // CONSEQUENCE, not the literal. A test reading `expect(data.createdAt)
-    // .toBe(now)` would transcribe the implementation and lock the debt in
-    // place — it would fail the day someone legitimately fixes this. Asserting
-    // that a KNOWN PRIOR VALUE does not survive states the behaviour, and stays
-    // correct as a failing test the moment the debt is repaid.
-    const original = '2020-06-01T00:00:00Z';
-    existingDocs.set('p1', { members: { [UID]: 'owner' }, createdAt: original, order: 7 });
-
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll(makeState());
-
-    const write = projectWrites()[0];
-    expect(write.data.createdAt).not.toBe(original);
-    // ⚠️ `order` used to be asserted here too — the imported index overwrote
-    // whatever was stored. v0.42.0 writes no `order` at all; the uploader's
-    // local order is carried in their own `projectOrder` instead.
-    expect('order' in write.data, 'no order is written by an import').toBe(false);
-  });
-
   it('overwrites _originRef with the UID when the import carries none', async () => {
     const repo = createFirestoreRepository(UID);
     await repo.importAll(makeState());
@@ -646,39 +630,23 @@ describe('importAll — RECORDED TECH DEBT, characterised and deliberately not f
     expect(projectWrites()[0].data._originRef).toBe('origin_from_file');
   });
 
-  it('keeps the document id when the importer is already a member', async () => {
-    existingDocs.set('p1', { members: { [UID]: 'owner' } });
+  // ⚠️ FLIPPED at v0.49.3. Until then a document the uploader was already a member
+  // of kept its id and was replaced whole, members and all, by the uploaded copy.
+  it.each<[string, Record<string, unknown> | null]>([
+    ['the uploader is a member of the stored document', { members: { [UID]: 'owner' } }],
+    ['the stored document belongs to someone else', { members: { someone_else: 'owner' } }],
+    ['the stored document has no members map', { name: 'orphan' }],
+    ['there is no stored document', null],
+  ])('[v0.49.3] makes a new id and looks nothing up: %s', async (_what, stored) => {
+    if (stored) existingDocs.set('p1', stored);
+    else getDocThrows = true;
     const repo = createFirestoreRepository(UID);
     await repo.importAll(makeState());
 
-    expect(projectWrites()[0].ref.id).toBe('p1');
-  });
-
-  it('REGENERATES the id when the document exists but belongs to someone else', async () => {
-    // Stops an imported project id from colliding with another user's doc.
-    existingDocs.set('p1', { members: { someone_else: 'owner' } });
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll(makeState());
-
+    expect(projectWrites()).toHaveLength(1);
     expect(projectWrites()[0].ref.id).not.toBe('p1');
     expect(projectWrites()[0].ref.id).toHaveLength(36); // a UUID
-  });
-
-  it('regenerates the id when the existing document has no members map at all', async () => {
-    existingDocs.set('p1', { name: 'orphan' });
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll(makeState());
-    expect(projectWrites()[0].ref.id).not.toBe('p1');
-  });
-
-  it('regenerates the id when the existence check is REJECTED, not just false', async () => {
-    // getDoc throws PERMISSION_DENIED when rules read resource.data on a doc the
-    // user cannot see. The catch treats that as "not mine" and mints a new id.
-    getDocThrows = true;
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll(makeState());
-
-    expect(projectWrites()[0].ref.id).not.toBe('p1');
+    expect([...getDocIds, ...txGetIds], 'no project is read by its id').not.toContain('p1');
   });
 
   it('writes settings and team pool BEFORE projects', async () => {
@@ -687,8 +655,8 @@ describe('importAll — RECORDED TECH DEBT, characterised and deliberately not f
     const repo = createFirestoreRepository(UID);
     await repo.importAll(makeState());
 
-    const cols = setDocCalls.map((c) => c.ref.col);
-    expect(cols.indexOf('myscrumbudget_settings')).toBeLessThan(cols.indexOf('myscrumbudget_projects'));
+    expect(writeOrder.indexOf('myscrumbudget_settings')).toBe(0);
+    expect(writeOrder.indexOf('myscrumbudget_projects')).toBeGreaterThan(0);
   });
 
   it('[v0.42.0] assigns NO order — the uploader\u2019s order is their own preference', async () => {
@@ -2161,12 +2129,8 @@ describe('per-user preferences — the writer (v0.42.0)', () => {
 /**
  * v0.42.0 — THE LOCAL→CLOUD UPLOAD, which is the path every migrating user takes.
  *
- * ⚠️ THE UPLOADED IDS ARE NOT THE LOCAL IDS. `importAll` regenerates `targetId`
- * whenever its existence check does not find a document this user is a member
- * of — and a `get` of a document that does not exist is DENIED by the rules
- * (they dereference `resource.data`), so a FIRST upload regenerates EVERY id.
- * `getDocThrows` models exactly that, and `randomUUID` is stubbed below so the
- * resulting ids are known.
+ * ⚠️ THE UPLOADED IDS ARE NOT THE LOCAL IDS. Since v0.49.3 `importAll` makes a
+ * new one for every project. `randomUUID` is stubbed below so they are known.
  *
  * ⚠️ THE STUBBED IDS ARE CHOSEN SO DOCUMENT-ID ORDER IS THE REVERSE OF LOCAL
  * ORDER. Uploaded documents all share one `createdAt`, so the read rule falls
@@ -2199,21 +2163,22 @@ describe('per-user preferences — the upload (v0.42.0)', () => {
     ];
   }
   function stubUploadIds() {
-    // ⚠️ Every id is regenerated on a first upload, so the order these are
-    // handed out IS local order.
+    // ⚠️ Every uploaded project gets a new id, so the order these are handed out
+    // IS local order.
     const ids = [UP_A, UP_B];
     return vi.spyOn(crypto, 'randomUUID').mockImplementation(
       () => (ids.shift() ?? 'unexpected-extra-id') as `${string}-${string}-${string}-${string}-${string}`,
     );
   }
   function prefsWrite() {
-    expect(txSetCalls, 'one preference transaction for the whole upload').toHaveLength(1);
-    return txSetCalls[0];
+    // The upload's two settings passes (v0.49.3) write in transactions too.
+    const calls = txSetCalls.filter((c) => 'projectOrder' in c.data);
+    expect(calls, 'one preference transaction for the whole upload').toHaveLength(1);
+    return calls[0];
   }
 
   it('[P25] an UNSEEDED uploader: the seed EXCLUDES the uploaded ids and places them in LOCAL order', async () => {
     const spy = stubUploadIds();
-    getDocThrows = true;
     // What the reader can already see in the cloud, plus the two documents the
     // upload is writing as it runs — the list can and does contain them.
     // ⚠️ `archived: null` explicitly — `fullDoc()` archives by default, and an
@@ -2243,7 +2208,6 @@ describe('per-user preferences — the upload (v0.42.0)', () => {
 
   it('[P26] a SEEDED uploader: per-entry writes, and the uploaded ids appended in local order', async () => {
     const spy = stubUploadIds();
-    getDocThrows = true;
     existingDocs.set(UID, {
       projectPrefsSeed: 1,
       projectPrefs: { x: { color: 'pink' } },
@@ -2264,17 +2228,16 @@ describe('per-user preferences — the upload (v0.42.0)', () => {
   });
 
   it('[P27] interleaving: a dashboard seed that already captured PART of the upload', async () => {
-    // ⚠️ THE COMMON RACE, not an exotic one. The upload flips the app to cloud
-    // BEFORE `importAll` runs and the dashboard stays mounted, so it reloads and
-    // seeds from a cloud that holds some of the uploaded documents — which carry
-    // no order and share one `createdAt`, so they land in document-id order,
-    // here the REVERSE of local order.
+    // Another tab or device on the same account (until v0.49.3 this one too: the
+    // app switched to cloud before the upload ran) seeds from a cloud that holds
+    // some of the uploaded documents — which carry no order and share one
+    // `createdAt`, so they land in document-id order, here the REVERSE of local
+    // order.
     //
     // ⚠️ THE WRONG BUILD IS "APPEND, SKIPPING IDS ALREADY PRESENT": it leaves
     // those two frozen in the accidental order and the uploader's real order is
     // lost. Removing them first makes this interleaving agree with the other one.
     const spy = stubUploadIds();
-    getDocThrows = true;
     existingDocs.set(UID, {
       projectPrefsSeed: 1,
       projectPrefs: {},
@@ -2290,14 +2253,10 @@ describe('per-user preferences — the upload (v0.42.0)', () => {
 
   it('[P27b] the other interleaving: the upload seeded first, so the dashboard’s seed does nothing', async () => {
     const spy = stubUploadIds();
-    getDocThrows = true;
     const repo = createFirestoreRepository(UID);
     await repo.importAll(uploadState(localProjects()));
     spy.mockRestore();
 
-    // ⚠️ The denied-read flag models PROJECT documents the uploader cannot see;
-    // the settings document is their own and is read normally from here on.
-    getDocThrows = false;
     // The upload's own write is what a real settings document would now hold.
     const afterUpload = prefsWrite();
     existingDocs.set(UID, {

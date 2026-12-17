@@ -8,6 +8,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useAuth } from '@/components/AuthProvider';
 import { useToast } from '@/components/Toast';
 import { ConfirmDialog } from '@/components/BaseDialog';
+import { ClearLocalDataDialog, PageShortcutsOff } from '@/components/UploadDialogs';
 import { TosConsentModal } from '@/components/TosConsentModal';
 import { ExportAttribution } from '@/features/settings/components/ExportAttribution';
 import { LocalStorageWarningToggle } from '@/features/settings/components/LocalStorageWarningToggle';
@@ -15,12 +16,12 @@ import { GoogleLogo } from '@/components/icons/GoogleLogo';
 import { MicrosoftLogo } from '@/components/icons/MicrosoftLogo';
 import type { StorageMode } from '@/lib/storage/storageMode';
 import { useRepository } from '@/components/RepositoryProvider';
-import { createLocalStorageRepository, describeStorageError } from '@/lib/storage/localStorage';
-import { createFirestoreRepository } from '@/lib/storage/firestoreRepo';
+import { describeStorageError } from '@/lib/storage/localStorage';
+import { UPLOAD_MAKES_NEW_COPIES, USE_CLOUD_WITHOUT_UPLOADING } from '@/lib/storage/localUpload';
+import { useLocalUpload } from '@/hooks/useLocalUpload';
 import { sanitizeFirebaseError } from '@/lib/firebase/errors';
 import { setOriginRef } from '@/lib/storage/fingerprint';
 import { setHasUploaded } from '@/lib/storage/cloudFlipHelpers';
-import { beginCloudUpload, endCloudUpload } from '@/lib/auth/signOutCleanup';
 import { useSignInWithTosGate } from '@/hooks/useSignInWithTosGate';
 import { normalizeDisplayName } from '@/lib/utils/getFirstName';
 
@@ -50,29 +51,34 @@ export function CloudStorageModal({ onClose }: CloudStorageModalProps) {
 
   const [showUploadConfirm, setShowUploadConfirm] = useState(false);
   const [showSwitchToLocalConfirm, setShowSwitchToLocalConfirm] = useState(false);
-  const [showCleanupConfirm, setShowCleanupConfirm] = useState(false);
   const [localProjectCount, setLocalProjectCount] = useState(0);
-  const [migrating, setMigrating] = useState(false);
+  const { phase, upload, clearAndReload, keepAndReload } = useLocalUpload();
+  const migrating = phase === 'uploading';
+  // From the start of an upload to the reload, nothing behind it may be chosen.
+  const busy = phase !== 'idle';
 
   // Focus the dialog on mount for keyboard accessibility.
   useEffect(() => {
     dialogRef.current?.focus();
   }, []);
 
-  // Escape dismissal. Disabled while migration is in-flight so the user can't
-  // close the modal mid-upload.
+  // Escape dismissal. While an upload runs, and at the question after it, the
+  // key never gets here: `PageShortcutsOff` takes it first.
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (migrating) return;
       if (e.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
-  }, [migrating, onClose]);
+  }, [onClose]);
 
+  /** The X and the backdrop. After an upload the only way on is a reload. */
+  const close = () => {
+    if (phase === 'asking') keepAndReload();
+    else if (phase === 'idle') onClose();
+  };
   const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (migrating) return;
-    if (e.target === e.currentTarget) onClose();
+    if (e.target === e.currentTarget) close();
   };
 
   const switchToCloudDirect = useCallback(() => {
@@ -87,12 +93,11 @@ export function CloudStorageModal({ onClose }: CloudStorageModalProps) {
   }, [user, switchMode]);
 
   const handleModeChange = async (newMode: StorageMode) => {
-    if (newMode === mode || migrating) return;
+    if (newMode === mode || busy) return;
 
     if (newMode === 'cloud') {
       if (!user) return;
-      // Read through the ACTIVE repository to avoid the C3 leak (a freshly
-      // constructed local repository might surface keys belonging to a prior user).
+      // Read through the ACTIVE repository, which is localStorage here.
       // ⚠️ v0.38.0: this read decides whether to offer an upload. On unreadable
       // storage it now throws; without this the mode switch aborts silently
       // mid-flow. Reporting and declining the switch is the safe direction — a
@@ -118,60 +123,19 @@ export function CloudStorageModal({ onClose }: CloudStorageModalProps) {
   const confirmUpload = async () => {
     if (!user) return;
     setShowUploadConfirm(false);
-    setMigrating(true);
-    // ⚠️ THIS PAIRING WAS MISSING UNTIL v0.42.0, and `CloudStorageSection` has
-    // had it since v0.37.11 — the same upload, started from the other surface.
-    // `switchMode('cloud')` below runs BEFORE the upload finishes, so from here
-    // until the `finally` the cloud holds only a PREFIX of the local data. A
-    // sign-out in that window would confirm the partial copy and delete the
-    // local original.
-    //
-    // ⚠️ THE `disabled={migrating}` ON THE SIGN-OUT BUTTON IS NOT A SUBSTITUTE,
-    // which is exactly why `CloudStorageSection` carries both. Disabling covers
-    // the CLICK. It cannot cover the PASSIVE path: a token expiring mid-upload
-    // drives `AuthProvider` to a null user and runs the same cleanup with no
-    // click anywhere.
-    beginCloudUpload();
     try {
-      const localData = await repository.exportAll();
-      // A one-shot UPLOAD TARGET, not the app's active store — switchMode is
-      // what makes it active.
-      const cloudRepo = createFirestoreRepository(user.uid);
-      switchMode('cloud');
-      await cloudRepo.importAll(localData);
-      setHasUploaded();
-
-      const count = localData.projects.length;
+      // The ACTIVE repository is localStorage here, and stays so until the reload.
+      const count = await upload(repository, user.uid);
       addToast(`${count} project${count !== 1 ? 's' : ''} uploaded to cloud.`, 'success');
-      setShowCleanupConfirm(true);
     } catch (error) {
       const msg = sanitizeFirebaseError(error);
       addToast(`Upload failed: ${msg}`, 'error');
-      switchMode('local');
-    } finally {
-      // ⚠️ IN THE `finally`, AND IT MUST STAY THERE: a failed upload is exactly
-      // when the flag is most dangerous to leave set, because it would tell
-      // every later sign-out to keep local data that is already safely in the
-      // cloud — and the flag is per page session, so nothing else would clear it.
-      endCloudUpload();
-      setMigrating(false);
     }
   };
 
   const confirmSwitchToLocal = () => {
     switchMode('local');
     // Redundant since v0.37.0 — kept deliberately. See switchToCloudDirect.
-    window.location.reload();
-  };
-
-  const handleClearLocalData = async () => {
-    setShowCleanupConfirm(false);
-    try {
-      const localRepo = createLocalStorageRepository();
-      await localRepo.clear();
-    } catch {
-      // Best-effort
-    }
     window.location.reload();
   };
 
@@ -234,7 +198,7 @@ export function CloudStorageModal({ onClose }: CloudStorageModalProps) {
           {/* Close button */}
           <button
             type="button"
-            onClick={() => { if (!migrating) onClose(); }}
+            onClick={close}
             aria-label="Close"
             disabled={migrating}
             className="absolute right-3 top-3 rounded p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
@@ -260,7 +224,7 @@ export function CloudStorageModal({ onClose }: CloudStorageModalProps) {
                   value="local"
                   checked={mode === 'local'}
                   onChange={() => handleModeChange('local')}
-                  disabled={migrating}
+                  disabled={busy}
                 />
                 Local (browser only)
               </label>
@@ -271,7 +235,7 @@ export function CloudStorageModal({ onClose }: CloudStorageModalProps) {
                   value="cloud"
                   checked={mode === 'cloud'}
                   onChange={() => handleModeChange('cloud')}
-                  disabled={migrating || !isSignedIn}
+                  disabled={busy || !isSignedIn}
                 />
                 Cloud (sync across devices)
               </label>
@@ -330,7 +294,7 @@ export function CloudStorageModal({ onClose }: CloudStorageModalProps) {
                   <button
                     type="button"
                     onClick={handleSignOut}
-                    disabled={migrating}
+                    disabled={busy}
                     className="ml-3 shrink-0 text-sm font-medium text-red-600 hover:text-red-700 disabled:opacity-50 dark:text-red-400 dark:hover:text-red-300"
                   >
                     Sign out
@@ -341,7 +305,7 @@ export function CloudStorageModal({ onClose }: CloudStorageModalProps) {
                   <button
                     type="button"
                     onClick={onClose}
-                    disabled={migrating}
+                    disabled={busy}
                     className="mt-3 w-full rounded border border-zinc-300 px-3 py-2 text-sm font-medium hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
                   >
                     Keep using local storage
@@ -384,9 +348,13 @@ export function CloudStorageModal({ onClose }: CloudStorageModalProps) {
             <>
               You have {localProjectCount} local project{localProjectCount !== 1 ? 's' : ''}.
               Upload them to the cloud?
+              <span className="block mt-1 text-zinc-500 dark:text-zinc-400">
+                {UPLOAD_MAKES_NEW_COPIES}
+              </span>
             </>
           }
           confirmLabel="Upload to Cloud"
+          alternative={{ label: USE_CLOUD_WITHOUT_UPLOADING, onSelect: switchToCloudDirect }}
           onConfirm={confirmUpload}
           onCancel={() => setShowUploadConfirm(false)}
         />
@@ -402,18 +370,10 @@ export function CloudStorageModal({ onClose }: CloudStorageModalProps) {
         />
       )}
 
-      {showCleanupConfirm && (
-        <ConfirmDialog
-          title="Clear Local Data"
-          message="Your data is now in the cloud. Clear local copies to prevent duplicates on future sign-ins?"
-          confirmLabel="Clear Local Data"
-          onConfirm={handleClearLocalData}
-          onCancel={() => {
-            // Mode has already switched to cloud — reload to sync hooks.
-            window.location.reload();
-          }}
-        />
-      )}
+      {/* This window covers the page while its upload runs; the keys need stopping too. */}
+      {migrating && <PageShortcutsOff />}
+
+      {phase === 'asking' && <ClearLocalDataDialog onClear={clearAndReload} onKeep={keepAndReload} />}
 
       {showTosModal && (
         <TosConsentModal

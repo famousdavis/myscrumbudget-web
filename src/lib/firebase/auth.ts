@@ -53,8 +53,8 @@ export async function signInWithGoogle(): Promise<void> {
 // removed. It was unused but exported, making it a footgun — a future
 // contributor importing `signOut from '@/lib/firebase/auth'` (autocomplete-
 // driven) would have called `firebaseSignOut(auth)` directly and bypassed
-// the canonical performSignOutCleanup sequence (cancelAll, clear localStorage,
-// clear sessionStorage, reset storage mode, swap repo, then revoke
-// credentials, then reload). Always sign out via:
+// the canonical performSignOutCleanup sequence (save the last edit, clear the
+// per-user keys, reset storage mode, then revoke credentials, then reload).
+// Always sign out via:
 //   import { performSignOutCleanup } from '@/lib/auth/signOutCleanup';
 // or via useAuth().signOut from AuthProvider, which routes there.

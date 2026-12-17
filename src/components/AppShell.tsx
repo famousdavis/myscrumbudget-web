@@ -12,7 +12,7 @@ import { FirstRunBanner } from '@/components/FirstRunBanner';
 import { LocalStorageWarningBanner } from '@/components/LocalStorageWarningBanner';
 import { InvitationBanner } from '@/components/InvitationBanner';
 import { MigrationGuard } from '@/components/MigrationGuard';
-import { RepositoryGate } from '@/components/RepositoryProvider';
+import { PageGate, RepositoryGate } from '@/components/RepositoryProvider';
 import { CloudSyncProvider } from '@/components/CloudSyncProvider';
 import { INVITATIONS_ENABLED } from '@/lib/featureFlags';
 import { bodyCapped } from '@/lib/nav/activeNav';
@@ -63,9 +63,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         data-sf="main"
       >
         <MigrationGuard>
-          <RepositoryGate>
+          <PageGate>
             <CloudSyncProvider>{children}</CloudSyncProvider>
-          </RepositoryGate>
+          </PageGate>
         </MigrationGuard>
       </main>
       <Footer />

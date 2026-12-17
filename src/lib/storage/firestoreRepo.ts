@@ -21,6 +21,8 @@ import {
 } from './fingerprint';
 import { buildProjectTeamSnapshot, stripUndefined, docToProject } from './firestoreUtils';
 import { noteCloudLoadIssue } from './cloudLoadGuard';
+import { flushAllAndWait } from './pendingSaveRegistry';
+import { mergeUploadIntoAccount, type UploadMerge } from './uploadMerge';
 import {
   applyPrefsToProject, buildSeedEntries, EMPTY_READER_PREFS, isSeeded, orderProjects,
   readReaderPrefs, readStoredOrder, type OrderableProject, type ReaderPrefs,
@@ -46,9 +48,9 @@ interface FirestoreProjectDoc {
    *
    * ⚠️ The rules still ALLOW all three (spert-landing `myScrumBudgetProjectFields`).
    * That is on purpose and must stay until the stored documents are cleaned:
-   * dropping them from the allowlist first would deny any full replace of a
-   * document that still carries them (`importAll`'s kept-id branch, and every
-   * pre-release client's create) and leave the fields undeletable by any client.
+   * dropping them from the allowlist first would deny any pre-release client's
+   * create, and leave the fields undeletable by any client. (Until v0.49.3 an
+   * upload could also replace a document that still carries them.)
    *
    * ⚠️ `docToProject` STILL HYDRATES `color` and `archived`, and that is not
    * dead code: a reader who has not yet been seeded sees the document's values,
@@ -521,10 +523,10 @@ function nextProjectOrder(base: string[], write: PrefsWrite): string[] {
     order = [...write.reorder, ...order.filter((id) => !handled.has(id))];
   }
   if (write.appendLast) {
-    // ⚠️ REMOVE-THEN-APPEND, NOT "SKIP THE ONES ALREADY THERE". An upload flips
-    // the app to cloud BEFORE `importAll` runs, so a mounted dashboard can seed
-    // from a PARTLY uploaded cloud: those ids are already in the order, in
-    // document-id order, because uploaded documents share one `createdAt`.
+    // ⚠️ REMOVE-THEN-APPEND, NOT "SKIP THE ONES ALREADY THERE". While an upload
+    // runs, another tab or device on the same account can seed from a PARTLY
+    // uploaded cloud: those ids are already in the order, in document-id order,
+    // because uploaded documents share one `createdAt`.
     // Skipping them would freeze that accidental order and the uploader's local
     // order would be lost for the first few projects. Removing them first makes
     // both interleavings produce the same array.
@@ -667,6 +669,29 @@ export function createFirestoreRepository(uid: string): Repository {
       // ⚠️ `mergeFields`, ALWAYS. An unmerged set would wipe `laborRates`,
       // `teamPool` and every preference this write does not mention.
       tx.set(settingsRef, payload, { mergeFields });
+    });
+  }
+
+  /**
+   * ONE transaction that gives the account what an upload's projects need and
+   * changes nothing else of its settings (v0.49.3). See `mergeUploadIntoAccount`
+   * for the rules.
+   *
+   * ⚠️ The document is read INSIDE the transaction, so a change another device
+   * makes in the meantime runs the callback again on the new document and is
+   * kept. `mergeFields` names only the fields being written.
+   */
+  async function takeIntoAccount(state: AppState, putInBefore: string[] = []): Promise<UploadMerge> {
+    return runTransaction(db!, async (tx) => {
+      const snap = await tx.get(settingsRef);
+      const merged = mergeUploadIntoAccount(snap.exists() ? snap.data() : {}, state, putInBefore);
+      const payload: Partial<FirestoreSettingsDoc> = { ...merged.fields };
+      // As `saveSettings` does, with any of its four fields.
+      if (Object.keys(payload).some((field) => field !== 'teamPool')) payload.schemaVersion = 2;
+      if (Object.keys(payload).length > 0) {
+        tx.set(settingsRef, payload, { mergeFields: Object.keys(payload) });
+      }
+      return merged;
     });
   }
 
@@ -1045,42 +1070,28 @@ export function createFirestoreRepository(uid: string): Repository {
     },
 
     async importAll(state: AppState): Promise<void> {
-      // Save settings with merge to preserve cloud-only fields
-      await impl.saveSettings(state.settings);
-      await impl.saveTeamPool(state.teamPool);
-
-      // Full replace for each project (no merge — import overwrites entirely)
-      const pool = state.teamPool;
+      // ⚠️ EVERY UPLOADED PROJECT IS A NEW PROJECT (v0.49.3). Its id is made here,
+      // and no existing project in the account is looked up, written or replaced.
+      // Until v0.49.2 an id the uploader was already a member of was KEPT and the
+      // document replaced whole: uploading a backup imported from the account put
+      // the old copy over the live project and left its uploader as the only
+      // member. The callers are the three uploads and nothing else.
+      //
+      // ⚠️ FLUSH BEFORE EACH PASS. "Upload local data to cloud" runs in cloud mode
+      // beside this tab's own Settings and Team Pool edits, and each saves its
+      // whole list. One still unsaved would put the old list over what the pass
+      // added. The second pass, after the last project, restores what a save made
+      // during the upload took away; it adds only what is missing.
+      await flushAllAndWait();
+      const { pool, putIn } = await takeIntoAccount(state);
       const now = new Date().toISOString();
 
-      // The RESULTING document ids, in local order — what the preference write
-      // below keys off. ⚠️ NOT the local ids: `targetId` is regenerated whenever
-      // the existence check does not find a document this user is a member of,
-      // and a `get` of a document that does not exist is DENIED by the rules, so
-      // a FIRST upload regenerates EVERY id. Keying preferences off the file's
-      // ids would leave every one of them orphaned.
+      // The new document ids, in local order — what the preference write below
+      // keys off.
       const uploaded: { id: string; project: Project }[] = [];
 
-      for (let i = 0; i < state.projects.length; i++) {
-        const project = state.projects[i];
-        let targetId = project.id;
-
-        // Collision check — try/catch because getDoc on non-existent docs
-        // returns PERMISSION_DENIED when rules check resource.data
-        try {
-          const existing = await getDoc(doc(db!, PROJECTS_COL, targetId));
-          if (existing.exists()) {
-            const existingData = existing.data();
-            // If user is already a member, overwrite. Otherwise, generate new ID.
-            if (!existingData.members || !existingData.members[uid]) {
-              targetId = crypto.randomUUID();
-            }
-          }
-        } catch {
-          // PERMISSION_DENIED = doc doesn't exist or user isn't member. Use new ID.
-          targetId = crypto.randomUUID();
-        }
-
+      for (const project of state.projects) {
+        const targetId = crypto.randomUUID();
         const docData: FirestoreProjectDoc = {
           name: project.name,
           startDate: project.startDate,
@@ -1104,17 +1115,15 @@ export function createFirestoreRepository(uid: string): Repository {
           schemaVersion: 2,
         };
 
-        // Full setDoc (no merge) for imports — old fields are replaced entirely
         await setDoc(doc(db!, PROJECTS_COL, targetId), stripUndefined(docData));
         uploaded.push({ id: targetId, project });
       }
 
+      await flushAllAndWait();
+      await takeIntoAccount(state, putIn);
+
       // v0.42.0: the uploader's own colour, archive state and local order move
       // into THEIR preferences — the documents no longer carry any of it.
-      //
-      // ⚠️ EXACT, NOT "WHEN PRESENT": a local project with no colour CLEARS any
-      // colour the uploader had for that id, mirroring the full document replace
-      // above. The upload is the local copy asserting itself.
       //
       // ⚠️ THIS IS ALSO THE SEED for a first-time cloud user, in the same
       // transaction — and its view EXCLUDES the ids just uploaded, so they are
@@ -1157,8 +1166,8 @@ export function createFirestoreRepository(uid: string): Repository {
       // colours and archive state back. An admin restore that writes this
       // document whole has the same effect.
       //
-      // ⚠️ This method has NO CALLER today — the "clear local data" button uses
-      // the localStorage `clear()` — which is the only reason that is a footnote
+      // ⚠️ This method has NO CALLER today — the "Clear Local Data" button uses
+      // `clearUploaded` (localUpload.ts) — which is the only reason that is a footnote
       // rather than a defect. If one is added, decide what it should do with the
       // marker before shipping it.
       // Delete all owned projects

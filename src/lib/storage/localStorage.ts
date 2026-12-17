@@ -207,14 +207,14 @@ function get<T>(key: string, fallback: T, validator?: (val: unknown) => val is T
  * read failed" were never the same condition — which means no shape has to
  * trade criterion 4 against criteria 1-3. DO NOT reintroduce an inference from
  * the returned VALUE (`length === 0`); that is the one mistake that would break
- * first run, and `signOutCleanup.ts:196` is what it looks like when shipped.
+ * first run.
  */
 type RawRead =
   | { state: 'absent' }
   | { state: 'value'; value: unknown }
   | { state: 'unparseable' };
 
-function readRaw(key: string): RawRead {
+export function readRaw(key: string): RawRead {
   if (typeof window === 'undefined') return { state: 'absent' };
   let data: string | null;
   try {
@@ -241,11 +241,9 @@ function readRaw(key: string): RawRead {
  * value — it is never inspected and never handed out.
  *
  * ⚠️ Throws StorageIntegrityError when there is nothing to salvage (unparseable
- * text, or a value that is not an array). That is deliberate and it is what
- * protects `signOutCleanup.ts:196`: that guard reads projects and clears the
- * local keys when it sees `length === 0`. A throw sends it into its own
- * existing catch, which keeps the local data — so v0.37.11's guard works
- * against corrupt storage without needing to know this failure exists.
+ * text, or a value that is not an array). That is deliberate: a caller that got
+ * `[]` back would take an unreadable key for an empty one. (Sign-out cleanup did
+ * exactly that before v0.38.0; since v0.49.3 it removes no data at all.)
  */
 function readEntries<T>(
   key: string,
@@ -688,6 +686,8 @@ export function createLocalStorageRepository(): Repository {
       setChangeLog(withImportEvent);
     },
 
+    // ⚠️ No caller since v0.49.3. "Clear Local Data" used it until then, and it
+    // deleted what the upload had not sent; see `clearUploaded`.
     async clear() {
       Object.values(STORAGE_KEYS).forEach((key) => {
         localStorage.removeItem(key);

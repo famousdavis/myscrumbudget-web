@@ -45,9 +45,8 @@ export function useProjects() {
    * (v0.42.0).
    *
    * ⚠️ AFTER A SUCCESSFUL LOAD, NEVER INSIDE THE REPOSITORY READ. `getProjects`
-   * also runs inside sign-out cleanup before credentials are revoked, inside
-   * `exportAll`, inside the import's stale-data guard and inside the team-pool
-   * delete guard; a read that writes would turn every one of those into a writer.
+   * also runs inside `exportAll`, inside the import's stale-data guard and
+   * inside the team-pool delete guard; a read that writes would turn every one of those into a writer.
    *
    * ⚠️ GATED ON `isCloud` FROM THE PROVIDER, never on `getStorageMode()`. The
    * stored mode can say "cloud" while nobody is signed in, and in that state the

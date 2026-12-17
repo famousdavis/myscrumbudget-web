@@ -184,6 +184,15 @@ describe('AuthProvider — a session restored without the current acceptance in 
     expect(localStorage.getItem(TOS_STORAGE_KEY)).toBe('10-05-2026');
   });
 
+  it('[v0.49.3] a session that ends by itself is cleaned up as the person whose it was', async () => {
+    // `auth.currentUser` is already null by then, so the cleanup cannot ask.
+    localStorage.setItem(TOS_STORAGE_KEY, TOS_VERSION);
+    await resolveAuth(USER);
+    await act(async () => { h.listener?.(null); });
+    expect(h.performSignOutCleanup).toHaveBeenCalledTimes(1);
+    expect(h.performSignOutCleanup).toHaveBeenCalledWith(UID);
+  });
+
   it('does not sign the user back in when the check finishes after they signed out', async () => {
     let answer: (value: unknown) => void = () => {};
     h.getDoc.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));

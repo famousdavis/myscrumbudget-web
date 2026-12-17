@@ -264,8 +264,8 @@ export interface Project {
    * Measured 2026-09-12:
    *   - LOCAL MODE: genuinely absent. Nothing in local mode sets it, the
    *     import sanitizer strips it, and there is no cloud-to-local copy path
-   *     (all four `importAll` call sites write INTO cloud, or are internal to
-   *     `localStorage.ts`). ⚠️ It is nonetheless PERSISTABLE by construction —
+   *     (one of the two `importAll` call sites writes INTO cloud, the other is
+   *     internal to `localStorage.ts`). ⚠️ It is nonetheless PERSISTABLE by construction —
    *     `localStorage.saveProject` stores the Project verbatim — so adding a
    *     cloud-to-local path would land it in local storage.
    *   - JSON EXPORTS: a CLOUD-mode export DOES carry it. `sanitizeAppState`

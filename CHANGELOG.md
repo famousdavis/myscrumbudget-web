@@ -4,6 +4,21 @@ All notable changes to MyScrumBudget are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.49.3] - 2026-12-17
+
+### Fixed
+- **Uploading no longer replaces your account's rates and team pool.** Uploading this browser's projects used to write its labor rates, holidays, thresholds, discount rate and team pool over the ones in your account. Your account now keeps what it has, and a new account takes this browser's. The upload adds the people your projects use, and a rate for any of their roles that your account doesn't have.
+- **Uploading never changes a project that's already in your account.** If you uploaded an older copy of a project you own, such as one imported from a backup, it used to replace the project in your account and remove everyone you had shared it with. It now arrives as a new project.
+- **Signing out no longer deletes what's saved in this browser.** With cloud storage, signing out used to delete this browser's projects, rates and team pool, even if they had never reached your account. They now stay, so anyone who uses this browser can see them.
+- **Clear Local Data removes only what's in your account.** A project that couldn't be read, or that you changed or added after the upload started, stays in this browser. So do rates and people that your account doesn't have.
+- **A change you make just before signing out is kept.** If you typed a new value in Settings and then clicked Sign out, the change was dropped.
+
+### Added
+- **You can use your account without uploading.** When you choose Cloud and this browser has projects, the question has a new button, Use Cloud Without Uploading. Your local projects stay in this browser.
+
+### Notes
+- If a MyScrumBudget tab has been open since before this release, reload it.
+
 ## [0.49.2] - 2026-12-13
 
 ### Fixed

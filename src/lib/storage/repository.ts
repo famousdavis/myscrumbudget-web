@@ -130,10 +130,9 @@ export interface Repository {
    * not fatal — the reader keeps seeing the documents' values and the next load
    * tries again.
    *
-   * ⚠️ NEVER CALL THIS FROM A READ. `getProjects` runs inside sign-out cleanup
-   * before credentials are revoked, inside `exportAll`, inside the import's
-   * stale-data guard and inside the team-pool delete guard; a read that writes
-   * turns every one of those into a writer.
+   * ⚠️ NEVER CALL THIS FROM A READ. `getProjects` runs inside `exportAll`, inside
+   * the import's stale-data guard and inside the team-pool delete guard; a read
+   * that writes turns every one of those into a writer.
    *
    * LOCAL: a no-op.
    */

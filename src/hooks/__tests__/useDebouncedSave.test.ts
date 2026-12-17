@@ -167,5 +167,23 @@ describe('useDebouncedSave', () => {
       await act(async () => { await flushAll(); });
       expect(saveFn).toHaveBeenCalledWith('pending');
     });
+
+    it('[v0.49.3] a save whose timer has fired is waited for by flushAllAndWait()', async () => {
+      let land: () => void = () => {};
+      const saveFn = vi.fn(() => new Promise<void>((resolve) => { land = resolve; }));
+      const { result } = renderHook(() => useDebouncedSave<string>(saveFn));
+      act(() => result.current.save('on its way'));
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(saveFn).toHaveBeenCalledTimes(1);
+
+      const { flushAllAndWait } = await import('@/lib/storage/pendingSaveRegistry');
+      let waited = false;
+      const waiting = flushAllAndWait().then(() => { waited = true; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(waited).toBe(false);
+      land();
+      await waiting;
+      expect(saveFn, 'and it is not sent twice').toHaveBeenCalledTimes(1);
+    });
   });
 });

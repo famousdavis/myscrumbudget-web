@@ -5,7 +5,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef } from 'react';
-import { register, registerKeyed } from '@/lib/storage/pendingSaveRegistry';
+import { register, registerKeyed, trackSave } from '@/lib/storage/pendingSaveRegistry';
 
 const DEBOUNCE_MS = 500;
 
@@ -28,7 +28,7 @@ export function useDebouncedSave<T>(saveFn: (value: T) => void, registryKey?: st
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
         pendingRef.current = null;
-        Promise.resolve(saveFn(value)).catch((err) => {
+        trackSave(Promise.resolve(saveFn(value))).catch((err) => {
           // SECURITY (v0.28.2 / L9): do NOT include `value` in the log —
           // the closed-over T may be a Project / Settings / TeamPool
           // payload containing member emails or UIDs.
@@ -47,7 +47,7 @@ export function useDebouncedSave<T>(saveFn: (value: T) => void, registryKey?: st
     if (pendingRef.current) {
       const value = pendingRef.current.value;
       pendingRef.current = null;
-      return Promise.resolve(saveFn(value)).catch((err) => {
+      return trackSave(Promise.resolve(saveFn(value))).catch((err) => {
         console.error('[useDebouncedSave] flush failed:', err);
       });
     }

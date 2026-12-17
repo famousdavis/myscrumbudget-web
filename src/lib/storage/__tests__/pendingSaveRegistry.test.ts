@@ -4,7 +4,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
-  register, cancelAll, flushAll,
+  register, cancelAll, flushAll, flushAllAndWait, trackSave,
   registerKeyed, cancelByKey,
 } from '../pendingSaveRegistry';
 
@@ -77,6 +77,40 @@ describe('pendingSaveRegistry', () => {
       unregister();
       await flushAll();
       expect(flush).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('flushAllAndWait (v0.49.3)', () => {
+    /** Whether `promise` has settled by now. */
+    async function settled(promise: Promise<unknown>): Promise<boolean> {
+      let done = false;
+      void promise.then(() => { done = true; });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return done;
+    }
+
+    it('waits for a save that had already started, which flushAll does not', async () => {
+      let land: () => void = () => {};
+      void trackSave(new Promise<void>((resolve) => { land = resolve; }));
+      expect(await settled(flushAll())).toBe(true);
+      const waiting = flushAllAndWait();
+      expect(await settled(waiting)).toBe(false);
+      land();
+      expect(await settled(waiting)).toBe(true);
+    });
+
+    it('starts the waiting ones first', async () => {
+      const { flush, unregister } = makeInstance();
+      await flushAllAndWait();
+      unregister();
+      expect(flush).toHaveBeenCalledTimes(1);
+    });
+
+    it('a refused save does not reject it, and is not waited for again', async () => {
+      const refused = trackSave(Promise.reject(new Error('refused')));
+      refused.catch(() => {});
+      await expect(flushAllAndWait()).resolves.toBeUndefined();
+      expect(await settled(flushAllAndWait())).toBe(true);
     });
   });
 
