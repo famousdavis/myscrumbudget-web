@@ -634,6 +634,18 @@ describe('the app never changes storage under an open page (X1)', () => {
     await accountIsWhole();
   });
 
+  it('[N1b] Back at the question: the page reloads, so nobody goes on working in the wrong storage', async () => {
+    await seedBoth();
+    const finishUpload = await holdAnUpload();
+    await finishUpload();
+    await atTheQuestion();
+    expect(h.reloads).toBe(0);
+    await go('team');
+    expect(h.reloads).toBe(1);
+    expect(localStorage.getItem('msb:storageMode')).toBe('cloud');
+    await accountIsWhole();
+  });
+
   it('[N2] Back, then Settings again: what is being typed when the upload ends is saved here before the reload', async () => {
     await seedBoth();
     const finishUpload = await holdAnUpload();
@@ -700,6 +712,28 @@ describe('the app never changes storage under an open page (X1)', () => {
     await waitFor(() => expect(notesOf(stored('msb:projects')[0])).toBe('typed here'));
     expect(account.get('myscrumbudget_projects/c1')).toEqual(before);
     await accountIsWhole(['Old backup']);
+  });
+
+  it('Clear Local Data just after an edit under the question keeps that project, with its people and rates', async () => {
+    // Saved after the clearing, it would come back without them, at $0.
+    await seedBoth();
+    await openApp(ADA, 'project:p1');
+    await press(/^Notes/);
+    await uploadFromTheWindow();
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    account.state.readTrip = () => answered;
+    const type = (value: string) => fireEvent.change(notesBox(), { target: { value } });
+    await live(() => {
+      type('before the click');
+      fireEvent.click(screen.getByRole('button', { name: 'Clear Local Data' }));
+      type('while the account is read');
+      answer();
+    }, 800); // past the 500 ms debounce: whatever was waiting has been written
+    expect(h.reloads).toBe(1);
+    expect(notesOf(stored('msb:projects')[0])).toBe('while the account is read');
+    expect(inBrowser()).toEqual({ projects: ['New'], pool: ['Ann'], rates: ANALYST });
+    expect(await localCosts()).toEqual({ New: 16800 });
   });
 
   it('[P2] Ctrl+Z at the question undoes nothing on the project under it', async () => {

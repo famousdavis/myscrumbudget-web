@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react';
 import type { Project } from '@/types/domain';
 
 const { state } = vi.hoisted(() => ({
@@ -96,6 +96,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, reload } });
 });
 afterEach(() => {
+  cleanup(); // while reload is still the fake one: leaving at the question reloads
   Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
 });
 
@@ -162,6 +163,19 @@ describe('CloudStorageModal — the upload (v0.49.3)', () => {
     await leave();
     expect(reload).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('when the browser cannot store the mode, the window can be closed again', async () => {
+    await askToUpload();
+    await press('Upload to Cloud');
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    await act(async () => { state.finishUpload(); });
+    setItem.mockRestore();
+    expect(storedMode()).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Clear Local Data' })).toBeNull();
+    await press('Close');
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('a failed upload leaves the window and the app as they were', async () => {

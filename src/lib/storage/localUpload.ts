@@ -12,7 +12,7 @@ import { STORAGE_KEYS } from '@/types/storage';
 import type { Repository } from './repository';
 import { createFirestoreRepository } from './firestoreRepo';
 import { readRaw } from './localStorage';
-import { flushAllAndWait } from './pendingSaveRegistry';
+import { flushAll, flushAllAndWait } from './pendingSaveRegistry';
 import { sameContent, sameSettingsContent } from './sameContent';
 import { isValidPoolMemberEntry, isValidSettings } from '@/lib/utils/validation';
 
@@ -95,9 +95,15 @@ function accountHasTheseSettings(accountSettings: Settings): boolean {
  *
  * ⚠️ The account is read FIRST. Everything after it is synchronous, so another
  * tab cannot write between the check and the removal.
+ *
+ * ⚠️ That includes saving this tab's own last edit. Saved later, it would put its
+ * project back without the people and rates just removed. Not waited for: a
+ * save to this browser is done when the call returns, and one to the account (the
+ * second upload's page) has nothing to do with what is stored here.
  */
 export async function clearUploaded(sent: readonly Project[], uid: string): Promise<void> {
   const account = await readAccount(uid);
+  void flushAll();
   if (!removeSentProjects(sent)) return;
   localStorage.removeItem(STORAGE_KEYS.changeLog);
   localStorage.removeItem(STORAGE_KEYS.originRef);

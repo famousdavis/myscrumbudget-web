@@ -37,9 +37,17 @@ export function useLocalUpload() {
   const sentRef = useRef<Project[]>([]);
   // False once the person has left (the browser's Back): nobody is there to ask.
   const onScreenRef = useRef(false);
+  const askingRef = useRef(false);
   useEffect(() => {
     onScreenRef.current = true;
-    return () => { onScreenRef.current = false; };
+    return () => {
+      onScreenRef.current = false;
+      // Left at the question, by Back or a link reached with the keyboard. The
+      // stored mode and the header say Cloud while this page load still uses this
+      // browser. (Strict mode's extra clean-up runs when the component first
+      // appears, long before there can be a question.)
+      if (askingRef.current) window.location.reload();
+    };
   }, []);
 
   /** Upload, and return how many projects were sent. A failure rejects, and leaves everything as it was. */
@@ -47,17 +55,20 @@ export function useLocalUpload() {
     setPhase('uploading');
     try {
       sentRef.current = await uploadLocalProjects(source, uid);
+      // The last edit has to be saved BEFORE the mode says Cloud: from then on a
+      // page that closes with no session drops what is still waiting.
+      finishFocusedEdit();
+      await flushAllAndWait();
+      // Throws when the browser's storage is full. The projects have arrived by
+      // then, but the app stays in local storage, so it must uncover the page.
+      if (mode === 'local') setStorageMode('cloud');
     } catch (error) {
       setPhase('idle');
       throw error;
     }
-    // The last edit has to be saved BEFORE the mode says Cloud: from then on a
-    // page that closes with no session drops what is still waiting.
-    finishFocusedEdit();
-    await flushAllAndWait();
-    if (mode === 'local') setStorageMode('cloud');
     setHasUploaded();
-    if (onScreenRef.current) setPhase('asking');
+    askingRef.current = onScreenRef.current;
+    if (askingRef.current) setPhase('asking');
     else window.location.reload();
     return sentRef.current.length;
   };

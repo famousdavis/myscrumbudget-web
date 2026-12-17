@@ -19,6 +19,7 @@
  * sign-out from deleting local data mid-upload. A sign-out deletes none now.)
  */
 
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react';
 import type { Project } from '@/types/domain';
@@ -86,6 +87,14 @@ const signOutButton = () => screen.getByRole('button', { name: 'Sign out' }) as 
 const press = (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
 
 const storedMode = () => localStorage.getItem('msb:storageMode');
+/** A browser whose storage has no room left for the mode, and only for that. */
+function modeCannotBeStored() {
+  const setItem = Storage.prototype.setItem;
+  return vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+    if (key === 'msb:storageMode') throw new DOMException('full', 'QuotaExceededError');
+    setItem.call(this, key, value);
+  });
+}
 /** Whether a page shortcut's listener (they are all on `document`) hears a key now. */
 function keysReachThePage(): boolean {
   let heard = false;
@@ -133,6 +142,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, reload } });
 });
 afterEach(() => {
+  cleanup(); // while reload is still the fake one: leaving at the question reloads
   Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
 });
 
@@ -250,6 +260,15 @@ describe.each([
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('left by Back AT THE QUESTION, it reloads too', async () => {
+    await start();
+    await act(async () => { state.finishUpload(); });
+    expect(screen.getByRole('dialog', { name: 'Clear Local Data' })).toBeTruthy();
+    expect(reload).not.toHaveBeenCalled();
+    cleanup();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   it('left by Back and failed, it changes nothing and says so', async () => {
     await start();
     cleanup();
@@ -265,6 +284,41 @@ describe.each([
     localStorage.setItem('msb:projects', JSON.stringify([...projects, { id: 'p3', name: 'Another tab’s' }]));
     await press('Clear Local Data');
     expect(state.cleared).toEqual([[projects, 'u1']]);
+  });
+});
+
+describe('CloudStorageSection — what must not reload, and what must uncover (v0.49.3)', () => {
+  it('leaving Settings reloads nothing when no upload was made, or when one failed', async () => {
+    await openSection();
+    cleanup();
+    expect(reload).not.toHaveBeenCalled();
+    await startUpload();
+    await act(async () => { state.failUpload(new Error('network')); });
+    cleanup();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('React starting the section’s effects twice (strict mode) is not somebody leaving', async () => {
+    render(<StrictMode><CloudStorageSection /></StrictMode>);
+    expect(reload, 'the clean-up ran once already').not.toHaveBeenCalled();
+    await press(/Cloud Storage/i);
+    await act(async () => { fireEvent.click(screen.getByRole('radio', { name: /^Cloud/ })); });
+    await press('Upload to Cloud');
+    await act(async () => { state.finishUpload(); });
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Clear Local Data' })).toBeTruthy();
+  });
+
+  it('when the browser cannot store the mode, the page is uncovered and says which storage is in use', async () => {
+    await startUpload();
+    const full = modeCannotBeStored();
+    await act(async () => { state.finishUpload(); });
+    full.mockRestore();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(storedMode()).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
+    expect(keysReachThePage()).toBe(true);
+    expect(state.toasts).toEqual(["Upload failed. You're still using local storage."]);
   });
 });
 
