@@ -714,7 +714,10 @@ describe('the app never changes storage under an open page (X1)', () => {
     await accountIsWhole(['Old backup']);
   });
 
-  it('Clear Local Data just after an edit under the question keeps that project, with its people and rates', async () => {
+  it.each([
+    ['just before the click', true],
+    ['while Clear reads the account', false],
+  ])('an edit under the question %s: Clear Local Data keeps that project, with its people and rates', async (_when, before) => {
     // Saved after the clearing, it would come back without them, at $0.
     await seedBoth();
     await openApp(ADA, 'project:p1');
@@ -723,15 +726,15 @@ describe('the app never changes storage under an open page (X1)', () => {
     let answer = () => {};
     const answered = new Promise<void>((resolve) => { answer = resolve; });
     account.state.readTrip = () => answered;
-    const type = (value: string) => fireEvent.change(notesBox(), { target: { value } });
+    const type = () => fireEvent.change(notesBox(), { target: { value: 'typed here' } });
     await live(() => {
-      type('before the click');
+      if (before) type();
       fireEvent.click(screen.getByRole('button', { name: 'Clear Local Data' }));
-      type('while the account is read');
+      if (!before) type();
       answer();
     }, 800); // past the 500 ms debounce: whatever was waiting has been written
     expect(h.reloads).toBe(1);
-    expect(notesOf(stored('msb:projects')[0])).toBe('while the account is read');
+    expect(notesOf(stored('msb:projects')[0])).toBe('typed here');
     expect(inBrowser()).toEqual({ projects: ['New'], pool: ['Ann'], rates: ANALYST });
     expect(await localCosts()).toEqual({ New: 16800 });
   });
