@@ -3,16 +3,12 @@
 // See LICENSE file in the project root for full license text.
 
 /**
- * Tracks whether the current browser session has performed at least one
- * local-to-cloud upload. Used by CloudStorageModal/CloudStorageSection to
- * suppress repeated "switch to cloud?" prompts after the first upload,
- * and by useInvitationLanding (Effect 2) when auto-flipping storage on
- * invite-link arrival.
+ * Records that this browser has been turned to Cloud: by an upload, by choosing
+ * Cloud without one, or by an invitation link (useInvitationLanding, Effect 2).
  *
- * Previously duplicated as private helpers in CloudStorageModal.tsx and
- * CloudStorageSection.tsx. Extracted here so useInvitationLanding can
- * import without re-defining (or worse, drifting from) the storage-mode
- * flip semantics.
+ * ⚠️ NOTHING READS IT (checked at v0.49.3): `getHasUploaded` has no caller. The
+ * question before an upload is asked every time there are projects here, whatever
+ * this says. A sign-out clears the key.
  */
 const HAS_UPLOADED_KEY = 'msb:hasUploadedToCloud';
 

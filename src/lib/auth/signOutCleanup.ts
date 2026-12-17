@@ -7,8 +7,8 @@
 // v0.49.3: SIGNING OUT DELETES NOTHING OF THIS BROWSER'S OWN. The projects,
 // settings and team pool stay, in either mode and by every path (the button, a
 // session that ends, the Terms check). Until v0.49.2 a cloud-mode sign-out
-// removed all three once the account was seen to hold ANY project, which is not
-// the same as holding these ones: rates set up before the first project, the
+// removed all three once the account was seen to hold ANY project, or neither
+// side had one. Neither is the same as the account holding these ones: rates set up before the first project, the
 // projects of an interrupted upload, a project made while signed out and one
 // made in another tab were all deleted without ever reaching the account.
 //

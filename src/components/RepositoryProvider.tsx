@@ -5,7 +5,7 @@
 'use client';
 
 import {
-  createContext, useCallback, useContext, useMemo, useState, type ReactNode,
+  createContext, Fragment, useCallback, useContext, useMemo, useState, type ReactNode,
 } from 'react';
 import { useAuth } from '@/components/AuthProvider';
 import { createFirestoreRepository } from '@/lib/storage/firestoreRepo';
@@ -137,6 +137,32 @@ export function RepositoryGate({ children }: { children: ReactNode }) {
   if (!state) throw new Error('RepositoryGate must be used within RepositoryProvider');
   if (!state.ready) return null;
   return <RepositoryContext.Provider value={state.value}>{children}</RepositoryContext.Provider>;
+}
+
+/**
+ * The page body's gate: a `RepositoryGate` whose children START AGAIN when the
+ * storage behind them changes (v0.49.3).
+ *
+ * Two things change it with no reload: a sign-in when Cloud is already the
+ * stored mode, and an invitation link. Every page holds what it read from the
+ * old storage and saves it whole, so for the round trip before the account's
+ * own copy arrived, one edit saved this browser's rates over the account's. A
+ * page that starts again holds nothing of the old storage, and an edit still
+ * waiting in its debounce is flushed, as on any page that is left, to the
+ * storage it was made in.
+ *
+ * ⚠️ The key is WHICH storage, not (mode, uid): signing in while in local
+ * storage leaves the page as it is. And it is for the page only: the invitation
+ * banner lives through the very change its link makes.
+ */
+export function PageGate({ children }: { children: ReactNode }) {
+  return <RepositoryGate><PageOfOneStorage>{children}</PageOfOneStorage></RepositoryGate>;
+}
+
+function PageOfOneStorage({ children }: { children: ReactNode }) {
+  const { isCloud } = useRepository();
+  const { user } = useAuth();
+  return <Fragment key={isCloud ? `cloud:${user?.uid}` : 'local'}>{children}</Fragment>;
 }
 
 export function useRepository(): RepositoryContextValue {

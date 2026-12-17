@@ -1166,8 +1166,8 @@ export function createFirestoreRepository(uid: string): Repository {
       // colours and archive state back. An admin restore that writes this
       // document whole has the same effect.
       //
-      // ⚠️ This method has NO CALLER today — the "clear local data" button uses
-      // the localStorage `clear()` — which is the only reason that is a footnote
+      // ⚠️ This method has NO CALLER today — the "Clear Local Data" button uses
+      // `clearUploaded` (localUpload.ts) — which is the only reason that is a footnote
       // rather than a defect. If one is added, decide what it should do with the
       // marker before shipping it.
       // Delete all owned projects

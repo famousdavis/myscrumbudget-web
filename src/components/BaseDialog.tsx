@@ -11,8 +11,8 @@ interface BaseDialogProps {
   title: string;
   /** Dialog body content */
   children: React.ReactNode;
-  /** Footer action buttons */
-  actions: React.ReactNode;
+  /** Footer action buttons. Omitted when there is nothing to choose (an upload that is running). */
+  actions?: React.ReactNode;
 }
 
 /**
@@ -44,7 +44,7 @@ export function BaseDialog({ title, children, actions }: BaseDialogProps) {
           {title}
         </h3>
         {children}
-        <div className="mt-4 flex flex-wrap justify-end gap-3">{actions}</div>
+        {actions && <div className="mt-4 flex flex-wrap justify-end gap-3">{actions}</div>}
       </div>
     </div>
   );

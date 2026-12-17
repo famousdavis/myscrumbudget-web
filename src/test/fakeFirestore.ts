@@ -47,6 +47,8 @@ export function createFakeFirestore() {
     beforeCommit: null as (() => void) | null,
     /** Awaited before every write is stored: the round trip. */
     roundTrip: async () => {},
+    /** Awaited before a read outside a transaction is answered. */
+    readTrip: async () => {},
     /** Every project id that was read by id. */
     projectGets: [] as string[],
   };
@@ -129,7 +131,7 @@ export function createFakeFirestore() {
     collection: (_db: unknown, col: string) => ({ col }),
     where: (field: string, op: string, value: unknown) => ({ field, op, value }),
     query: (from: { col: string }) => from,
-    getDoc: async (ref: Ref) => read(ref),
+    getDoc: async (ref: Ref) => { await state.readTrip(); return read(ref); },
     setDoc: async (ref: Ref, data: Data, options?: { mergeFields?: (string | FakeFieldPath)[] }) => {
       await held(ref);
       write(ref, data, options);
@@ -137,11 +139,18 @@ export function createFakeFirestore() {
     deleteDoc: async (ref: Ref) => { put(ref, null); },
     // Both queries the repository makes mean "the projects I belong to".
     getDocs: async (from: { col: string }) => {
+      await state.readTrip();
       const rows = [...docs].filter(([k, d]) => k.startsWith(`${from.col}/`)
         && state.uid !== null && (d.members as Record<string, string> | undefined)?.[state.uid])
         .map(([k, d]) => ({ id: k.slice(from.col.length + 1), data: () => clone(d) }))
         .sort((a, b) => (a.id < b.id ? -1 : 1));
       return { docs: rows, forEach: (fn: (row: (typeof rows)[number]) => void) => rows.forEach(fn) };
+    },
+    // Answers once, as a listener does when it starts. No test here needs more.
+    onSnapshot: (_from: unknown, next: (snapshot: unknown) => void) => {
+      let listening = true;
+      void state.readTrip().then(() => { if (listening) next({ metadata: { hasPendingWrites: false } }); });
+      return () => { listening = false; };
     },
     runTransaction,
     deleteField: () => DELETE,
@@ -165,7 +174,7 @@ export function createFakeFirestore() {
       docs.clear();
       versions.clear();
       Object.assign(state, {
-        uid: null, holdProjectWrites: null, beforeCommit: null, roundTrip: async () => {}, projectGets: [],
+        uid: null, holdProjectWrites: null, beforeCommit: null, roundTrip: async () => {}, readTrip: async () => {}, projectGets: [],
       });
     },
   };

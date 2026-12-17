@@ -66,8 +66,19 @@ vi.mock('@/lib/storage/localUpload', async (importOriginal) => ({
 const { CloudStorageModal } = await import('@/components/CloudStorageModal');
 
 const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+const storedMode = () => localStorage.getItem('msb:storageMode');
+/** Whether a page shortcut's listener (they are all on `document`) hears a key now. */
+function keysReachThePage(): boolean {
+  let heard = false;
+  const listener = () => { heard = true; };
+  document.addEventListener('keydown', listener);
+  fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+  document.removeEventListener('keydown', listener);
+  return heard;
+}
+const onClose = vi.fn();
 async function askToUpload() {
-  render(<CloudStorageModal onClose={() => {}} />);
+  render(<CloudStorageModal onClose={onClose} />);
   await act(async () => {
     fireEvent.click(screen.getByRole('radio', { name: /Cloud \(sync across devices\)/i }));
   });
@@ -80,6 +91,7 @@ beforeEach(() => {
   Object.assign(state, { uploads: 0, cleared: [], modes: [], toasts: [] });
   localStorage.clear();
   reload.mockReset();
+  onClose.mockReset();
   realLocation = window.location;
   Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, reload } });
 });
@@ -112,21 +124,56 @@ describe('CloudStorageModal — the upload (v0.49.3)', () => {
     expect(state.uploads).toBe(0);
   });
 
-  it('switches to Cloud only when the upload has succeeded', async () => {
+  it('writes the mode when the upload has succeeded, and changes nothing under the open page', async () => {
     await askToUpload();
     await press('Upload to Cloud');
     expect(state.uploads, 'the upload is running').toBe(1);
-    expect(state.modes, 'and the app is still in local storage').toEqual([]);
+    expect(storedMode(), 'and the app is still in local storage').toBeNull();
     await act(async () => { state.finishUpload(); });
-    expect(state.modes).toEqual(['cloud']);
+    expect(storedMode()).toBe('cloud');
+    expect(state.modes, 'the repository does not change before the reload').toEqual([]);
+    expect(reload, 'the question comes first').not.toHaveBeenCalled();
     expect(state.toasts).toEqual(['2 projects uploaded to cloud.']);
   });
 
-  it('a failed upload never switches, so there is nothing to undo', async () => {
+  it('while it runs, nothing closes the window and no key reaches the page', async () => {
+    await askToUpload();
+    await press('Upload to Cloud');
+    expect(keysReachThePage()).toBe(false);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.mouseDown(screen.getByRole('dialog', { name: 'Cloud Storage' }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Clear Local Data', () => press('Clear Local Data')],
+    ['Cancel', () => press('Cancel')],
+    ['Escape', () => act(async () => { fireEvent.keyDown(document, { key: 'Escape' }); })],
+    ['the window’s own X', () => press('Close')],
+    ['the window’s backdrop', () => act(async () => { fireEvent.mouseDown(screen.getByRole('dialog', { name: 'Cloud Storage' })); })],
+  ])('at the question no key reaches the page, and %s reloads rather than closing', async (_way, leave) => {
+    await askToUpload();
+    await press('Upload to Cloud');
+    await act(async () => { state.finishUpload(); });
+    expect(keysReachThePage()).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+    await leave();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a failed upload leaves the window and the app as they were', async () => {
     await askToUpload();
     await press('Upload to Cloud');
     await act(async () => { state.failUpload(new Error('network')); });
     expect(state.modes).toEqual([]);
+    expect(storedMode()).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
+    expect(keysReachThePage()).toBe(true);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose, 'and it closes again').toHaveBeenCalledTimes(1);
     expect(state.toasts).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Clear Local Data' })).toBeNull();
   });

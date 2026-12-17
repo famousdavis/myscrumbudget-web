@@ -12,12 +12,15 @@
  * ⚠️ THE MIGRATION STATE IS DRIVEN, NOT FORCED. `migrating` is this component's
  * own `useState`, so these tests click the real path.
  *
+ * ⚠️ An upload never calls `switchMode` (`state.modes`): it writes the stored
+ * mode and the page reloads, so no open page ever changes storage.
+ *
  * (Until v0.49.3 this file also pinned an upload-in-flight flag that kept a
  * sign-out from deleting local data mid-upload. A sign-out deletes none now.)
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react';
 import type { Project } from '@/types/domain';
 
 const { state } = vi.hoisted(() => ({
@@ -82,6 +85,17 @@ import { CloudStorageSection } from '../CloudStorageSection';
 const signOutButton = () => screen.getByRole('button', { name: 'Sign out' }) as HTMLButtonElement;
 const press = (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
 
+const storedMode = () => localStorage.getItem('msb:storageMode');
+/** Whether a page shortcut's listener (they are all on `document`) hears a key now. */
+function keysReachThePage(): boolean {
+  let heard = false;
+  const listener = () => { heard = true; };
+  document.addEventListener('keydown', listener);
+  fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+  document.removeEventListener('keydown', listener);
+  return heard;
+}
+
 /** The section is a CollapsibleSection and is closed on mount. */
 async function openSection() {
   render(<CloudStorageSection />);
@@ -130,9 +144,9 @@ describe('CloudStorageSection — Sign out during an upload', () => {
     expect(state.signOutCalls).toBe(0);
   });
 
-  it.each(['finishes', 'fails'])('it is usable again once the upload %s', async (how) => {
+  it('it is usable again once the upload fails', async () => {
     await startUpload();
-    await act(async () => { if (how === 'fails') state.failUpload(new Error('network')); else state.finishUpload(); });
+    await act(async () => { state.failUpload(new Error('network')); });
     expect(signOutButton().disabled).toBe(false);
   });
 });
@@ -155,17 +169,23 @@ describe('CloudStorageSection — the first upload (v0.49.3)', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it('switches to Cloud only when the upload has succeeded', async () => {
+  it('writes the mode when the upload has succeeded, and changes nothing under the open page', async () => {
     await startUpload();
-    expect(state.modes, 'the app is still in local storage').toEqual([]);
+    expect(storedMode(), 'the app is still in local storage').toBeNull();
     await act(async () => { state.finishUpload(); });
-    expect(state.modes).toEqual(['cloud']);
+    expect(storedMode()).toBe('cloud');
+    expect(state.modes, 'the repository does not change before the reload').toEqual([]);
+    expect(reload, 'the question comes first').not.toHaveBeenCalled();
   });
 
-  it('a failed upload never switches, so there is nothing to undo', async () => {
+  it('a failed upload uncovers the page, which is as it was', async () => {
     await startUpload();
     await act(async () => { state.failUpload(new Error('network')); });
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(state.modes).toEqual([]);
+    expect(storedMode()).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
+    expect(keysReachThePage()).toBe(true);
     expect(screen.getByText(/^Upload failed: /)).toBeTruthy();
     expect(state.toasts).toEqual(["Upload failed. You're still using local storage."]);
     expect(screen.queryByRole('button', { name: 'Clear Local Data' })).toBeNull();
@@ -179,6 +199,72 @@ describe('CloudStorageSection — the first upload (v0.49.3)', () => {
     await press('Clear Local Data');
     expect(state.cleared).toEqual([[projects, 'u1']]);
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe.each([
+  ['the first upload', async () => { await startUpload(); }],
+  ['"Upload local data to cloud"', async () => { await askToUploadAgain(); await press('Upload to Cloud'); }],
+])('CloudStorageSection — nobody works under %s (v0.49.3)', (_which, start) => {
+  it('the page is covered while it runs: nothing closes it, and no key reaches the page', async () => {
+    expect(keysReachThePage(), 'control').toBe(true);
+    await start();
+    const cover = screen.getByRole('dialog', { name: 'Upload Local Data to Cloud' });
+    expect(cover.textContent).toContain('Uploading data to cloud...');
+    expect(cover.querySelectorAll('button')).toHaveLength(0);
+    expect(keysReachThePage()).toBe(false);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.mouseDown(cover); fireEvent.click(cover);
+    expect(screen.getByRole('dialog', { name: 'Upload Local Data to Cloud' })).toBe(cover);
+  });
+
+  it('folding the section away takes neither the cover nor the question with it', async () => {
+    await start();
+    await press(/^.?Cloud Storage/);
+    expect(screen.queryByRole('radio'), 'it is folded').toBeNull();
+    expect(screen.getByRole('dialog').textContent).toContain('Uploading data to cloud...');
+    await act(async () => { state.finishUpload(); });
+    expect(screen.getByRole('dialog', { name: 'Clear Local Data' })).toBeTruthy();
+  });
+
+  it.each([
+    ['Clear Local Data', () => press('Clear Local Data')],
+    ['Cancel', () => press('Cancel')],
+    ['Escape', () => act(async () => { fireEvent.keyDown(document, { key: 'Escape' }); })],
+  ])('at the question no key reaches the page, and %s reloads', async (_way, leave) => {
+    await start();
+    await act(async () => { state.finishUpload(); });
+    expect(keysReachThePage()).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+    await leave();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('left by the browser’s Back, it reloads as soon as the upload is done, with no question', async () => {
+    await start();
+    cleanup();
+    expect(reload).not.toHaveBeenCalled();
+    await act(async () => { state.finishUpload(); });
+    expect(storedMode()).toBe(state.mode === 'local' ? 'cloud' : null);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('left by Back and failed, it changes nothing and says so', async () => {
+    await start();
+    cleanup();
+    await act(async () => { state.failUpload(new Error('network')); });
+    expect(storedMode()).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
+    expect(state.toasts[0]).toMatch(/^Upload failed\./);
+  });
+
+  it('clears what was sent, not what is stored by then', async () => {
+    await start();
+    await act(async () => { state.finishUpload(); });
+    localStorage.setItem('msb:projects', JSON.stringify([...projects, { id: 'p3', name: 'Another tab’s' }]));
+    await press('Clear Local Data');
+    expect(state.cleared).toEqual([[projects, 'u1']]);
   });
 });
 
@@ -202,6 +288,7 @@ describe('CloudStorageSection — "Upload local data to cloud" (v0.49.3)', () =>
     await press('Upload to Cloud');
     await act(async () => { state.finishUpload(); });
     expect(state.modes).toEqual([]);
+    expect(storedMode()).toBeNull();
     await press('Clear Local Data');
     expect(state.cleared).toEqual([[projects, 'u1']]);
   });

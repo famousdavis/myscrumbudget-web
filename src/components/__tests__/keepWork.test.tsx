@@ -7,10 +7,12 @@
  *
  * Each case is what a person does, from one page load to the next, and asks
  * where their work is afterwards. REAL: AuthProvider, RepositoryProvider, the
- * Cloud Storage window, the Settings page, sign-out cleanup, both repositories
- * and the cost engine. FAKED: the auth SDK, the Firestore SDK (an in-memory
- * store that refuses what the rules refuse: `src/test/fakeFirestore.ts`), the
- * invitation claim, toasts and the page reload.
+ * Cloud Storage window, the pages, sign-out cleanup, both repositories and the
+ * cost engine; the app's frame too in the cases about an open page (`openApp`).
+ * FAKED: the auth SDK, the Firestore SDK (an in-memory store that refuses what
+ * the rules refuse: `src/test/fakeFirestore.ts`), the invitation claim, toasts,
+ * the router and the page reload. ⚠️ A fake reload does not stop the page, so
+ * what is done after one shows what a page still open would have saved.
  *
  * The letters are the release's own: A to H lost work in v0.49.2; the K, M and Z
  * cases are what a first draft of the fix broke or missed.
@@ -65,6 +67,17 @@ vi.mock('@/components/Toast', () => ({
   useToast: () => ({ addToast: (message: string) => { h.toasts.push(message); } }),
   addToastGlobal: (message: string) => { h.toasts.push(message); },
 }));
+
+vi.mock('next/navigation', () => {
+  const router = { push: () => {}, replace: () => {} };
+  return { useRouter: () => router, usePathname: () => '/' };
+});
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
+}));
+
+// The first test here pays for loading the whole app: up to 5 s on a busy machine.
+vi.setConfig({ testTimeout: 20000 });
 
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
@@ -122,6 +135,51 @@ async function open(user: SessionUser | null, view: 'window' | 'settings' = 'win
     await live(() => { fireEvent.click(screen.getByRole('button', { name: /^Cloud Storage/ })); });
   }
 }
+
+type Page = 'settings' | 'team' | 'projects' | `project:${string}`;
+/** Another page in the same page load: what a link, or the browser's Back, does. */
+let go: (page: Page) => Promise<void>;
+
+/** One page load of the whole app, in its real frame, on one of its pages. */
+async function openApp(user: SessionUser | null, page: Page): Promise<void> {
+  cleanup();
+  vi.resetModules();
+  h.session = user;
+  account.state.uid = user?.uid ?? null;
+  localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
+  const { AuthProvider } = await import('@/components/AuthProvider');
+  const { MigrationProvider } = await import('@/components/MigrationGuard');
+  const { RepositoryProvider } = await import('@/components/RepositoryProvider');
+  const { AppShell } = await import('@/components/AppShell');
+  const { default: SettingsPage } = await import('@/app/settings/page');
+  const { default: TeamPage } = await import('@/app/team/page');
+  const { default: ProjectsPage } = await import('@/app/page');
+  const { default: ProjectPage } = await import('@/app/projects/[id]/page');
+  const { useState } = await import('react');
+  function App() {
+    const [current, setCurrent] = useState(page);
+    go = (next) => live(() => { setCurrent(next); });
+    const id = current.split(':')[1];
+    return (
+      <AppShell>
+        {current === 'settings' && <SettingsPage />}
+        {current === 'team' && <TeamPage />}
+        {current === 'projects' && <ProjectsPage />}
+        {id && <ProjectPage params={Object.assign(Promise.resolve({ id }), { status: 'fulfilled', value: { id } })} />}
+      </AppShell>
+    );
+  }
+  await live(() => {
+    render(<AuthProvider><MigrationProvider><RepositoryProvider><App /></RepositoryProvider></MigrationProvider></AuthProvider>);
+  });
+}
+/** Somebody signs in on the open page. */
+const signIn = (user: SessionUser) => {
+  h.session = user;
+  h.auth.currentUser = user;
+  account.state.uid = user.uid;
+  h.listener?.(user);
+};
 
 const press = (name: string | RegExp, settle?: number) =>
   live(() => { fireEvent.click(screen.getByRole('button', { name })); }, settle);
@@ -212,6 +270,9 @@ beforeEach(() => {
   h.reloads = 0;
   h.auth.currentUser = null;
   vi.spyOn(console, 'warn').mockImplementation(() => {});
+  window.matchMedia = vi.fn().mockImplementation(() => ({
+    matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  })) as unknown as typeof window.matchMedia;
   realLocation = window.location;
   Object.defineProperty(window, 'location', {
     configurable: true,
@@ -226,6 +287,18 @@ afterEach(() => {
   vi.restoreAllMocks();
   Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
 });
+
+const discountBox = () => screen.queryByLabelText('Annual Discount Rate (%)');
+const typeDiscount = (value: string) => fireEvent.change(discountBox()!, { target: { value } });
+async function addPerson(name: string) {
+  await live(() => {
+    fireEvent.change(screen.getByPlaceholderText('Member name'), { target: { value: name } });
+    fireEvent.change(document.querySelector('select[name=role]')!, { target: { value: 'Analyst' } });
+  });
+  await press('Add', 700); // past the 500 ms debounce
+}
+const notesBox = () => screen.getByLabelText('Notes', { selector: 'textarea' });
+const notesOf = (p: Project | Record<string, unknown>) => (p.reforecasts as { notes?: string }[])[0].notes;
 
 describe('signing out keeps this browser’s work (R1)', () => {
   it('[A] rates and a team pool set up before the first project', async () => {
@@ -321,6 +394,22 @@ describe('signing out keeps this browser’s work (R1)', () => {
     expect(h.reloads).toBeGreaterThan(0);
   });
 
+  it('the Terms check that signs a restored session out keeps it too', async () => {
+    await seedBrowser([project('p1', 'One')]);
+    localStorage.setItem('msb:storageMode', 'cloud');
+    account.set('users/ada', { tosVersion: 'an older edition' });
+    cleanup();
+    vi.resetModules();
+    localStorage.setItem('spert_tos_accepted_version', 'an older edition');
+    h.session = ADA;
+    account.state.uid = 'ada';
+    const { AuthProvider } = await import('@/components/AuthProvider');
+    await live(() => { render(<AuthProvider><p>the app</p></AuthProvider>); });
+    expect(h.session, 'the check signed them out').toBeNull();
+    expect(localStorage.getItem('msb:storageMode')).toBe('local');
+    expect(inBrowser()).toEqual({ projects: ['One'], pool: ['Ann'], rates: ANALYST });
+  });
+
   it('[M3] Cloud, then Switch to Local, then Sign out: the next export does not carry the account’s uid', async () => {
     await open(ADA);
     await chooseCloud();
@@ -347,6 +436,7 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect(inAccount()).toEqual({
       projects: ['From this browser', 'In the account'], pool: ['Cy'], rates: ENGINEER,
     });
+    await open(ADA);
     expect((await costs())['In the account'], 'and its project costs what it did').toBe(33600);
   });
 
@@ -390,6 +480,7 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect(await costs(createFirestoreRepository('ada'))).toEqual({ Existing: 12600 });
     await chooseCloud();
     await upload();
+    await open(ADA);
     expect(await costs()).toEqual({ Existing: 12600, New: 16800 });
   });
 
@@ -407,13 +498,14 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect(inAccount().rates).toEqual([...ENGINEER, ...ANALYST]);
     expect(settingsOf()!.discountRateAnnual).toBe(0.03);
     expect(stored('msb:settings').discountRateAnnual).toBe(0.04);
+    await open(ADA);
     expect(await costs()).toEqual({ Existing: 33600, New: 16800 });
   });
 
   it('[Z1] a box still focused when the first upload ends is saved here, not over the account', async () => {
     // The question after the upload takes the focus, and the threshold boxes save
-    // when they lose it: after the switch, that was this browser's settings saved
-    // to the account.
+    // when they lose it. While the app still changed to Cloud in place, that saved
+    // this browser's settings to the account.
     seedAccount([project('c1', 'Existing', ['cy'])]);
     await seedBrowser([project('p1', 'New')]);
     await open(ADA, 'settings');
@@ -430,6 +522,7 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect(screen.getByRole('button', { name: 'Clear Local Data' })).toBeTruthy();
     expect(inAccount().rates).toEqual([...ENGINEER, ...ANALYST]);
     expect(stored('msb:settings').trafficLightThresholds.amberPercent).toBe(9);
+    await open(ADA);
     expect(await costs()).toEqual({ Existing: 33600, New: 16800 });
   });
 
@@ -466,6 +559,215 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect(projectsOf(), 'it stops before its first project').toEqual([]);
     expect(settingsOf()).toEqual(before);
     expect(h.toasts[0]).toMatch(/^Upload failed: /);
+  });
+});
+
+describe('the app never changes storage under an open page (X1)', () => {
+  // Every case: the account has its own rates, people and project; this browser
+  // has others. Until the account's copy has arrived, an open page holds this
+  // browser's and saves it whole. So from the moment the app says Cloud, nothing
+  // read from the account arrives: that is the round trip the edits are made in.
+  const uploading = (roundTrip = 20) => {
+    account.state.roundTrip = () => sleep(roundTrip);
+    account.state.readTrip = async () => { if (localStorage.getItem('msb:storageMode') === 'cloud') await sleep(2000); };
+  };
+  const atTheQuestion = () => waitFor(() => screen.getByRole('button', { name: 'Clear Local Data' }));
+  async function seedBoth(projects = [project('p1', 'New')]) {
+    seedAccount([project('c1', 'Existing', ['cy'])]);
+    await seedBrowser(projects);
+  }
+  /** The header's window, over whichever page is open: the upload, up to the question. */
+  async function uploadFromTheWindow() {
+    await press(/^Signed in as/);
+    await chooseCloud();
+    uploading();
+    await upload();
+  }
+  async function accountIsWhole(uploaded = ['New']) {
+    expect(inAccount()).toEqual({
+      projects: ['Existing', ...uploaded].sort(), pool: ['Ann', 'Cy'], rates: [...ENGINEER, ...ANALYST],
+    });
+    expect(settingsOf()!.discountRateAnnual).toBe(0.03);
+  }
+
+  it('[N1] Back during the upload: a person added on Team Pool stays here, and the page reloads by itself', async () => {
+    await seedBoth();
+    await openApp(ADA, 'settings');
+    await press(/^Cloud Storage/);
+    await chooseCloud();
+    uploading(60);
+    await press('Upload to Cloud', 5);
+    await go('team');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(h.reloads).toBe(1));
+    expect(screen.queryByRole('button', { name: 'Clear Local Data' }), 'nobody is there to ask').toBeNull();
+    expect(localStorage.getItem('msb:storageMode')).toBe('cloud');
+    await addPerson('Bo'); // this page never stopped using this browser
+    expect(inBrowser().pool).toEqual(['Ann', 'Bo']);
+    await accountIsWhole();
+  });
+
+  it('[N2] Back, then Settings again: what is being typed when the upload ends is saved here before the reload', async () => {
+    await seedBoth();
+    await openApp(ADA, 'settings');
+    await press(/^Cloud Storage/);
+    await chooseCloud();
+    uploading(60);
+    await press('Upload to Cloud', 5);
+    await go('team');
+    await go('settings');
+    await press(/^Dashboard Thresholds/, 0);
+    const box = screen.getByLabelText('Amber above (%)');
+    let saved: number | undefined;
+    window.location.reload = () => {
+      h.reloads += 1;
+      saved = stored('msb:settings').trafficLightThresholds.amberPercent;
+    };
+    await live(() => { box.focus(); fireEvent.change(box, { target: { value: '9' } }); }, 0);
+    expect(h.reloads, 'the upload is still running').toBe(0);
+    await waitFor(() => expect(h.reloads).toBe(1));
+    expect(saved).toBe(9);
+    await accountIsWhole();
+  });
+
+  it('[N4] an import preview opened before the upload cannot replace a live shared project', async () => {
+    await seedBoth();
+    const live1 = { ...account.get('myscrumbudget_projects/c1')!, name: 'Later work', members: { ada: 'owner', bea: 'editor' } };
+    account.set('myscrumbudget_projects/c1', live1);
+    await openApp(ADA, 'projects');
+    const backup = JSON.stringify({
+      version: '0.16.0', msbExportKind: 'dataset', settings: settings({ Engineer: 200 }), teamPool: [CY],
+      projects: [project('c1', 'Old backup', ['cy'])],
+    });
+    const file = new File([backup], 'backup.json', { type: 'application/json' });
+    Object.defineProperty(file, 'text', { value: async () => backup });
+    await live(() => { fireEvent.change(screen.getByLabelText('Import JSON workspace file'), { target: { files: [file] } }); });
+    await uploadFromTheWindow();
+    await press('Apply Import', 200);
+    expect(inBrowser().projects, 'the import ran, here').toEqual(['New', 'Old backup']);
+    expect(account.get('myscrumbudget_projects/c1')).toEqual(live1);
+  });
+
+  it('an edit right after the upload stays here: Settings', async () => {
+    await seedBoth();
+    await openApp(ADA, 'settings');
+    await uploadFromTheWindow();
+    await live(() => { typeDiscount('4'); }, 700);
+    expect(stored('msb:settings').discountRateAnnual).toBe(0.04);
+    await accountIsWhole();
+  });
+
+  it('an edit right after the upload stays here: Team Pool', async () => {
+    await seedBoth();
+    await openApp(ADA, 'team');
+    await uploadFromTheWindow();
+    await addPerson('Bo');
+    expect(inBrowser().pool).toEqual(['Ann', 'Bo']);
+    await accountIsWhole();
+  });
+
+  it('an edit right after the upload stays here: a project opened from a backup of the account’s own', async () => {
+    await seedBoth([project('c1', 'Old backup')]);
+    await openApp(ADA, 'project:c1');
+    await press(/^Notes/);
+    await uploadFromTheWindow();
+    const before = account.get('myscrumbudget_projects/c1');
+    await live(() => { fireEvent.change(notesBox(), { target: { value: 'typed here' } }); }, 700);
+    expect(notesOf(stored('msb:projects')[0])).toBe('typed here');
+    expect(account.get('myscrumbudget_projects/c1')).toEqual(before);
+    await accountIsWhole(['Old backup']);
+  });
+
+  it('[P2] Ctrl+Z at the question undoes nothing on the project under it', async () => {
+    await seedBoth([project('c1', 'Old backup')]);
+    await openApp(ADA, 'project:c1');
+    await press(/^Notes/);
+    const type = (value: string) => live(() => {
+      fireEvent.focus(notesBox());
+      fireEvent.change(notesBox(), { target: { value } });
+      fireEvent.blur(notesBox());
+    }, 600);
+    const undo = () => live(() => { fireEvent.keyDown(document, { key: 'z', ctrlKey: true }); });
+    await type('first');
+    await type('second');
+    await undo();
+    expect(notesOf(stored('msb:projects')[0]), 'control: the shortcut works on this page').toBe('first');
+
+    await uploadFromTheWindow();
+    const before = account.get('myscrumbudget_projects/c1');
+    await undo();
+    await atTheQuestion();
+    expect(notesOf(stored('msb:projects')[0])).toBe('first');
+    expect(account.get('myscrumbudget_projects/c1')).toEqual(before);
+  });
+
+  it('a failed upload leaves the page open, editable and in this browser', async () => {
+    await seedBoth();
+    account.set('myscrumbudget_settings/ada', { laborRates: 'not a list', teamPool: [CY] });
+    await openApp(ADA, 'settings');
+    await press(/^Cloud Storage/);
+    await chooseCloud();
+    await press('Upload to Cloud');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(localStorage.getItem('msb:storageMode')).not.toBe('cloud');
+    expect(h.reloads).toBe(0);
+    await live(() => { typeDiscount('4'); }, 700);
+    expect(stored('msb:settings').discountRateAnnual).toBe(0.04);
+  });
+});
+
+describe('a page starts again when its storage changes with no reload (X2)', () => {
+  /** The page as the round trip finds it: the person types in the box if it is still there. */
+  async function typeBeforeTheAccountAnswers() {
+    await live(() => { if (discountBox()) typeDiscount('4'); }, 1200);
+  }
+
+  it('[C2] a sign-in with Cloud already chosen: the page holds nothing of this browser’s', async () => {
+    seedAccount([project('c1', 'Existing', ['cy'])]);
+    await seedBrowser([project('p1', 'New')]);
+    localStorage.setItem('msb:storageMode', 'cloud');
+    await openApp(null, 'settings');
+    expect(discountBox(), 'the page is open').toBeTruthy();
+    account.state.readTrip = () => sleep(150);
+    await live(() => signIn(ADA), 20);
+    await typeBeforeTheAccountAnswers();
+    expect(inAccount()).toEqual({ projects: ['Existing'], pool: ['Cy'], rates: ENGINEER });
+    expect(discountBox(), 'and the account’s settings are on the page').toHaveValue(3);
+  });
+
+  it('[I1] an invitation link: the same, and the invitation’s own notice lives through it', async () => {
+    seedAccount([project('c1', 'Existing', ['cy'])]);
+    await seedBrowser([]);
+    sessionStorage.setItem('msb:invite-session', 'a token');
+    await openApp(null, 'settings');
+    account.state.readTrip = () => sleep(150);
+    await live(() => signIn(ADA), 20);
+    expect(localStorage.getItem('msb:storageMode')).toBe('cloud');
+    expect(screen.getByRole('status').textContent).toContain('Verifying your invitation');
+    await typeBeforeTheAccountAnswers();
+    expect(inAccount()).toEqual({ projects: ['Existing'], pool: ['Cy'], rates: ENGINEER });
+    expect(screen.getByRole('status').textContent).toContain('Verifying your invitation');
+  });
+
+  it('a value still waiting to be saved goes where it was typed', async () => {
+    seedAccount([project('c1', 'Existing', ['cy'])]);
+    await seedBrowser([]);
+    localStorage.setItem('msb:storageMode', 'cloud');
+    await openApp(null, 'settings');
+    await live(() => { typeDiscount('4'); }, 20);
+    expect(stored('msb:settings').discountRateAnnual, 'still waiting').toBe(0.03);
+    await live(() => signIn(ADA), 700);
+    expect(stored('msb:settings').discountRateAnnual).toBe(0.04);
+    expect(settingsOf()!.discountRateAnnual).toBe(0.03);
+  });
+
+  it('[control] a sign-in in local storage changes no storage, and leaves the page as it is', async () => {
+    await seedBrowser([]);
+    await openApp(null, 'team');
+    await live(() => { fireEvent.change(screen.getByPlaceholderText('Member name'), { target: { value: 'half ty' } }); });
+    await live(() => signIn(ADA));
+    expect(screen.getByRole('button', { name: /^Signed in as/ })).toBeTruthy();
+    expect(screen.getByPlaceholderText('Member name')).toHaveValue('half ty');
   });
 });
 

@@ -130,13 +130,26 @@ describe('importAll — which fields are the account’s own (R3)', () => {
     ['laborRates', 'present', true, [ENGINEER], [ENGINEER, ANALYST]],
   ];
 
+  /** 168 hours at the rate the account had for that person; a list with no such rate prices them at $0. */
+  const existingCost = (field: string, stored: unknown) => {
+    if (field === 'holidays' && stored === OWN_HOLIDAYS) return 128 * 150;
+    if (field !== 'laborRates' || stored === undefined) return 168 * 150;
+    return (stored as unknown[]).length === 0 ? 0 : 168 * 200;
+  };
+
   it.each(rows)('%s %s, people in the account: %s', async (field, _state, people, stored, after) => {
+    // Somebody there means a project there too, and what it costs must not move.
+    // With no rate list of its own the account prices at the app's defaults.
+    const there = field === 'laborRates' && stored !== undefined ? CY : { ...CY, role: 'Manager' };
     seed({
       ...(stored === undefined ? {} : { [field]: stored }),
-      ...(people ? { teamPool: [CY] } : {}),
-    });
+      ...(people ? { teamPool: [there] } : {}),
+    }, people ? project('c1', 'Existing', ['cy']) : undefined);
+    const before = (await costs()).Existing;
     await importAll();
     expect(doc()[field]).toEqual(after);
+    expect((await costs()).Existing, 'the project already there costs what it did').toBe(before);
+    if (people) expect(before).toBe(existingCost(field, stored));
     expect((await costs()).Uploaded, 'the uploaded project costs what it did').toBe(field === 'holidays' && stored === OWN_HOLIDAYS ? 12800 : 16800);
   });
 
@@ -149,6 +162,19 @@ describe('importAll — which fields are the account’s own (R3)', () => {
     expect(pool()).toEqual([ANN, unused]);
     expect(rates(), 'with a rate for everyone this upload put there, used or not')
       .toEqual([ENGINEER, ANALYST, { role: 'Tester', hourlyRate: 50 }]);
+  });
+
+  it('an empty rate list takes this browser’s whole list, the unused role too', async () => {
+    const tester = { role: 'Tester', hourlyRate: 50 };
+    seed({ laborRates: [], teamPool: [CY] });
+    await importAll(upload({ settings: { ...BROWSER, laborRates: [ANALYST, tester] } }));
+    expect(rates()).toEqual([ANALYST, tester]);
+  });
+
+  it('an empty holiday list is the account’s own: this browser’s holidays stay out', async () => {
+    seed({ holidays: [] });
+    await importAll(upload({ settings: { ...BROWSER, holidays: [SHUTDOWN] } }));
+    expect(doc().holidays).toEqual([]);
   });
 
   it('a brand-new account takes this browser’s everything', async () => {
@@ -331,6 +357,15 @@ describe('importAll — beside this tab’s own unsaved edits (K7)', () => {
     unregister();
     expect(flushes, 'one flush before each pass').toBe(2);
   }
+
+  it('the second pass runs after the last project, not before the first', async () => {
+    seed({ laborRates: [ENGINEER], teamPool: [CY] });
+    const there: number[] = [];
+    const unregister = register(() => {}, async () => { there.push(projects().length); });
+    await importAll();
+    unregister();
+    expect(there, 'projects in the account at each flush').toEqual([0, 1]);
+  });
 
   it('puts back what a save made during the upload took away', async () => {
     seed(START);

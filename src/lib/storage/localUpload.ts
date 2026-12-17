@@ -38,12 +38,10 @@ export async function uploadLocalProjects(source: Repository, uid: string): Prom
 }
 
 /**
- * Finish the edit in the focused box, before the app switches to Cloud.
+ * Finish the edit in the focused box, before the page reloads.
  *
- * The question that follows the upload takes the focus. A box that saves when it
- * loses the focus would then save AFTER the switch, from a page still holding
- * this browser's settings: its rates would replace the account's, and the
- * account's own projects would cost $0.
+ * Some boxes save when they lose the focus, and a reload does not take it from
+ * them. Someone who left Settings during the upload can be typing in one.
  */
 export function finishFocusedEdit(): void {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();

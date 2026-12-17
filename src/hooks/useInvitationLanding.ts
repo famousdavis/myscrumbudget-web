@@ -216,13 +216,14 @@ export function useInvitationLanding(): UseInvitationLandingResult {
         const localProjectCount = (await createLocalStorageRepository().getProjects()).length;
         if (localProjectCount === 0 && mode !== 'cloud') {
           // ⚠️ This is the ONLY flip that does not reload — the banner state
-          // machine must stay alive. Before v0.37.0 that made it the only path
+          // machine must stay alive. The PAGE starts again (`PageGate`, v0.49.3),
+          // so nothing it read from this browser is saved to the account. Before v0.37.0 that made it the only path
           // where cloud writes actually reached Firestore, because every other
           // path reloaded away the module global it had just set. It is no
           // longer special: switchMode re-derives the repository for every
           // path, reload or not.
           switchMode('cloud');
-          setHasUploaded();        // suppress repeated "switch to cloud?" prompts
+          setHasUploaded();        // recorded only; nothing reads it
           setOriginRef(user.uid);  // changelog origin fingerprint
         }
         // localProjectCount > 0: banner 'claimed' copy will instruct the user
