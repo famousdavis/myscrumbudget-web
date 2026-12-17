@@ -36,6 +36,26 @@ export function flushAll(): Promise<void> {
   return Promise.all(settled).then(() => undefined);
 }
 
+// ── Saves already started ───────────────────────────────────────────────────
+// v0.49.3. `flushAll` starts the saves still waiting in a debounce and waits
+// for those; it knows nothing of a save whose timer has already fired and whose
+// write is on its way. `useDebouncedSave` hands every save it starts to
+// `trackSave`, so `flushAllAndWait` can wait for both kinds.
+const started = new Set<Promise<unknown>>();
+
+export function trackSave<T>(save: Promise<T>): Promise<T> {
+  started.add(save);
+  const forget = () => { started.delete(save); };
+  save.then(forget, forget);
+  return save;
+}
+
+/** Start every waiting save, then wait until it and every save already started has settled. Never rejects. */
+export async function flushAllAndWait(): Promise<void> {
+  await flushAll();
+  await Promise.allSettled([...started]);
+}
+
 // ── Per-key cancel registry ──────────────────────────────────────────────────
 const keyedCancels = new Map<string, Set<() => void>>();
 

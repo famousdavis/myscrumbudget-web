@@ -168,7 +168,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // ultimately fires onAuthStateChanged(null) here is a no-op the
       // second time around.
       if (!firebaseUser && previousUserRef.current) {
-        void performSignOutCleanup();
+        // The session is already gone, so pass on whose it was (v0.49.3).
+        void performSignOutCleanup(previousUserRef.current.uid);
       }
       previousUserRef.current = firebaseUser;
       if (firebaseUser && db) {

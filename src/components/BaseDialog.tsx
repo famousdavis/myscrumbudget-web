@@ -44,7 +44,7 @@ export function BaseDialog({ title, children, actions }: BaseDialogProps) {
           {title}
         </h3>
         {children}
-        <div className="mt-4 flex justify-end gap-3">{actions}</div>
+        <div className="mt-4 flex flex-wrap justify-end gap-3">{actions}</div>
       </div>
     </div>
   );
@@ -67,6 +67,8 @@ interface ConfirmDialogProps {
   title: string;
   message: React.ReactNode;
   confirmLabel?: string;
+  /** A third answer, between Cancel and the confirm button (v0.49.3). */
+  alternative?: { label: string; onSelect: () => void };
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -75,6 +77,7 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel = 'Delete',
+  alternative,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -86,6 +89,11 @@ export function ConfirmDialog({
           <button onClick={onCancel} className={dialogButtonStyles.cancel}>
             Cancel
           </button>
+          {alternative && (
+            <button onClick={alternative.onSelect} className={dialogButtonStyles.cancel}>
+              {alternative.label}
+            </button>
+          )}
           <button onClick={onConfirm} className={dialogButtonStyles.danger}>
             {confirmLabel}
           </button>
