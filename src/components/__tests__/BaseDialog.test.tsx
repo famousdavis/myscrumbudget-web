@@ -51,6 +51,20 @@ describe('BaseDialog', () => {
 });
 
 describe('ConfirmDialog', () => {
+  it('[v0.49.3] shows a third answer between the other two, and only when it is given one', () => {
+    const onSelect = vi.fn();
+    const props = { title: 'T', message: 'M', confirmLabel: 'Yes', onConfirm: vi.fn(), onCancel: vi.fn() };
+    const { rerender } = render(<ConfirmDialog {...props} alternative={{ label: 'Neither', onSelect }} />);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Cancel', 'Neither', 'Yes']);
+    fireEvent.click(screen.getByRole('button', { name: 'Neither' }));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(props.onConfirm).not.toHaveBeenCalled();
+    expect(props.onCancel).not.toHaveBeenCalled();
+
+    rerender(<ConfirmDialog {...props} />);
+    expect(screen.getAllByRole('button')).toHaveLength(2);
+  });
+
   it('renders title and message', () => {
     render(
       <ConfirmDialog

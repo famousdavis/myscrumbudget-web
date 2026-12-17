@@ -3,39 +3,28 @@
 // See LICENSE file in the project root for full license text.
 
 /**
- * The pop-up modal's local→cloud upload and the sign-out guard (v0.42.0).
+ * The Cloud Storage window's upload (v0.49.3): what it asks, when it switches
+ * the app to Cloud, and what it hands to "Clear Local Data".
  *
- * ⚠️ WHY THIS FILE EXISTS. `CloudStorageSection` — the Settings surface — has
- * marked its uploads in flight since v0.37.11, so a sign-out during one keeps
- * the local data instead of deleting it while the cloud holds a prefix. The
- * MODAL runs the same upload from the auth chip and never set the flag at all.
- * That gap is older than this release and unrelated to per-user preferences; it
- * is fixed here because this release is the first to touch the upload path.
+ * The uploads themselves are driven end to end in `keepWork.test.tsx`; here the
+ * upload is held open so the moments before and after it can be looked at.
  *
- * ⚠️ AND THE MODAL IS THE RISKIER OF THE TWO SURFACES, which is what makes the
- * omission worth a release of its own attention: the auth chip is in the top bar
- * of every page, so the modal's upload typically runs with the DASHBOARD mounted
- * underneath it, while the Settings section runs from a page that lists no
- * projects.
- *
- * ⚠️ THE MIGRATION STATE IS DRIVEN, NOT FORCED. `migrating` is the component's
- * own `useState` with no way in from outside, so these tests click the real path
- * — Cloud radio → "Upload to Cloud" → `confirmUpload` — with `importAll` held on
- * an unresolved promise. The flag's EFFECT (a sign-out mid-upload keeps the local
- * keys) is pinned in `signOutCleanup.test.ts`; what is asserted here is that this
- * surface sets and releases it, which is the half that was missing.
+ * (Until v0.49.3 this file pinned an upload-in-flight flag that kept a sign-out
+ * from deleting local data mid-upload. A sign-out deletes none now.)
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
-import type { AppState, Project } from '@/types/domain';
+import type { Project } from '@/types/domain';
 
 const { state } = vi.hoisted(() => ({
   state: {
-    importAllResolve: null as null | (() => void),
-    importAllReject: null as null | ((e: Error) => void),
-    importAllCalls: 0,
-    uploadFlagCalls: [] as string[],
+    uploads: 0,
+    finishUpload: () => {},
+    failUpload: (_e: Error) => { void _e; },
+    cleared: [] as unknown[][],
+    modes: [] as string[],
+    toasts: [] as string[],
   },
 }));
 
@@ -50,87 +39,106 @@ vi.mock('@/components/AuthProvider', () => ({
   }),
 }));
 vi.mock('@/components/Toast', () => ({
-  useToast: () => ({ addToast: vi.fn() }),
+  useToast: () => ({ addToast: (message: string) => { state.toasts.push(message); } }),
   addToastGlobal: vi.fn(),
 }));
 vi.mock('@/components/RepositoryProvider', () => ({
   useRepository: () => ({
-    repository: {
-      getProjects: async () => projects,
-      exportAll: async () => ({ projects } as unknown as AppState),
-    },
+    repository: { getProjects: async () => projects },
     mode: 'local' as const,
-    switchMode: vi.fn(),
+    switchMode: (mode: string) => { state.modes.push(mode); },
     isCloud: false,
   }),
 }));
-vi.mock('@/lib/storage/firestoreRepo', () => ({
-  createFirestoreRepository: () => ({
-    // Never settles until the test lets it — this IS the migration window.
-    importAll: () => {
-      state.importAllCalls += 1;
-      return new Promise<void>((resolve, reject) => {
-        state.importAllResolve = resolve;
-        state.importAllReject = reject;
-      });
-    },
-  }),
+vi.mock('@/lib/storage/localUpload', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/storage/localUpload')>()),
+  // Never settles until the test lets it: this IS the upload.
+  uploadLocalProjects: () => {
+    state.uploads += 1;
+    return new Promise<Project[]>((resolve, reject) => {
+      state.finishUpload = () => resolve(projects);
+      state.failUpload = reject;
+    });
+  },
+  clearUploaded: async (...args: unknown[]) => { state.cleared.push(args); },
 }));
-// ⚠️ PARTIAL mock, and `importOriginal` is load-bearing: the component imports
-// only the two setters, but replacing the whole module would also replace
-// `performSignOutCleanup` for anything else in this graph. The wrappers record
-// the calls AND delegate to the real functions, so the flag genuinely moves.
-vi.mock('@/lib/auth/signOutCleanup', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/auth/signOutCleanup')>();
-  return {
-    ...actual,
-    beginCloudUpload: (...a: []) => { state.uploadFlagCalls.push('begin'); return actual.beginCloudUpload(...a); },
-    endCloudUpload: (...a: []) => { state.uploadFlagCalls.push('end'); return actual.endCloudUpload(...a); },
-  };
-});
 
 const { CloudStorageModal } = await import('@/components/CloudStorageModal');
 
-/** Click through to the upload and leave it in flight. */
-async function startUpload() {
+const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+async function askToUpload() {
   render(<CloudStorageModal onClose={() => {}} />);
   await act(async () => {
     fireEvent.click(screen.getByRole('radio', { name: /Cloud \(sync across devices\)/i }));
   });
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Upload to Cloud' })).toBeDefined());
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Upload to Cloud' }));
-  });
-  // Asserted, not assumed: these tests are worthless if the flow never started.
-  await waitFor(() => expect(state.importAllCalls).toBe(1));
-  expect(state.importAllResolve, 'the upload is genuinely mid-flight').not.toBeNull();
+  await waitFor(() => screen.getByRole('button', { name: 'Upload to Cloud' }));
 }
 
-describe('CloudStorageModal — the upload marks itself in flight (v0.42.0)', () => {
-  beforeEach(() => {
-    state.importAllResolve = null;
-    state.importAllReject = null;
-    state.importAllCalls = 0;
-    state.uploadFlagCalls.length = 0;
+let realLocation: Location;
+const reload = vi.fn();
+beforeEach(() => {
+  Object.assign(state, { uploads: 0, cleared: [], modes: [], toasts: [] });
+  localStorage.clear();
+  reload.mockReset();
+  realLocation = window.location;
+  Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, reload } });
+});
+afterEach(() => {
+  Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+});
+
+describe('CloudStorageModal — the upload (v0.49.3)', () => {
+  it('asks with three answers, and always says a second upload makes copies', async () => {
+    await askToUpload();
+    const dialog = screen.getByRole('dialog', { name: 'Upload Local Data to Cloud' });
+    expect(dialog.textContent).toContain(
+      'You have 2 local projects. Upload them to the cloud?Projects you uploaded before will be added again, as new copies.');
+    expect([...dialog.querySelectorAll('button')].map((b) => b.textContent))
+      .toEqual(['Cancel', 'Use Cloud Without Uploading', 'Upload to Cloud']);
   });
 
-  it('[A28a] marks the upload in flight for the WHOLE upload, and releases it on success', async () => {
-    await startUpload();
-
-    expect(state.uploadFlagCalls, 'set before the first cloud write, and still set').toEqual(['begin']);
-
-    await act(async () => { state.importAllResolve!(); });
-    await waitFor(() => expect(state.uploadFlagCalls).toEqual(['begin', 'end']));
+  it('"Use Cloud Without Uploading" switches to Cloud and uploads nothing', async () => {
+    await askToUpload();
+    await press('Use Cloud Without Uploading');
+    expect(state.modes).toEqual(['cloud']);
+    expect(state.uploads).toBe(0);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it('[A28b] releases the flag even when the upload FAILS', async () => {
-    // ⚠️ THE `finally` IS THE POINT. A failed upload is exactly when a leaked
-    // flag does harm: it is per page session, so nothing else clears it, and
-    // every later sign-out would then keep local data that is already safely in
-    // the cloud — the guard failing in the direction nobody notices.
-    await startUpload();
+  it('"Cancel" changes nothing', async () => {
+    await askToUpload();
+    await press('Cancel');
+    expect(state.modes).toEqual([]);
+    expect(state.uploads).toBe(0);
+  });
 
-    await act(async () => { state.importAllReject!(new Error('network')); });
-    await waitFor(() => expect(state.uploadFlagCalls).toEqual(['begin', 'end']));
+  it('switches to Cloud only when the upload has succeeded', async () => {
+    await askToUpload();
+    await press('Upload to Cloud');
+    expect(state.uploads, 'the upload is running').toBe(1);
+    expect(state.modes, 'and the app is still in local storage').toEqual([]);
+    await act(async () => { state.finishUpload(); });
+    expect(state.modes).toEqual(['cloud']);
+    expect(state.toasts).toEqual(['2 projects uploaded to cloud.']);
+  });
+
+  it('a failed upload never switches, so there is nothing to undo', async () => {
+    await askToUpload();
+    await press('Upload to Cloud');
+    await act(async () => { state.failUpload(new Error('network')); });
+    expect(state.modes).toEqual([]);
+    expect(state.toasts).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Clear Local Data' })).toBeNull();
+  });
+
+  it('then offers to clear, says what stays, and clears only what was sent', async () => {
+    await askToUpload();
+    await press('Upload to Cloud');
+    await act(async () => { state.finishUpload(); });
+    expect(screen.getByRole('dialog', { name: 'Clear Local Data' }).textContent).toContain(
+      "Your uploaded projects are now in the cloud, and use the rates, holidays and team pool in your account. Clear their local copies to prevent duplicates on future sign-ins? Anything left here stays after you sign out, for anyone who uses this browser, including rates and people your account doesn't have.");
+    await press('Clear Local Data');
+    expect(state.cleared).toEqual([[projects, 'u1']]);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,0 +1,535 @@
+// Copyright (C) 2026 William W. Davis, MSPM, PMP. All rights reserved.
+// Licensed under the GNU General Public License v3.0.
+// See LICENSE file in the project root for full license text.
+
+/**
+ * Signing out and uploading must not destroy work (v0.49.3).
+ *
+ * Each case is what a person does, from one page load to the next, and asks
+ * where their work is afterwards. REAL: AuthProvider, RepositoryProvider, the
+ * Cloud Storage window, the Settings page, sign-out cleanup, both repositories
+ * and the cost engine. FAKED: the auth SDK, the Firestore SDK (an in-memory
+ * store that refuses what the rules refuse: `src/test/fakeFirestore.ts`), the
+ * invitation claim, toasts and the page reload.
+ *
+ * The letters are the release's own: A to H lost work in v0.49.2; the K, M and Z
+ * cases are what a first draft of the fix broke or missed.
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import type { PoolMember, Project, Settings } from '@/types/domain';
+import type { Repository } from '@/lib/storage/repository';
+import { createFakeFirestore } from '@/test/fakeFirestore';
+import { TOS_VERSION } from '@/lib/tos/tosConstants';
+
+type SessionUser = { uid: string; displayName: string; email: string; providerData: { providerId: string }[] };
+
+const h = vi.hoisted(() => ({
+  fire: null as null | import('@/test/fakeFirestore').FakeFirestore,
+  auth: { currentUser: null as null | { uid: string } },
+  listener: null as null | ((user: unknown) => void),
+  session: null as unknown,
+  toasts: [] as string[],
+  reloads: 0,
+}));
+h.fire = createFakeFirestore();
+const account = h.fire;
+
+vi.mock('firebase/firestore', async () => {
+  const { createFakeFirestore: create } = await import('@/test/fakeFirestore');
+  h.fire ??= create();
+  return h.fire.sdk;
+});
+vi.mock('@/lib/firebase/config', () => ({
+  app: {}, db: {}, auth: h.auth, functions: null, isFirebaseAvailable: true,
+}));
+vi.mock('@/lib/firebase/auth', () => ({
+  subscribeToAuth: (callback: (user: unknown) => void) => {
+    h.listener = callback;
+    queueMicrotask(() => {
+      h.auth.currentUser = h.session as { uid: string } | null;
+      callback(h.session);
+    });
+    return () => { h.listener = null; };
+  },
+  signInWithGoogle: vi.fn(),
+  signInWithMicrosoft: vi.fn(),
+}));
+// As the SDK does: the listener hears null before signOut() resolves.
+vi.mock('firebase/auth', () => ({
+  signOut: async () => { h.auth.currentUser = null; h.session = null; h.listener?.(null); },
+}));
+vi.mock('@/lib/firebase/claimPendingInvitations', () => ({ claimPendingInvitationsAndNotify: vi.fn() }));
+vi.mock('@/components/Toast', () => ({
+  useToast: () => ({ addToast: (message: string) => { h.toasts.push(message); } }),
+  addToastGlobal: (message: string) => { h.toasts.push(message); },
+}));
+
+const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+
+/**
+ * No surrounding `act()`: React then renders while an upload is still running,
+ * as it does in a browser, which is what several of these cases are about.
+ */
+async function live(steps: () => void | Promise<void>, settle = 40): Promise<void> {
+  const env = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean };
+  const was = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    await steps();
+    await sleep(settle);
+  } finally {
+    env.IS_REACT_ACT_ENVIRONMENT = was;
+  }
+}
+
+const person = (uid: string): SessionUser => ({
+  uid, displayName: uid, email: `${uid}@example.com`, providerData: [{ providerId: 'google.com' }],
+});
+const ADA = person('ada');
+
+let repository: Repository;
+let isCloud = false;
+
+/** One page load: a fresh module graph, and whatever the browser still holds. */
+async function open(user: SessionUser | null, view: 'window' | 'settings' = 'window'): Promise<void> {
+  cleanup();
+  vi.resetModules();
+  h.session = user;
+  account.state.uid = user?.uid ?? null;
+  if (user) localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
+  const { AuthProvider } = await import('@/components/AuthProvider');
+  const { RepositoryProvider, RepositoryGate, useRepository } = await import('@/components/RepositoryProvider');
+  const { CloudStorageModal } = await import('@/components/CloudStorageModal');
+  const { default: SettingsPage } = await import('@/app/settings/page');
+  function Grab() {
+    const value = useRepository();
+    repository = value.repository;
+    isCloud = value.isCloud;
+    return null;
+  }
+  await live(() => {
+    render(
+      <AuthProvider><RepositoryProvider><RepositoryGate>
+        <Grab />
+        {view === 'settings' ? <SettingsPage /> : <CloudStorageModal onClose={() => {}} />}
+      </RepositoryGate></RepositoryProvider></AuthProvider>,
+    );
+  });
+  if (view === 'settings') {
+    await waitFor(() => screen.getByRole('button', { name: /^Cloud Storage/ }));
+    await live(() => { fireEvent.click(screen.getByRole('button', { name: /^Cloud Storage/ })); });
+  }
+}
+
+const press = (name: string | RegExp, settle?: number) =>
+  live(() => { fireEvent.click(screen.getByRole('button', { name })); }, settle);
+const chooseCloud = () => live(() => { fireEvent.click(screen.getByRole('radio', { name: /^Cloud/ })); });
+const signOut = () => press('Sign out');
+async function upload(): Promise<void> {
+  await press('Upload to Cloud');
+  await waitFor(() => screen.getByRole('button', { name: 'Clear Local Data' }));
+}
+
+// ── What the browser and the account hold ───────────────────────────────────
+const stored = (key: string) => JSON.parse(localStorage.getItem(key) ?? 'null');
+const names = (entries: { name: string }[] | null | undefined) => entries?.map((e) => e.name).sort() ?? null;
+const inBrowser = () => ({
+  projects: names(stored('msb:projects')),
+  pool: names(stored('msb:teamPool')),
+  rates: stored('msb:settings')?.laborRates ?? null,
+});
+const settingsOf = (uid = 'ada') => account.get(`myscrumbudget_settings/${uid}`) as
+  (Partial<Settings> & { teamPool?: PoolMember[]; schemaVersion?: number }) | undefined;
+const projectsOf = (uid = 'ada') => Object.entries(account.list('myscrumbudget_projects'))
+  .filter(([, d]) => d.owner === uid);
+const inAccount = (uid = 'ada') => ({
+  projects: projectsOf(uid).map(([, d]) => d.name).sort(),
+  pool: names(settingsOf(uid)?.teamPool),
+  rates: settingsOf(uid)?.laborRates ?? null,
+});
+
+/** Each project's ETC as the app prices it, through the repository a page would use. */
+async function costs(from: Repository = repository): Promise<Record<string, number>> {
+  const { calculateProjectMetrics } = await import('@/lib/calc');
+  const { resolveAssignments, getActiveReforecast } = await import('@/lib/utils/teamResolution');
+  const [projects, settings, pool] = [await from.getProjects(), await from.getSettings(), await from.getTeamPool()];
+  return Object.fromEntries(projects.map((p) => [p.name, Math.round(calculateProjectMetrics(
+    p, settings, resolveAssignments(getActiveReforecast(p)?.assignments ?? [], pool, p._teamSnapshot),
+  ).etc)]));
+}
+async function localCosts(): Promise<Record<string, number>> {
+  const { createLocalStorageRepository } = await import('@/lib/storage/localStorage');
+  return costs(createLocalStorageRepository());
+}
+
+// ── Data: one person full time in January 2027 is 168 hours ─────────────────
+const settings = (rates: Record<string, number>): Settings => ({
+  discountRateAnnual: 0.03,
+  laborRates: Object.entries(rates).map(([role, hourlyRate]) => ({ role, hourlyRate })),
+  holidays: [],
+  trafficLightThresholds: { amberPercent: 5, redPercent: 15, violetPercent: 20 },
+});
+const ANN: PoolMember = { id: 'ann', name: 'Ann', role: 'Analyst' };
+const CY: PoolMember = { id: 'cy', name: 'Cy', role: 'Engineer' };
+function project(id: string, name: string, people: string[] = ['ann']): Project {
+  return {
+    id, name, startDate: '2027-01-01', endDate: '2027-01-31', activeReforecastId: 'rf',
+    reforecasts: [{
+      id: 'rf', name: 'Baseline', createdAt: '2026-12-01T00:00:00.000Z', reforecastDate: '2026-12-01',
+      startDate: '2027-01-01', endDate: '2027-01-31', productivityWindows: [], actualCost: 0, baselineBudget: 1000,
+      assignments: people.map((poolMemberId) => ({ id: `a-${poolMemberId}`, poolMemberId })),
+      allocations: people.map((p) => ({ memberId: `a-${p}`, month: '2027-01', allocation: 1 })),
+    }],
+  };
+}
+async function seedBrowser(projects: Project[], own: Settings = settings({ Analyst: 100 }), pool = [ANN]) {
+  await open(null);
+  await repository.saveSettings(own);
+  await repository.saveTeamPool(pool);
+  for (const p of projects) await repository.createProject(p);
+}
+function seedAccount(projects: Project[], own: Settings | null = settings({ Engineer: 200 }), pool = [CY]) {
+  account.set('myscrumbudget_settings/ada', { ...own, ...(own ? { schemaVersion: 2 } : {}), teamPool: pool });
+  for (const { id, ...data } of projects) {
+    account.set(`myscrumbudget_projects/${id}`, {
+      ...data, owner: 'ada', members: { ada: 'owner' }, _teamSnapshot: {}, _costSnapshot: null,
+      _originRef: 'ada', _changeLog: [], createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z', schemaVersion: 2,
+    });
+  }
+}
+const ANALYST = [{ role: 'Analyst', hourlyRate: 100 }];
+const ENGINEER = [{ role: 'Engineer', hourlyRate: 200 }];
+
+let realLocation: Location;
+beforeEach(() => {
+  account.reset();
+  localStorage.clear();
+  sessionStorage.clear();
+  h.toasts.length = 0;
+  h.reloads = 0;
+  h.auth.currentUser = null;
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  realLocation = window.location;
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: {
+      ...realLocation, href: 'http://localhost/', search: '', pathname: '/', hash: '',
+      reload: () => { h.reloads += 1; },
+    },
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+});
+
+describe('signing out keeps this browser’s work (R1)', () => {
+  it('[A] rates and a team pool set up before the first project', async () => {
+    await seedBrowser([]);
+    await open(ADA);
+    await chooseCloud(); // nothing to ask about: it switches and reloads
+    await open(ADA);
+    expect(isCloud).toBe(true);
+    expect(inAccount().pool, 'they never reached the account').toBeNull();
+
+    await signOut();
+    await open(null);
+    expect(inBrowser()).toEqual({ projects: null, pool: ['Ann'], rates: ANALYST });
+    expect(localStorage.getItem('msb:storageMode')).toBe('local');
+  });
+
+  it('[A, control] the same, staying in local storage', async () => {
+    await seedBrowser([]);
+    await open(ADA);
+    await signOut();
+    await open(null);
+    expect(inBrowser()).toEqual({ projects: null, pool: ['Ann'], rates: ANALYST });
+  });
+
+  it('[B] the tab closes after the first of three projects has uploaded', async () => {
+    await seedBrowser([project('p1', 'One'), project('p2', 'Two'), project('p3', 'Three')]);
+    await open(ADA);
+    await chooseCloud();
+    account.state.holdProjectWrites = 1;
+    await press('Upload to Cloud');
+    expect(inAccount().projects).toEqual(['One']);
+
+    account.state.holdProjectWrites = null;
+    await open(ADA); // reopened: still in local storage, with all three
+    expect(isCloud).toBe(false);
+    expect((await repository.getProjects()).map((p) => p.name)).toEqual(['One', 'Two', 'Three']);
+
+    await signOut();
+    await open(null);
+    expect(inBrowser().projects).toEqual(['One', 'Three', 'Two']);
+  });
+
+  it('[B, control] the upload completes: all three are in the account', async () => {
+    await seedBrowser([project('p1', 'One'), project('p2', 'Two'), project('p3', 'Three')]);
+    await open(ADA);
+    await chooseCloud();
+    await upload();
+    expect(inAccount()).toEqual({ projects: ['One', 'Three', 'Two'], pool: ['Ann'], rates: ANALYST });
+    expect(h.toasts).toEqual(['3 projects uploaded to cloud.']);
+  });
+
+  it('[C] a project made in cloud mode with no session at load', async () => {
+    seedAccount([project('c1', 'In the account', ['cy'])]);
+    localStorage.setItem('msb:storageMode', 'cloud');
+    await open(null);
+    await repository.createProject(project('n1', 'Made signed out'));
+    await open(ADA);
+    expect((await repository.getProjects()).map((p) => p.name)).toEqual(['In the account']);
+
+    await signOut();
+    await open(null);
+    expect(inBrowser().projects).toEqual(['Made signed out']);
+  });
+
+  it('[D] a project another tab, still in local storage, makes after this tab’s upload', async () => {
+    await seedBrowser([project('p1', 'One')]);
+    await open(ADA);
+    const otherTab = repository;
+    await chooseCloud();
+    await upload();
+    await otherTab.createProject(project('p2', 'From the other tab'));
+
+    await open(ADA);
+    await signOut();
+    await open(null);
+    expect(inBrowser().projects).toEqual(['From the other tab', 'One']);
+  });
+
+  it.each(['local', 'cloud'] as const)('[K10] %s: a threshold typed just before the click on Sign out is saved', async (mode) => {
+    if (mode === 'cloud') {
+      seedAccount([]);
+      localStorage.setItem('msb:storageMode', 'cloud');
+    } else await seedBrowser([]);
+    await open(ADA, 'settings');
+    await press(/^Dashboard Thresholds/);
+    const box = screen.getByLabelText('Amber above (%)');
+    await live(() => { box.focus(); fireEvent.change(box, { target: { value: '9' } }); });
+    // A real click on Sign out takes the focus from the box, which commits it.
+    await live(() => { fireEvent.blur(box); fireEvent.click(screen.getByRole('button', { name: 'Sign out' })); });
+
+    const saved = mode === 'cloud' ? settingsOf() : stored('msb:settings');
+    expect(saved.trafficLightThresholds.amberPercent).toBe(9);
+    expect(h.reloads).toBeGreaterThan(0);
+  });
+
+  it('[M3] Cloud, then Switch to Local, then Sign out: the next export does not carry the account’s uid', async () => {
+    await open(ADA);
+    await chooseCloud();
+    await open(ADA);
+    expect(localStorage.getItem('msb:originRef')).toBe('ada');
+    await live(() => { fireEvent.click(screen.getByRole('radio', { name: /^Local/ })); });
+    await press('Switch to Local');
+    await open(ADA);
+    await signOut();
+    await open(null);
+    expect((await repository.exportAll())._originRef).toBe(localStorage.getItem('msb-workspace-id'));
+  });
+});
+
+describe('an upload keeps what the account has (R2, R3)', () => {
+  it('[F] the account’s rates and team pool survive an upload from a browser that never set its own', async () => {
+    seedAccount([project('c1', 'In the account', ['cy'])]);
+    await open(null);
+    await repository.createProject(project('p9', 'From this browser', []));
+    await open(ADA);
+    await chooseCloud();
+    await upload();
+
+    expect(inAccount()).toEqual({
+      projects: ['From this browser', 'In the account'], pool: ['Cy'], rates: ENGINEER,
+    });
+    expect((await costs())['In the account'], 'and its project costs what it did').toBe(33600);
+  });
+
+  it('[H] a backup uploaded again arrives as a new project; the live shared one is untouched', async () => {
+    seedAccount([project('c1', 'Plan as backed up')]);
+    localStorage.setItem('msb:storageMode', 'cloud');
+    await open(ADA);
+    const { _teamSnapshot: _drop, ...backup } = (await repository.exportAll()).projects[0];
+    void _drop;
+    const later = { ...account.get('myscrumbudget_projects/c1')!, name: 'Later work', members: { ada: 'owner', bea: 'editor' } };
+    account.set('myscrumbudget_projects/c1', later);
+    await signOut();
+    await open(null);
+    await repository.createProject(backup); // a local import keeps the project's id
+
+    await open(ADA);
+    await chooseCloud();
+    account.state.projectGets.length = 0;
+    await upload();
+    expect(account.get('myscrumbudget_projects/c1')).toEqual(later);
+    expect(inAccount().projects).toEqual(['Later work', 'Plan as backed up']);
+    expect(account.state.projectGets, 'no existing project is looked up by its id').toEqual([]);
+  });
+
+  it('[K1] the account has rates and no people: the uploaded project costs what it did', async () => {
+    seedAccount([], settings({ Engineer: 200 }), []);
+    await seedBrowser([project('p1', 'New')]);
+    expect(await costs()).toEqual({ New: 16800 });
+    await open(ADA);
+    await chooseCloud();
+    await upload();
+    expect(await costs()).toEqual({ New: 16800 });
+    expect(inAccount().rates).toEqual([...ENGINEER, ...ANALYST]);
+  });
+
+  it('[K2] the account has people and never saved its settings: its own project costs what it did', async () => {
+    seedAccount([project('c1', 'Existing', ['cy'])], null, [{ ...CY, role: 'BA' }]);
+    await seedBrowser([project('p1', 'New')]);
+    await open(ADA);
+    const { createFirestoreRepository } = await import('@/lib/storage/firestoreRepo');
+    expect(await costs(createFirestoreRepository('ada'))).toEqual({ Existing: 12600 });
+    await chooseCloud();
+    await upload();
+    expect(await costs()).toEqual({ Existing: 12600, New: 16800 });
+  });
+
+  it.each([0, 25])('[K8] a discount rate changed %i ms into the first upload stays in this browser', async (at) => {
+    seedAccount([project('c1', 'Existing', ['cy'])]);
+    await seedBrowser([project('p1', 'New')]);
+    await open(ADA, 'settings');
+    await chooseCloud();
+    account.state.roundTrip = () => sleep(30);
+    await live(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Upload to Cloud' }));
+      await sleep(at);
+      fireEvent.change(screen.getByLabelText('Annual Discount Rate (%)'), { target: { value: '4' } });
+    }, 900); // past the 500 ms debounce
+    expect(inAccount().rates).toEqual([...ENGINEER, ...ANALYST]);
+    expect(settingsOf()!.discountRateAnnual).toBe(0.03);
+    expect(stored('msb:settings').discountRateAnnual).toBe(0.04);
+    expect(await costs()).toEqual({ Existing: 33600, New: 16800 });
+  });
+
+  it('[Z1] a box still focused when the first upload ends is saved here, not over the account', async () => {
+    // The question after the upload takes the focus, and the threshold boxes save
+    // when they lose it: after the switch, that was this browser's settings saved
+    // to the account.
+    seedAccount([project('c1', 'Existing', ['cy'])]);
+    await seedBrowser([project('p1', 'New')]);
+    await open(ADA, 'settings');
+    await press(/^Dashboard Thresholds/);
+    await chooseCloud();
+    account.state.roundTrip = () => sleep(30);
+    await live(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Upload to Cloud' }));
+      await sleep(10);
+      const box = screen.getByLabelText('Amber above (%)');
+      box.focus();
+      fireEvent.change(box, { target: { value: '9' } });
+    }, 900);
+    expect(screen.getByRole('button', { name: 'Clear Local Data' })).toBeTruthy();
+    expect(inAccount().rates).toEqual([...ENGINEER, ...ANALYST]);
+    expect(stored('msb:settings').trafficLightThresholds.amberPercent).toBe(9);
+    expect(await costs()).toEqual({ Existing: 33600, New: 16800 });
+  });
+
+  it.each([
+    ['still unsaved at the click', 0],
+    ['made while the upload runs', 25],
+  ])('[K7] uploading again beside a Settings edit %s: the added rate is still there at the end', async (_what, at) => {
+    seedAccount([]);
+    await seedBrowser([project('p1', 'New')]);
+    localStorage.setItem('msb:storageMode', 'cloud');
+    await open(ADA, 'settings');
+    await press('Upload local data to cloud');
+    account.state.roundTrip = () => sleep(30);
+    const edit = () => fireEvent.change(screen.getByLabelText('Annual Discount Rate (%)'), { target: { value: '4' } });
+    await live(async () => {
+      if (at === 0) edit();
+      fireEvent.click(screen.getByRole('button', { name: 'Upload to Cloud' }));
+      if (at > 0) { await sleep(at); edit(); }
+    }, 900);
+    expect(inAccount().rates).toEqual([...ENGINEER, ...ANALYST]);
+    expect(settingsOf()!.discountRateAnnual, 'and so is the edit').toBe(0.04);
+    expect(await costs()).toEqual({ New: 16800 });
+  });
+
+  it('a failed first upload leaves the person in local storage with everything', async () => {
+    seedAccount([], { ...settings({ Engineer: 200 }), laborRates: 'not a list' as never });
+    const before = structuredClone(settingsOf());
+    await seedBrowser([project('p1', 'New')]);
+    await open(ADA);
+    await chooseCloud();
+    await press('Upload to Cloud');
+    expect(isCloud).toBe(false);
+    expect(inBrowser()).toEqual({ projects: ['New'], pool: ['Ann'], rates: ANALYST });
+    expect(projectsOf(), 'it stops before its first project').toEqual([]);
+    expect(settingsOf()).toEqual(before);
+    expect(h.toasts[0]).toMatch(/^Upload failed: /);
+  });
+});
+
+describe('the question before an upload has a third answer (R2)', () => {
+  it.each(['window', 'settings'] as const)('[K6] %s: three sign-ins with the copies kept leave one project in the account', async (view) => {
+    await seedBrowser([project('p1', 'Plan')]);
+    await open(ADA, view);
+    await chooseCloud();
+    await upload();
+    await press('Cancel'); // keep the copies
+
+    for (let signIn = 2; signIn <= 3; signIn++) {
+      await open(ADA, view);
+      await signOut();
+      await open(ADA, view);
+      await chooseCloud();
+      await press('Use Cloud Without Uploading');
+      await open(ADA, view);
+      expect(isCloud, `sign-in ${signIn} reaches the account`).toBe(true);
+    }
+    expect(inAccount().projects).toEqual(['Plan']);
+    expect(inBrowser()).toEqual({ projects: ['Plan'], pool: ['Ann'], rates: ANALYST });
+
+    await signOut();
+    await open(person('bea'), view);
+    await chooseCloud();
+    await press('Use Cloud Without Uploading');
+    await open(person('bea'), view);
+    expect(isCloud).toBe(true);
+    expect(inAccount('bea'), 'a second person’s account stays empty').toEqual({ projects: [], pool: null, rates: null });
+  });
+});
+
+describe('Clear Local Data removes only what the account has (R4)', () => {
+  it('[G] an entry that could not be read was never uploaded, so it stays, with the people and rates', async () => {
+    await seedBrowser([project('p1', 'One')]);
+    localStorage.setItem('msb:projects', JSON.stringify([...stored('msb:projects'), { name: 'Damaged but there' }]));
+    await open(ADA);
+    await chooseCloud();
+    await upload();
+    await press('Clear Local Data');
+    expect(inBrowser()).toEqual({ projects: ['Damaged but there'], pool: ['Ann'], rates: ANALYST });
+  });
+
+  it('[M7] a project another tab made meanwhile keeps the people and rates it is priced with', async () => {
+    await seedBrowser([project('p1', 'One')]);
+    await open(ADA);
+    const otherTab = repository;
+    await chooseCloud();
+    await upload();
+    await otherTab.createProject(project('p3', 'Three'));
+    await press('Clear Local Data');
+    expect(await localCosts()).toEqual({ Three: 16800 });
+  });
+
+  it('[control] with nothing left behind, every copy the account has is removed', async () => {
+    await seedBrowser([project('p1', 'One')]);
+    await open(ADA);
+    await chooseCloud();
+    await upload();
+    await press('Clear Local Data');
+    expect(inBrowser()).toEqual({ projects: null, pool: null, rates: null });
+    expect(localStorage.getItem('msb:originRef')).toBeNull();
+    expect(localStorage.getItem('msb:changeLog')).toBeNull();
+    expect(h.reloads).toBeGreaterThan(0);
+  });
+});

@@ -75,7 +75,7 @@ function mergePool(accountPool: PoolMember[], state: AppState, used: Set<string>
   const wanted = accountPool.length === 0
     ? state.teamPool
     : state.teamPool.filter((m) => used.has(m.id));
-  const ids = new Set(accountPool.map((m) => m?.id));
+  const ids = new Set(accountPool.map((m) => m.id));
   const added = wanted.filter((m) => !ids.has(m.id));
   return { pool: added.length > 0 ? [...accountPool, ...added] : accountPool, added };
 }
@@ -92,7 +92,7 @@ function startingRates(account: Record<string, unknown>, inUse: boolean, browser
 function withMissingRates(rates: LaborRate[], roles: string[], browserRates: LaborRate[]): LaborRate[] {
   const next = [...rates];
   for (const role of roles) {
-    if (next.some((r) => r?.role === role)) continue;
+    if (next.some((r) => r.role === role)) continue;
     const mine = browserRates.find((r) => r.role === role);
     if (mine) next.push(mine);
   }
@@ -125,7 +125,7 @@ export function mergeUploadIntoAccount(
   // at; and someone already there can hold a role the account has no rate for.
   const putIn = [...putInBefore, ...added.map((m) => m.id)];
   const counted = new Set([...used, ...putIn]);
-  const roles = pool.filter((m) => counted.has(m?.id)).map((m) => m.role);
+  const roles = pool.filter((m) => counted.has(m.id)).map((m) => m.role);
   const { rates, taken } = startingRates(account, inUse, state.settings.laborRates);
   const complete = withMissingRates(rates, roles, state.settings.laborRates);
   if (taken || complete !== rates) fields.laborRates = complete;
