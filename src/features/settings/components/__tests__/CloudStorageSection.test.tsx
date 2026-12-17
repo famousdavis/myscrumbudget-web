@@ -167,6 +167,7 @@ describe('CloudStorageSection — the first upload (v0.49.3)', () => {
     await act(async () => { state.failUpload(new Error('network')); });
     expect(state.modes).toEqual([]);
     expect(screen.getByText(/^Upload failed: /)).toBeTruthy();
+    expect(state.toasts).toEqual(["Upload failed. You're still using local storage."]);
     expect(screen.queryByRole('button', { name: 'Clear Local Data' })).toBeNull();
   });
 

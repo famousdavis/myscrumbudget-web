@@ -317,16 +317,27 @@ describe('importAll — beside this tab’s own unsaved edits (K7)', () => {
     expect(order.at(-1)).toBe('uploaded');
   });
 
+  /**
+   * Upload while an edit made after the first pass is still waiting to be saved:
+   * the flush before the second pass is what sends it.
+   */
+  async function uploadBesideALateEdit(save: () => Promise<void>, state = upload()): Promise<void> {
+    let flushes = 0;
+    const unregister = register(() => {}, async () => {
+      flushes += 1;
+      if (flushes === 2) await save();
+    });
+    await importAll(state);
+    unregister();
+  }
+
   it('puts back what a save made during the upload took away', async () => {
     seed(START);
-    // Waiting since before the upload ended; the second flush is what sends it.
-    let waiting: (() => Promise<void>) | null = null;
-    const unregister = register(() => {}, async () => { const save = waiting; waiting = null; await save?.(); });
-    const running = importAll();
-    await vi.waitFor(() => expect(rates()).toEqual([ENGINEER, ANALYST]));
-    waiting = staleSave;
-    await running;
-    unregister();
+    await uploadBesideALateEdit(async () => {
+      expect(rates(), 'the first pass has run').toEqual([ENGINEER, ANALYST]);
+      await staleSave();
+      expect(rates(), 'and the save took its work away').toEqual([ENGINEER]);
+    });
     expect(rates()).toEqual([ENGINEER, ANALYST]);
     expect(pool()).toEqual([CY, ANN]);
   });
@@ -337,13 +348,10 @@ describe('importAll — beside this tab’s own unsaved edits (K7)', () => {
     seed({ laborRates: [ENGINEER] });
     const zed = { id: 'zed', name: 'Zed', role: 'Tester' };
     const tester = { role: 'Tester', hourlyRate: 50 };
-    let waiting: (() => Promise<void>) | null = null;
-    const unregister = register(() => {}, async () => { const save = waiting; waiting = null; await save?.(); });
-    const running = importAll(upload({ teamPool: [ANN, zed], settings: { ...BROWSER, laborRates: [ANALYST, tester] } }));
-    await vi.waitFor(() => expect(rates()).toHaveLength(3));
-    waiting = () => createFirestoreRepository('ada').saveSettings({ ...BROWSER, laborRates: [ENGINEER] });
-    await running;
-    unregister();
+    await uploadBesideALateEdit(
+      () => createFirestoreRepository('ada').saveSettings({ ...BROWSER, laborRates: [ENGINEER] }),
+      upload({ teamPool: [ANN, zed], settings: { ...BROWSER, laborRates: [ANALYST, tester] } }),
+    );
     expect(rates()).toEqual([ENGINEER, ANALYST, tester]);
   });
 });

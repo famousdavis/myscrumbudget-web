@@ -121,7 +121,7 @@ export function CloudStorageSection() {
     } catch (error) {
       const msg = sanitizeFirebaseError(error);
       setMigrationResult(`Upload failed: ${msg}`);
-      addToast('Upload failed. Reverting to local storage.', 'error');
+      addToast('Upload failed. You\'re still using local storage.', 'error');
     } finally {
       setMigrating(false);
     }
