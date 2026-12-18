@@ -568,7 +568,12 @@ export function guardedProjectWrite(
 export function createFirestoreRepository(uid: string): Repository {
   if (!db) throw new Error('Firestore is not initialized');
 
-  const settingsRef = doc(db, SETTINGS_COL, uid);
+  // v0.50.0 (the SPEC's §5.4, B6): every ref this repository uses comes from the instance current at its CREATION,
+  // never from the module's `db` at the call. After the instance is replaced (an ending, a change of person), a
+  // repository from before rejects every call (`failed-precondition`, the terminated instance) instead of acting under
+  // the next person's session: at 218482c a `deleteProject` through a stale repository deleted the next person's project.
+  const fdb = db;
+  const settingsRef = doc(fdb, SETTINGS_COL, uid);
 
   /** A listed project document, with the two raw values the order rule uses. */
   type ProjectRow = OrderableProject<Project> & {
@@ -601,7 +606,7 @@ export function createFirestoreRepository(uid: string): Repository {
    */
   async function listProjectRows(): Promise<ProjectRow[]> {
     const q = query(
-      collection(db!, PROJECTS_COL),
+      collection(fdb, PROJECTS_COL),
       where(`members.${uid}`, 'in', ['owner', 'editor', 'viewer']),
     );
     const snap = await getDocs(q);
@@ -665,7 +670,7 @@ export function createFirestoreRepository(uid: string): Repository {
    * a stale view safe.
    */
   async function runPrefsTransaction(write: PrefsWrite): Promise<void> {
-    await runTransaction(db!, async (tx) => {
+    await runTransaction(fdb, async (tx) => {
       const snap = await tx.get(settingsRef);
       const data = snap.exists() ? (snap.data() as Record<string, unknown>) : undefined;
       const seeded = isSeeded(data);
@@ -711,7 +716,7 @@ export function createFirestoreRepository(uid: string): Repository {
    * kept. `mergeFields` names only the fields being written.
    */
   async function takeIntoAccount(state: AppState, putInBefore: string[] = []): Promise<UploadMerge> {
-    return runTransaction(db!, async (tx) => {
+    return runTransaction(fdb, async (tx) => {
       const snap = await tx.get(settingsRef);
       const merged = mergeUploadIntoAccount(snap.exists() ? snap.data() : {}, state, putInBefore);
       const payload: Partial<FirestoreSettingsDoc> = { ...merged.fields };
@@ -877,7 +882,7 @@ export function createFirestoreRepository(uid: string): Repository {
       // detail page, Clone and the per-tile export all read through here, and a
       // reader must see one set of values whichever path they arrive by.
       const [snap, settingsSnap] = await Promise.all([
-        getDoc(doc(db!, PROJECTS_COL, id)),
+        getDoc(doc(fdb, PROJECTS_COL, id)),
         getDoc(settingsRef),
       ]);
       if (!snap.exists()) return null;
@@ -968,7 +973,7 @@ export function createFirestoreRepository(uid: string): Repository {
       // _changeLog, schemaVersion) are intentionally excluded so the
       // existing Firestore values are preserved (load-bearing for the
       // v0.30.0 import 'replace' path — see JSDoc above).
-      await setDoc(doc(db!, PROJECTS_COL, project.id), stripUndefined({
+      await setDoc(doc(fdb, PROJECTS_COL, project.id), stripUndefined({
         name: project.name,
         startDate: project.startDate,
         endDate: project.endDate,
@@ -992,8 +997,8 @@ export function createFirestoreRepository(uid: string): Repository {
       // v0.50.0 (E1): one transaction reads the document and writes only if its written fields still equal `base`.
       // The write is `saveProject`'s exactly (`guardedProjectWrite`, pinned equal by a test). A missing document is
       // refused by the rules (a `get` of it is denied), which rejects as permanent and records the edit lost.
-      const ref = doc(db!, PROJECTS_COL, project.id);
-      return runTransaction(db!, async (tx) => {
+      const ref = doc(fdb, PROJECTS_COL, project.id);
+      return runTransaction(fdb, async (tx) => {
         const settingsSnap = await tx.get(settingsRef);
         const snap = await tx.get(ref);
         if (!snap.exists()) return 'changed' as const;
@@ -1040,11 +1045,11 @@ export function createFirestoreRepository(uid: string): Repository {
         schemaVersion: 2,
       };
 
-      await setDoc(doc(db!, PROJECTS_COL, project.id), stripUndefined(docData));
+      await setDoc(doc(fdb, PROJECTS_COL, project.id), stripUndefined(docData));
     },
 
     async deleteProject(id: string): Promise<void> {
-      await deleteDoc(doc(db!, PROJECTS_COL, id));
+      await deleteDoc(doc(fdb, PROJECTS_COL, id));
     },
 
     async reorderProjects(orderedIds: string[]): Promise<void> {
@@ -1160,7 +1165,7 @@ export function createFirestoreRepository(uid: string): Repository {
           schemaVersion: 2,
         };
 
-        await setDoc(doc(db!, PROJECTS_COL, targetId), stripUndefined(docData));
+        await setDoc(doc(fdb, PROJECTS_COL, targetId), stripUndefined(docData));
         uploaded.push({ id: targetId, project });
       }
 
@@ -1226,11 +1231,11 @@ export function createFirestoreRepository(uid: string): Repository {
       // WRITTEN and lives in a DIFFERENT repository — it will NOT fail when you
       // edit this line.
       const q = query(
-        collection(db!, PROJECTS_COL),
+        collection(fdb, PROJECTS_COL),
         where('owner', '==', uid),
       );
       const snap = await getDocs(q);
-      const batch = writeBatch(db!);
+      const batch = writeBatch(fdb);
       snap.forEach((d) => {
         batch.delete(d.ref);
       });
