@@ -93,7 +93,8 @@ describe("M5: About has no line under its title; the tagline keeps its wording",
 
 describe("M6: the invitation's sign-in error line reaches 4.5:1 on the info ground", () => {
   it('red-700 on #eff6ff, red-400 on #162456', () => {
-    expect(read('components', 'InvitationBanner.tsx')).toContain('<p className="text-sm text-red-700 dark:text-red-400">{signInError}</p>');
+    // v0.50.0: the words are the account module's (§6.3), rendered as segments; the colours are what this pins.
+    expect(read('components', 'InvitationBanner.tsx')).toContain('<p className="text-sm text-red-700 dark:text-red-400"><Segments value={signInError} /></p>');
     expect(ratio(PALETTE['red-700']!, '#eff6ff')).toBeGreaterThanOrEqual(4.5);
     expect(ratio(PALETTE['red-400']!, '#162456')).toBeGreaterThanOrEqual(4.5);
   });

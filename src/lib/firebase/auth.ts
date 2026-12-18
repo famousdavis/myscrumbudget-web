@@ -46,6 +46,8 @@ export async function signInWithMicrosoft(): Promise<void> {
 export async function signInWithGoogle(): Promise<void> {
   if (!auth) return;
   const provider = new GoogleAuthProvider();
+  // ACCOUNT-CONTRACT §6.2: both providers, so a browser still signed in to someone else's account shows the chooser.
+  provider.setCustomParameters({ prompt: 'select_account' });
   await signInWithPopup(auth, provider);
 }
 

@@ -4,73 +4,71 @@
 
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/components/AuthProvider';
-import { sanitizeFirebaseError } from '@/lib/firebase/errors';
-import { isTosAccepted } from '@/lib/tos/tosHelpers';
+import { isTosAccepted, setTosAcceptedVersion } from '@/lib/tos/tosHelpers';
+import { TOS_STORAGE_KEY, TOS_VERSION } from '@/lib/tos/tosConstants';
+import { SETUP_FAILED, signInErrorMessage, type Provider, type Segments } from '@/lib/spert-account';
+import { APP_WORDS } from '@/features/account/lib/words';
+import { onSetupFailed } from '@/features/account/lib/sessionRuntime';
 
 /**
- * Encapsulates the "sign in with TOS gate" pattern previously duplicated
- * inside CloudStorageSection.tsx and CloudStorageModal.tsx.
+ * The one sign-in of every place that can start one (the Account dialog and the invitation banner; ACCOUNT-CONTRACT
+ * §6, v0.50.0). Consumers render `<TermsDialog>` while `showTosModal`.
  *
- * Consumers render their own <TosConsentModal> driven by `showTosModal`,
- * `handleTosAccepted`, and `handleTosCancel`.
- *
- * Behavior identical to the prior per-component implementations:
- * - auth/popup-closed-by-user, auth/cancelled-popup-request → silent return
- * - auth/popup-blocked → "Pop-up was blocked. Allow pop-ups…" inline message
- * - all other errors → sanitizeFirebaseError(err)
- * - signInError clears at the start of every new sign-in attempt
+ * - **The Terms gate (§6.1):** with no current acceptance in this browser, the dialog opens first; accepting stores the
+ *   version, then opens the popup. Cancel shows nothing.
+ * - **D22:** if the popup closes or fails, the stored acceptance is removed, so the next sign-in in this browser shows
+ *   the Terms again.
+ * - **Errors (§6.3):** `signInErrorMessage` from the module, the same words everywhere; the next attempt clears them. A
+ *   failed acceptance-record write after the sign-in (`spert/setup-failed`) is shown here too.
+ * - **While the popup is open** `signingIn` names the provider: both buttons are disabled and the pressed one reads
+ *   "Signing in…".
  */
 export function useSignInWithTosGate(): {
-  handleSignIn: (provider: 'google' | 'microsoft') => void;
+  handleSignIn: (provider: Provider) => void;
   showTosModal: boolean;
   handleTosAccepted: () => void;
   handleTosCancel: () => void;
-  signInError: string | null;
+  signInError: Segments | null;
+  signingIn: Provider | null;
 } {
   const { signInWithGoogle, signInWithMicrosoft } = useAuth();
 
-  const [signInError, setSignInError] = useState<string | null>(null);
-  const [pendingProvider, setPendingProvider] = useState<'google' | 'microsoft' | null>(null);
+  const [signInError, setSignInError] = useState<Segments | null>(null);
+  const [pendingProvider, setPendingProvider] = useState<Provider | null>(null);
   const [showTosModal, setShowTosModal] = useState(false);
+  const [signingIn, setSigningIn] = useState<Provider | null>(null);
 
-  const doSignIn = useCallback(async (provider: 'google' | 'microsoft') => {
+  useEffect(() => onSetupFailed(() => setSignInError(signInErrorMessage(SETUP_FAILED, 'google', APP_WORDS))), []);
+
+  const doSignIn = useCallback(async (provider: Provider) => {
     setSignInError(null);
+    setSigningIn(provider);
     try {
-      if (provider === 'google') {
-        await signInWithGoogle();
-      } else {
-        await signInWithMicrosoft();
-      }
+      await (provider === 'google' ? signInWithGoogle() : signInWithMicrosoft());
     } catch (error) {
-      const code = (error && typeof error === 'object' && 'code' in error)
-        ? (error as { code: string }).code
-        : '';
-      // Silent returns: user closed the popup, or double-clicked the button
-      // (cancelled-popup-request fires when a second popup opens while the
-      // first is still in flight). Neither is a real error worth surfacing.
-      if (code === 'auth/popup-closed-by-user' ||
-          code === 'auth/cancelled-popup-request') return;
-      if (code === 'auth/popup-blocked') {
-        setSignInError('Pop-up was blocked. Allow pop-ups for this site and try again.');
-        return;
-      }
-      setSignInError(sanitizeFirebaseError(error));
+      try { localStorage.removeItem(TOS_STORAGE_KEY); } catch { /* unavailable */ } // D22
+      const code = error && typeof error === 'object' && 'code' in error ? String((error as { code: unknown }).code) : '';
+      setSignInError(signInErrorMessage(code, provider, APP_WORDS));
+    } finally {
+      setSigningIn(null);
     }
   }, [signInWithGoogle, signInWithMicrosoft]);
 
-  const handleSignIn = useCallback((provider: 'google' | 'microsoft') => {
+  const handleSignIn = useCallback((provider: Provider) => {
+    if (signingIn) return;
     if (!isTosAccepted()) {
       setPendingProvider(provider);
       setShowTosModal(true);
       return;
     }
     void doSignIn(provider);
-  }, [doSignIn]);
+  }, [doSignIn, signingIn]);
 
   const handleTosAccepted = useCallback(() => {
     setShowTosModal(false);
+    setTosAcceptedVersion(TOS_VERSION);
     if (pendingProvider) void doSignIn(pendingProvider);
     setPendingProvider(null);
   }, [pendingProvider, doSignIn]);
@@ -80,5 +78,5 @@ export function useSignInWithTosGate(): {
     setPendingProvider(null);
   }, []);
 
-  return { handleSignIn, showTosModal, handleTosAccepted, handleTosCancel, signInError };
+  return { handleSignIn, showTosModal, handleTosAccepted, handleTosCancel, signInError, signingIn };
 }

@@ -7,7 +7,8 @@
 import { Suspense } from 'react';
 import { GoogleLogo } from '@/components/icons/GoogleLogo';
 import { MicrosoftLogo } from '@/components/icons/MicrosoftLogo';
-import { TosConsentModal } from '@/components/TosConsentModal';
+import { TermsDialog } from '@/features/account/components/TermsDialog';
+import { Segments } from '@/features/account/components/Segments';
 import { useInvitationLanding } from '@/hooks/useInvitationLanding';
 import { useSignInWithTosGate } from '@/hooks/useSignInWithTosGate';
 
@@ -116,12 +117,12 @@ function PreAuthContent() {
         </button>
       </div>
       {signInError && (
-        <p className="text-sm text-red-700 dark:text-red-400">{signInError}</p>
+        <p className="text-sm text-red-700 dark:text-red-400"><Segments value={signInError} /></p>
       )}
       {showTosModal && (
         // `font-sans`: the dialog keeps the body's font (Geist) inside the frame's notice, whose font is the frame's.
         <div className="font-sans">
-          <TosConsentModal
+          <TermsDialog
             onAccept={handleTosAccepted}
             onCancel={handleTosCancel}
           />

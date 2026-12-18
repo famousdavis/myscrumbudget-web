@@ -11,7 +11,8 @@
  */
 import { useAuth } from '@/components/AuthProvider';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
-import { TosConsentModal } from '@/components/TosConsentModal';
+import { TermsDialog } from '@/features/account/components/TermsDialog';
+import { Segments } from '@/features/account/components/Segments';
 import { useSignInWithTosGate } from '@/hooks/useSignInWithTosGate';
 
 export function CloudStorageSection() {
@@ -54,7 +55,7 @@ export function CloudStorageSection() {
               personal account, use Google.
             </p>
             {signInError && (
-              <p className="text-sm text-red-600 dark:text-red-400">{signInError}</p>
+              <p className="text-sm text-red-600 dark:text-red-400"><Segments value={signInError} /></p>
             )}
           </div>
         )}
@@ -76,7 +77,7 @@ export function CloudStorageSection() {
       </div>
 
       {showTosModal && (
-        <TosConsentModal
+        <TermsDialog
           onAccept={handleTosAccepted}
           onCancel={handleTosCancel}
         />

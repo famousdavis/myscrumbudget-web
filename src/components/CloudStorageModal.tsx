@@ -6,7 +6,8 @@
 
 import { useEffect, useId, useRef } from 'react';
 import { useAuth } from '@/components/AuthProvider';
-import { TosConsentModal } from '@/components/TosConsentModal';
+import { TermsDialog } from '@/features/account/components/TermsDialog';
+import { Segments } from '@/features/account/components/Segments';
 import { ExportAttribution } from '@/features/settings/components/ExportAttribution';
 import { LocalStorageWarningToggle } from '@/features/settings/components/LocalStorageWarningToggle';
 import { GoogleLogo } from '@/components/icons/GoogleLogo';
@@ -164,7 +165,7 @@ export function CloudStorageModal({ onClose }: CloudStorageModalProps) {
                 </p>
                 {signInError && (
                   <p className="mt-2 text-sm text-red-600 dark:text-red-400">
-                    {signInError}
+                    <Segments value={signInError} />
                   </p>
                 )}
               </>
@@ -214,7 +215,7 @@ export function CloudStorageModal({ onClose }: CloudStorageModalProps) {
       </div>
 
       {showTosModal && (
-        <TosConsentModal
+        <TermsDialog
           onAccept={handleTosAccepted}
           onCancel={handleTosCancel}
         />
