@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, configure, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, configure, waitFor, within } from '@testing-library/react';
 import type { PoolMember, Project, Settings } from '@/types/domain';
 import type { Repository } from '@/lib/storage/repository';
 import { createFakeFirestore } from '@/test/fakeFirestore';
@@ -260,6 +260,61 @@ async function upload(): Promise<void> {
   await waitFor(() => screen.getByRole('button', { name: 'Clear Local Data' }));
 }
 
+// ── v0.50.0 item 3: the move, as a person runs it in the app (`openApp`) ──
+const moveResult = () => document.querySelector('[data-msb="move-result"]');
+/** The chip, then the Account dialog's Review… (§5): what opens the move from any page. */
+async function reviewFromTheAccountDialog(): Promise<void> {
+  await press(/^Signed in as/);
+  const dialog = () => within(document.querySelector<HTMLElement>('[data-sf="account"]')!);
+  await waitFor(() => dialog().getByRole('button', { name: 'Review…' }));
+  await live(() => { fireEvent.click(dialog().getByRole('button', { name: 'Review…' })); });
+}
+/**
+ * Tick every row (or only the row `only` names) and press Move (§7.3). `before` runs just before the click, `during` right after it, while the run is
+ * under way; the result screen is left open (the browser copies go only at its Close, §7.5).
+ */
+async function moveEveryRow(
+  { before, during, settle, only }: { before?: () => void; during?: () => Promise<void>; settle?: number; only?: RegExp } = {},
+): Promise<void> {
+  await waitFor(() => screen.getByRole('checkbox', { name: 'Select all' }));
+  await live(() => { fireEvent.click(screen.getByRole('checkbox', { name: only ?? 'Select all' })); });
+  await live(async () => {
+    before?.();
+    fireEvent.click(screen.getByRole('button', { name: /^Move \d+ projects?$/ }));
+    await during?.();
+  }, settle);
+  await waitFor(() => expect(moveResult()).not.toBeNull());
+}
+/** The candidates line's Review… (§7.2, place 7; Projects only). */
+async function reviewFromTheCandidatesLine(): Promise<void> {
+  await waitFor(() => expect(document.querySelector('[data-msb="candidates-line"]')).not.toBeNull());
+  const line = within(document.querySelector<HTMLElement>('[data-msb="candidates-line"]')!);
+  await live(() => { fireEvent.click(line.getByRole('button', { name: 'Review…' })); });
+}
+/** Sign out by choice, from the chip's Account dialog (§8.1), waited for until the page is signed out. */
+async function signOutFromTheChip(): Promise<void> {
+  await press(/^Signed in as/);
+  await press('Sign out', 300);
+  await waitFor(() => screen.getByRole('button', { name: 'Sign in' }));
+}
+/** The result screen's Close, with or without Keep (§7.5), waited for until the dialog has gone. */
+async function closeTheMove({ keep = false }: { keep?: boolean } = {}): Promise<void> {
+  if (keep) await live(() => { fireEvent.click(screen.getByRole('checkbox', { name: /Keep a copy in this browser/ })); });
+  await live(() => { fireEvent.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!); });
+  await waitFor(() => expect(document.querySelector('[data-msb="move-result"]')).toBeNull());
+}
+/** As the tests of the lock do: navigator.locks for one page (R-MSB-11: no fallback in the app). */
+function locksFake() {
+  const tails = new Map<string, Promise<unknown>>();
+  return {
+    request(name: string, _o: unknown, cb: () => Promise<unknown>) {
+      const run = (tails.get(name) ?? Promise.resolve()).then(() => cb(), () => cb());
+      tails.set(name, run.catch(() => undefined));
+      return run;
+    },
+  };
+}
+
 // ── What the browser and the account hold ───────────────────────────────────
 const stored = (key: string) => JSON.parse(localStorage.getItem(key) ?? 'null');
 const names = (entries: { name: string }[] | null | undefined) => entries?.map((e) => e.name).sort() ?? null;
@@ -343,6 +398,7 @@ beforeEach(() => {
   nav.path = '/';
   nav.replaces = [];
   h.auth.currentUser = null;
+  Object.defineProperty(navigator, 'locks', { value: locksFake(), configurable: true });
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   window.matchMedia = vi.fn().mockImplementation(() => ({
     matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -539,19 +595,25 @@ describe('signing out keeps this browser’s work (R1)', () => {
 });
 
 describe('an upload keeps what the account has (R2, R3)', () => {
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip('[F] the account’s rates and team pool survive an upload from a browser that never set its own', async () => {
+  // v0.50.0 item 3 (M7a; REWRITE-MAP row 5): the upload is the move (§7.4), whose merge appends only what the moved
+  // projects use (R3). This browser's three stores keep the project until the result screen's Close (I4, §7.5).
+  it('[F] the account’s rates and team pool survive a move from a browser that never set its own', async () => {
     seedAccount([project('c1', 'In the account', ['cy'])]);
     await open(null);
     await repository.createProject(project('p9', 'From this browser', []));
-    await open(ADA);
-    await chooseCloud();
-    await upload();
+    const before = browserStores();
+    await openApp(ADA, 'projects');
+    await reviewFromTheAccountDialog();
+    await moveEveryRow();
 
     expect(inAccount()).toEqual({
       projects: ['From this browser', 'In the account'], pool: ['Cy'], rates: ENGINEER,
     });
-    await open(ADA);
+    expect(browserStores(), 'the run itself changes nothing in this browser (I4)').toEqual(before);
+    await closeTheMove();
+    expect(inBrowser().projects, 'Close takes the moved copy out of this browser').toEqual([]);
+    expect(browserStores().slice(1), 'and nothing else (I4)').toEqual(before.slice(1));
+    await openApp(ADA, 'projects');
     expect((await costs())['In the account'], 'and its project costs what it did').toBe(33600);
   });
 
@@ -589,83 +651,102 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect(inAccount().rates).toEqual([...ENGINEER, ...ANALYST]);
   });
 
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip('[K2] the account has people and never saved its settings: its own project costs what it did', async () => {
+  // v0.50.0 item 3 (M7a; REWRITE-MAP row 6): the same, through the move. R3 reads the RAW document, so an absent field
+  // is the account's own: only the fields the merge appends are written.
+  it('[K2] the account has people and never saved its settings: its own project costs what it did', async () => {
     seedAccount([project('c1', 'Existing', ['cy'])], null, [{ ...CY, role: 'BA' }]);
     await seedBrowser([project('p1', 'New')]);
-    await open(ADA);
-    const { createFirestoreRepository } = await import('@/lib/storage/firestoreRepo');
-    expect(await costs(createFirestoreRepository('ada'))).toEqual({ Existing: 12600 });
-    await chooseCloud();
-    await upload();
-    await open(ADA);
+    await openApp(ADA, 'projects');
+    expect(await costs()).toEqual({ Existing: 12600 });
+    await reviewFromTheAccountDialog();
+    await moveEveryRow();
+    await closeTheMove();
+    await openApp(ADA, 'projects');
     expect(await costs()).toEqual({ Existing: 12600, New: 16800 });
+    expect(Object.keys(settingsOf()!).sort(), 'the absent settings stay absent; only what the merge appends is written')
+      .toEqual(['laborRates', 'projectOrder', 'projectPrefs', 'projectPrefsSeed', 'schemaVersion', 'teamPool']);
   });
 
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip.each([0, 25])('[K8] a discount rate changed %i ms into the first upload stays in this browser', async (at) => {
+  // v0.50.0 item 3 (M7a; REWRITE-MAP row 7). CHANGED: the move runs signed in, so the Settings page under it edits the
+  // ACCOUNT's settings (§1). The merge writes by mask and must not write over that edit (P15); this browser keeps its own.
+  it.each([0, 25])('[K8] a discount rate changed %i ms into the first move goes to the account, and the merge keeps it', async (at) => {
     seedAccount([project('c1', 'Existing', ['cy'])]);
     await seedBrowser([project('p1', 'New')]);
-    await open(ADA, 'settings');
-    await chooseCloud();
+    await openApp(ADA, 'settings');
+    await reviewFromTheAccountDialog();
     account.state.roundTrip = () => sleep(30);
-    await live(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Upload to Cloud' }));
-      await sleep(at);
-      fireEvent.change(screen.getByLabelText('Annual Discount Rate (%)'), { target: { value: '4' } });
-    }, 900); // past the 500 ms debounce
-    expect(inAccount().rates).toEqual([...ENGINEER, ...ANALYST]);
-    expect(settingsOf()!.discountRateAnnual).toBe(0.03);
-    expect(stored('msb:settings').discountRateAnnual).toBe(0.04);
-    await open(ADA);
+    await moveEveryRow({ during: async () => { await sleep(at); typeDiscount('4'); }, settle: 900 }); // past the 500 ms debounce
+    expect(settingsOf()!.discountRateAnnual, 'the edit made during the move is in the account').toBe(0.04);
+    expect(inAccount().rates, 'and the rates are merged').toEqual([...ENGINEER, ...ANALYST]);
+    expect(stored('msb:settings').discountRateAnnual, 'this browser keeps its own (I4)').toBe(0.03);
+    await closeTheMove();
+    await openApp(ADA, 'projects');
     expect(await costs()).toEqual({ Existing: 33600, New: 16800 });
   });
 
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip('[Z1] a box still focused when the first upload ends is saved here, not over the account', async () => {
-    // The question after the upload takes the focus, and the threshold boxes save
-    // when they lose it. While the app still changed to Cloud in place, that saved
-    // this browser's settings to the account.
+  // v0.50.0 item 3 (M7a; REWRITE-MAP row 8). CHANGED: the move never changes storage under the page (signed in
+  // throughout), so a box still focused when the move ends belongs to the account, and this browser is untouched.
+  it('[Z1] a box still focused when the move ends is saved to the account, and this browser is untouched', async () => {
     seedAccount([project('c1', 'Existing', ['cy'])]);
     await seedBrowser([project('p1', 'New')]);
-    await open(ADA, 'settings');
+    const before = browserStores();
+    await openApp(ADA, 'settings');
     await press(/^Dashboard Thresholds/);
-    await chooseCloud();
+    await reviewFromTheAccountDialog();
     account.state.roundTrip = () => sleep(30);
-    await live(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Upload to Cloud' }));
-      await sleep(10);
-      const box = screen.getByLabelText('Amber above (%)');
-      box.focus();
-      fireEvent.change(box, { target: { value: '9' } });
-    }, 900);
-    expect(screen.getByRole('button', { name: 'Clear Local Data' })).toBeTruthy();
+    await moveEveryRow({
+      during: async () => {
+        await sleep(10);
+        const box = screen.getByLabelText('Amber above (%)');
+        box.focus();
+        fireEvent.change(box, { target: { value: '9' } });
+        // The SDK's listener reports the merge's committed write to this page (server-confirmed: a transaction's write
+        // reaches it with hasPendingWrites false, measured on the emulator). This fake's listener answers once and
+        // never again, so the case sends what the listener would, once the first pass has landed.
+        await waitFor(() => expect(settingsOf()!.laborRates).toEqual([...ENGINEER, ...ANALYST]));
+        const { cloudSyncBus } = await import('@/lib/firebase/cloudSyncBus');
+        cloudSyncBus.emit('settings');
+        cloudSyncBus.emit('teamPool');
+      },
+      settle: 900,
+    });
+    await closeTheMove();
+    await waitFor(() => expect(settingsOf()!.trafficLightThresholds?.amberPercent, 'the threshold typed during the move is in the account').toBe(9));
     expect(inAccount().rates).toEqual([...ENGINEER, ...ANALYST]);
-    expect(stored('msb:settings').trafficLightThresholds.amberPercent).toBe(9);
-    await open(ADA);
+    expect(browserStores().slice(1), 'this browser\'s settings and pool are byte-unchanged (I4)').toEqual(before.slice(1));
+    await openApp(ADA, 'projects');
     expect(await costs()).toEqual({ Existing: 33600, New: 16800 });
   });
 
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip.each([
+  // v0.50.0 item 3 (M7a; REWRITE-MAP row 9): a second move, beside a Settings edit made just before its click or while it
+  // runs. The first move's `kept` record keeps its project from being offered again (§7.5–§7.6); the merge reads the raw
+  // document after a flush, in two passes, so neither the added rate nor the edit is lost.
+  it.each([
     ['still unsaved at the click', 0],
-    ['made while the upload runs', 25],
-  ])('[K7] uploading again beside a Settings edit %s: the added rate is still there at the end', async (_what, at) => {
+    ['made while the move runs', 25],
+  ])('[K7] moving again beside a Settings edit %s: the added rate is still there at the end', async (_what, at) => {
     seedAccount([]);
-    await seedBrowser([project('p1', 'New')]);
-    localStorage.setItem('msb:storageMode', 'cloud');
-    await open(ADA, 'settings');
-    await press('Upload local data to cloud');
+    await seedBrowser([project('p1', 'New'), project('p2', 'Second')]);
+    await openApp(ADA, 'settings');
+    await reviewFromTheAccountDialog();
+    await moveEveryRow({ only: /^New/ });
+    await closeTheMove({ keep: true });
+    await reviewFromTheAccountDialog();
+    await waitFor(() => screen.getByRole('checkbox', { name: 'Select all' }));
     account.state.roundTrip = () => sleep(30);
-    const edit = () => fireEvent.change(screen.getByLabelText('Annual Discount Rate (%)'), { target: { value: '4' } });
-    await live(async () => {
-      if (at === 0) edit();
-      fireEvent.click(screen.getByRole('button', { name: 'Upload to Cloud' }));
-      if (at > 0) { await sleep(at); edit(); }
-    }, 900);
+    const edit = () => typeDiscount('4');
+    await moveEveryRow({
+      before: at === 0 ? edit : undefined,
+      during: at > 0 ? async () => { await sleep(at); edit(); } : undefined,
+      settle: 900,
+    });
+    expect(screen.getByText('Moved 1 project into ada@example.com.'), 'the kept copy was not offered again').toBeTruthy();
     expect(inAccount().rates).toEqual([...ENGINEER, ...ANALYST]);
     expect(settingsOf()!.discountRateAnnual, 'and so is the edit').toBe(0.04);
-    expect(await costs()).toEqual({ New: 16800 });
+    expect(stored('msb:settings').discountRateAnnual, 'this browser keeps its own (I4)').toBe(0.03);
+    await closeTheMove();
+    expect(inAccount().projects).toEqual(['New', 'Second']);
+    expect(await costs()).toEqual({ New: 16800, Second: 16800 });
   });
 
   // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
@@ -995,33 +1076,40 @@ describe('a sign-in on an open page starts it again on / from the account, with 
 });
 
 describe('the question before an upload has a third answer (R2)', () => {
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip.each(['window', 'settings'] as const)('[K6] %s: three sign-ins with the copies kept leave one project in the account', async (view) => {
+  // v0.50.0 item 3 (M7a; REWRITE-MAP row 10): there is no "Use Cloud" question; signing in IS using the account. A move
+  // closed with Keep leaves a `kept` record, so ada is not offered Plan again (§7.6); bea has no record, so Plan is a
+  // candidate for her, and nothing reaches her account unless she ticks it. The run's two surfaces stand in for v0.49.3's
+  // two (the window and the Settings section).
+  it.each(['the Account dialog', 'the candidates line'] as const)('[K6] Review… from %s: a move kept, then two more sign-ins, leave one project in the account', async (from) => {
     await seedBrowser([project('p1', 'Plan')]);
-    await open(ADA, view);
-    await chooseCloud();
-    await upload();
-    await press('Cancel'); // keep the copies
+    await openApp(ADA, 'projects');
+    if (from === 'the Account dialog') await reviewFromTheAccountDialog();
+    else await reviewFromTheCandidatesLine();
+    await moveEveryRow();
+    await closeTheMove({ keep: true });
 
-    for (let signIn = 2; signIn <= 3; signIn++) {
-      await open(ADA, view);
-      await signOut();
-      await open(ADA, view);
-      await chooseCloud();
-      await press('Use Cloud Without Uploading');
-      await open(ADA, view);
-      expect(isCloud, `sign-in ${signIn} reaches the account`).toBe(true);
+    for (let n = 2; n <= 3; n++) {
+      await signOutFromTheChip();
+      signIn(ADA);
+      await settledAtHome();
+      await press(/^Signed in as/);
+      const dialog = within(document.querySelector<HTMLElement>('[data-sf="account"]')!);
+      await waitFor(() => dialog.getByRole('button', { name: 'Sign out' }));
+      expect(dialog.queryByRole('button', { name: 'Review…' }), `sign-in ${n}: the kept copy is not offered`).toBeNull();
+      expect(document.querySelector('[data-msb="candidates-line"]'), `sign-in ${n}: no candidates line`).toBeNull();
+      await live(() => { fireEvent.keyDown(document.querySelector('[data-sf="account"]')!, { key: 'Escape' }); });
     }
     expect(inAccount().projects).toEqual(['Plan']);
-    expect(inBrowser()).toEqual({ projects: ['Plan'], pool: ['Ann'], rates: ANALYST });
+    expect(inBrowser(), 'this browser keeps Plan, its pool and rates (I4)').toEqual({ projects: ['Plan'], pool: ['Ann'], rates: ANALYST });
 
-    await signOut();
-    await open(person('bea'), view);
-    await chooseCloud();
-    await press('Use Cloud Without Uploading');
-    await open(person('bea'), view);
-    expect(isCloud).toBe(true);
-    expect(inAccount('bea'), 'a second person’s account stays empty').toEqual({ projects: [], pool: null, rates: null });
+    await signOutFromTheChip();
+    signIn(person('bea'));
+    await waitFor(() => screen.getByRole('button', { name: /^Signed in as bea/ }));
+    await ready('projects');
+    await waitFor(() => expect(document.querySelector('[data-msb="candidates-line"]')?.textContent, 'Plan is offered to bea')
+      .toContain("This browser has 1 project that isn't in your account."));
+    expect(inAccount('bea'), 'a second person’s account stays empty: Plan is offered, not written')
+      .toEqual({ projects: [], pool: null, rates: null });
   });
 });
 

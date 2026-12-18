@@ -13,7 +13,7 @@ import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-const REWRITE_IN_PLACE_MAX = 25; // W7 (Build-ACCT-MSB7): the ten sign-in/sign-out declarations rewritten (8 markers); the upload ones wait for the move
+const REWRITE_IN_PLACE_MAX = 19; // M7a (Build-ACCT-MSB11): [F], [K2], [K8] ×2, [Z1], [K7] ×2, [K6] ×2 rewritten onto the move (6 markers)
 const MARKER = /^\s*\/\/ REWRITE-IN-PLACE \(v0\.50\.0/;
 
 function walk(dir: string, out: string[]): string[] {
