@@ -14,7 +14,8 @@ import { createFirestoreRepository } from '@/lib/storage/firestoreRepo';
 import { createLocalStorageRepository } from '@/lib/storage/localStorage';
 import { createSentinelRepository } from '@/lib/storage/sentinelRepo';
 import type { Repository } from '@/lib/storage/repository';
-import { sessionStorageKey, useGate, useSession } from '@/features/account/lib/sessionRuntime';
+import { getSessionStore, sessionStorageKey, useGate, useSession } from '@/features/account/lib/sessionRuntime';
+import { CONTINUE_WITHOUT_SIGNING_IN, RESTORE_TIMEOUT_TEXT, TRY_AGAIN } from '@/lib/spert-account';
 
 /**
  * The active repository, DERIVED from the SESSION (v0.50.0, SPEC §1: there is no storage mode).
@@ -116,10 +117,43 @@ function GateLoading() {
 }
 
 /**
+ * The body while a restore with the hint is unsettled (ACCOUNT-CONTRACT §9.1): the frame's loading state, as the gate's.
+ * Past the 8 s bound (the store's `restoreTimedOut`): "Couldn't check your sign-in." with "Try again" (the store arms the
+ * bound again) and "Continue without signing in" (a sign-out by choice that keeps the invite token, §9.1, [E5]). Every
+ * word is the module's.
+ */
+function RestoreBody({ timedOut }: { timedOut: boolean }) {
+  if (!timedOut) return <GateLoading />;
+  return (
+    <div className="space-y-3" data-msb="restore-timeout">
+      <p className="text-sm text-zinc-700 dark:text-zinc-300" role="alert">{RESTORE_TIMEOUT_TEXT}</p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => getSessionStore().tryAgain()}
+          className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+        >
+          {TRY_AGAIN}
+        </button>
+        <button
+          type="button"
+          onClick={() => { void getSessionStore().continueWithoutSigningIn(); }}
+          className="rounded border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+        >
+          {CONTINUE_WITHOUT_SIGNING_IN}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
  * The page body's gate.
  *
  * - **While the switch gate is closed** (§4.6 step 2, §8): the body is "Loading…", and no page is mounted. It opens when
  *   `/` has committed AND the new store's first Projects load has settled (C1); `AppShell` reports the paths (C2).
+ * - **While a restore with the hint is unsettled** (§9.1): the restore body (above), never a page and never this
+ *   browser's items.
  * - **Otherwise** a `RepositoryGate` whose children START AGAIN when the store behind them changes: every page holds
  *   what it read and saves it whole, so a page that starts again holds nothing of the old store (v0.49.3).
  *
@@ -128,7 +162,9 @@ function GateLoading() {
  */
 export function PageGate({ children }: { children: ReactNode }) {
   const { closed } = useGate();
+  const session = useSession();
   if (closed) return <GateLoading />;
+  if (session.status === 'restoring') return <RestoreBody timedOut={session.restoreTimedOut} />;
   return <RepositoryGate><PageOfOneStorage>{children}</PageOfOneStorage></RepositoryGate>;
 }
 

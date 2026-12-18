@@ -115,7 +115,7 @@ describe('the frame on the server, and hydrating', () => {
     expect(mismatches).toEqual([]);
     // And the banner does arrive once migration has run: the gate delays it, it does not lose it.
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-    expect(container.querySelector('[role="status"]')).not.toBeNull();
+    expect(container.querySelector('[data-sf="notices"] [role="status"]'), 'the banner, in the notices slot').not.toBeNull();
   });
 
   it('the server HTML holds the frame (brand, chip, navigation, footer) and an empty main', async () => {
@@ -128,7 +128,9 @@ describe('the frame on the server, and hydrating', () => {
   it('after hydration, a person still restoring sees no page and no invitation while auth resolves; the frame stays', async () => {
     const { container } = await serverThenHydrate(<Shell><p>page</p></Shell>);
     expect(container.querySelector('[data-sf="brand"]')).not.toBeNull();
-    expect(container.querySelector('main')!.textContent).toBe('');
-    expect(container.querySelector('[role="status"]')).toBeNull();
+    // v0.50.0 (item 2): the body is the frame's loading state while a restore is unsettled (ACCOUNT-CONTRACT §9.1).
+    expect(container.querySelector('main')!.textContent).toBe('Loading…');
+    expect(container.querySelector('main')!.textContent, 'no page').not.toContain('page');
+    expect(container.querySelector('[data-sf="notices"] [role="status"]'), 'no invitation').toBeNull();
   });
 });
