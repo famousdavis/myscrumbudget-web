@@ -65,8 +65,10 @@ function theSentinel(): Repository {
  * banner and the Cloud Storage modal, and which is ALSO what provides `RepositoryContext`, so `useRepository()` outside a
  * gate throws. No consumer sees a repository before a restore settles, by construction.
  *
- * The session's server snapshot is its first state, so the server and the first client render agree; every gate sits
- * inside a `MigrationGuard` besides (`shell.hydration.test.tsx`).
+ * The session's server snapshot is the constant `SERVER_SESSION_STATE` (`restoring`, nobody), and the gate's is open;
+ * React uses them for the server render AND the client's hydrating render, so the two agree, and the server never builds
+ * the store (it reads `window`; `serverRender.node.test.tsx`). Every gate sits inside a `MigrationGuard` besides
+ * (`shell.hydration.test.tsx`).
  */
 export function RepositoryProvider({ children }: { children: ReactNode }) {
   const session = useSession();

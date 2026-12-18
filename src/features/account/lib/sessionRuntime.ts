@@ -14,7 +14,7 @@
  * - the endings and the in-place steps are installed by the wiring (`installSessionHandlers`), so this module never
  *   imports React components.
  *
- * React reads it with `useSession()` (`useSyncExternalStore`; the server snapshot is the first state).
+ * React reads it with `useSession()` (`useSyncExternalStore`; the server snapshot is the constant `SERVER_SESSION_STATE`).
  */
 import './bootEntry';
 import { useSyncExternalStore } from 'react';
@@ -31,6 +31,7 @@ import type { Repository } from '@/lib/storage/repository';
 import { createSessionStore, type SessionDeps, type SessionState, type SessionStore, type SessionUser } from './session';
 import { createSwitchGate, type GateState, type SwitchGate } from './switchGate';
 import { navigateHome } from './routerBridge';
+import { currentGeneration } from './generation';
 import { ACCT, TOS_KEY } from './keys';
 
 const INVITE_SESSION_KEY = 'msb:invite-session';
@@ -219,10 +220,13 @@ export function getSwitchGate(): SwitchGate {
 
 const subscribeGate = (l: () => void) => getSwitchGate().subscribe(l);
 const gateSnapshot = (): GateState => getSwitchGate().getState();
+/** The gate's first state (`createSwitchGate` starts open), without building the gate: see `SERVER_SESSION_STATE`. */
+const SERVER_GATE_STATE: GateState = Object.freeze({ closed: false });
+const gateServerSnapshot = (): GateState => SERVER_GATE_STATE;
 
 /** The gate's state, for the body (`PageGate`) and the repository (the sentinel while closed). */
 export function useGate(): GateState {
-  return useSyncExternalStore(subscribeGate, gateSnapshot, gateSnapshot);
+  return useSyncExternalStore(subscribeGate, gateSnapshot, gateServerSnapshot);
 }
 
 // ── The listener key (G37): `stopListeners` at an ending bumps it, and `useCloudSync` re-subscribes on it. ──────────
@@ -245,11 +249,27 @@ export function useListenerKey(): number {
 
 const subscribe = (l: () => void) => getSessionStore().subscribe(l);
 const snapshot = () => getSessionStore().getState();
-let serverState: SessionState | null = null;
-const serverSnapshot = () => {
-  serverState ??= getSessionStore().getState();
-  return serverState;
-};
+
+/**
+ * ⚠️ THE SERVER SNAPSHOT IS A CONSTANT, AND IT MUST NEVER BUILD THE STORE (S1, v0.50.0). Next.js renders client
+ * components on the server, where there is no `window`; the store reads the hint from `window.localStorage` at
+ * creation, so a server snapshot that called `getSessionStore()` stopped `next build` prerendering `/` with
+ * `ReferenceError: window is not defined` (6e7c1de). React also uses this snapshot for the client's hydrating render,
+ * so both sides see the same state and the hydration matches; the store's real state follows straight after.
+ *
+ * `restoring`, with nobody: the server cannot know whether this browser holds a hint, and `restoring` is the state that
+ * shows nothing a restoring person would see flash away (no page, no signed-out content; the body is neutral). A
+ * signed-out person sees it for the hydrating render only. Pinned in node by `serverRender.node.test.tsx`.
+ */
+export const SERVER_SESSION_STATE: SessionState = Object.freeze({
+  status: 'restoring',
+  user: null,
+  generation: currentGeneration(),
+  restoreTimedOut: false,
+  ending: null,
+  nullDuringEnding: false,
+});
+const serverSnapshot = (): SessionState => SERVER_SESSION_STATE;
 
 export function useSession(): SessionState {
   return useSyncExternalStore(subscribe, snapshot, serverSnapshot);
@@ -258,7 +278,6 @@ export function useSession(): SessionState {
 export function resetSessionRuntimeForTests(): void {
   store?.dispose();
   store = null;
-  serverState = null;
   handlers = {};
   lastFirebaseUser = null;
   interactiveNext = false;
