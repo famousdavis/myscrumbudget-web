@@ -81,6 +81,47 @@ export function anyUnsent(): boolean {
 // ── Saves already started ───────────────────────────────────────────────────
 const started = new Set<Promise<unknown>>();
 
+// ── Holdable (the SPEC's §9) ────────────────────────────────────────────────
+/** A project that can be held whole at an ending: the open project page's copy, from memory (M5). */
+export interface HoldableProject {
+  sourceId: string;
+  name: string;
+  shared: boolean;
+  project: unknown;
+}
+interface Holdable {
+  /** The SAME probe the queue registered with `register`, so the snapshot can tell held from unheld work. */
+  isUnsent: () => boolean;
+  hold: () => HoldableProject | null;
+}
+const holdables = new Set<Holdable>();
+
+/** The open project page registers its copy as holdable while it is mounted (§9). */
+export function registerHoldable(h: Holdable): () => void {
+  holdables.add(h);
+  return () => { holdables.delete(h); };
+}
+
+/** §8 step 1: the holdable projects with unsent work, whole, from page memory. */
+export function takeHolds(): HoldableProject[] {
+  const out: HoldableProject[] = [];
+  for (const h of holdables) {
+    if (!h.isUnsent()) continue;
+    const held = h.hold();
+    if (held) out.push(held);
+  }
+  return out;
+}
+
+/** §9: something unsent that cannot be held (settings, the pool, prefs, order, a create, a rename, a delete). */
+export function unholdableUnsent(): boolean {
+  if (started.size > 0) return true;
+  const held = new Set<() => boolean>();
+  for (const h of holdables) if (h.isUnsent() && h.hold()) held.add(h.isUnsent);
+  for (const probe of unsentProbes) if (!held.has(probe) && probe()) return true;
+  return false;
+}
+
 /** Tracks a write already handed to storage, until it settles. */
 export function trackSave<T>(save: Promise<T>): Promise<T> {
   started.add(save);

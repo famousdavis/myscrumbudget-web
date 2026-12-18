@@ -15,6 +15,7 @@ import { describeStorageError, describeWriteError } from '@/lib/storage/localSto
 import { useUnreachableRetry, isFirstLoadUnreachable, type LoadState } from '@/features/account/hooks/useUnreachableRetry';
 import { isLeaving } from '@/lib/firebase/leftProjects';
 import { sameProjectContent } from '@/lib/storage/sameContent';
+import { registerHoldable } from '@/lib/storage/pendingSaveRegistry';
 
 function pushBounded(stack: Project[], snapshot: Project): Project[] {
   const next = [...stack, snapshot];
@@ -153,7 +154,7 @@ export function useProject(id: string) {
     (p: Project, base: Project | null) => repository.saveProjectIfUnchanged(p, base),
     [repository],
   );
-  const { save: persistProject, flush, isPending, supersedeFailed } = useDebouncedSave<Project>(persistProjectFn, id, {
+  const { save: persistProject, flush, isPending, isUnsent, supersedeFailed } = useDebouncedSave<Project>(persistProjectFn, id, {
     current: () => projectRef.current,
     baseAtEdit: () => baseRef.current,
     guardedSave,
@@ -231,6 +232,18 @@ export function useProject(id: string) {
   useEffect(() => {
     reloadRef.current = reload;
   }, [reload]);
+
+  // The SPEC's §9: while this page is open, its copy is holdable at an ending, whole, from memory (M5). `isUnsent` is the
+  // queue's own probe, so the ending's snapshot tells this held work apart from unholdable work.
+  useEffect(() => registerHoldable({
+    isUnsent,
+    hold: () => {
+      const p = projectRef.current;
+      if (!p) return null;
+      // Only the owner's read carries `_isOwner`; any other reader holds a project someone shared with them.
+      return { sourceId: p.id, name: p.name, shared: (p as { _isOwner?: boolean })._isOwner !== true, project: p };
+    },
+  }), [isUnsent]);
 
   // v0.49.2 rule 1: nothing this hook started runs on after it unmounts.
   useEffect(() => {
