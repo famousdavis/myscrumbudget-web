@@ -12,6 +12,7 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:emulator": "vitest run --config vitest.emulator.config.ts",
     "typecheck": "tsc --noEmit",
     "cc": "node scripts/measure-complexity.mjs",
     "shipgate": "node scripts/shipgate.mjs",

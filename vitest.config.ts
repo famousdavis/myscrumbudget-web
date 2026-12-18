@@ -22,7 +22,8 @@ export default defineConfig({
     // them made `npm test` report 238 files / 3728 tests with 8 failures that were
     // surviving mutants, not real regressions. Same failure shape as the worktrees
     // above: the suite silently triples and starts reporting another run's results.
-    exclude: ['**/node_modules/**', '**/dist/**', '**/.claude/**', '**/.stryker-tmp/**'],
+    // `*.emu.test.*` run against the Firestore emulator only (vitest.emulator.config.ts, `npm run test:emulator`).
+    exclude: ['**/node_modules/**', '**/dist/**', '**/.claude/**', '**/.stryker-tmp/**', '**/*.emu.test.*'],
     // Run @vercel/analytics through Vite rather than Node, so vi.mock('next/navigation.js') reaches the SDK's own
     // useRoute(). Without it the SDK reads the real next/navigation, sees no router and queues no page view, and
     // SiteAnalytics.mount.test.tsx could not show what the SDK would send if our redacted route were removed.
