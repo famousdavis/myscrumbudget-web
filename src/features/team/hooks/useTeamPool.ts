@@ -15,10 +15,21 @@ import { addToastGlobal } from '@/components/Toast';
 import { describeStorageError, describeWriteError } from '@/lib/storage/localStorage';
 import { samePoolContent } from '@/lib/storage/sameContent';
 
+/** How often a pool that has never been read is read again (§6.2; the SPEC's B1). */
+export const POOL_RETRY_MS = 15_000;
+
+/** `loading` until the first read settles; `unreachable` while no read has ever applied; `loaded` after. */
+export type TeamPoolLoadState = 'loading' | 'unreachable' | 'loaded';
+
 export function useTeamPool() {
   const { repository } = useRepository();
+  // v0.50.0 (the SPEC's §6.1, LIVE-01; William: "Fold into v0.50.0"): `pool` is for display and is [] until a read has
+  // applied; `poolRef.current` is null until then, and every edit is refused while it is null (as `useSettings` does),
+  // because every edit writes the WHOLE pool, and an edit built on [] replaced the account's pool at 218482c.
   const [pool, setPool] = useState<PoolMember[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadState, setLoadState] = useState<TeamPoolLoadState>('loading');
+  const failToastShownRef = useRef(false);
 
   // ── v0.49.2: a reload from the account never overwrites an unsent edit ──
   // The team pool lives in the settings document, and the settings listener
@@ -37,7 +48,7 @@ export function useTeamPool() {
   // computed from it and saved OUTSIDE any `setState` updater, as in
   // `useProject`, so whether an edit is unsent never depends on when React
   // runs an updater.
-  const poolRef = useRef<PoolMember[]>([]);
+  const poolRef = useRef<PoolMember[] | null>(null);
   // Fix round 2 (M-10, M-11): the copies handed to a save that has not
   // settled, and the read order. See `useProject`.
   const inFlightRef = useRef(0);
@@ -96,6 +107,30 @@ export function useTeamPool() {
     return false;
   }, []);
 
+  /** A read failed: the pool keeps what loaded; one that never loaded is unreachable (§6.2). */
+  const readFailed = useCallback((err: unknown) => {
+    const code = (err as { code?: string })?.code;
+    // A failed read never empties a pool that has loaded; one that never loaded stays unreachable until a retry applies.
+    if (poolRef.current === null) setLoadState('unreachable');
+    // One toast per run of failures, not one per automatic retry.
+    if (code !== 'permission-denied' && !failToastShownRef.current) {
+      failToastShownRef.current = true;
+      // v0.31.0 (I2): see useSettings.reload for rationale. Silent on
+      // permission-denied to avoid double-toasting with useSettings,
+      // since both react to the same settings-listener bus emit.
+      //
+      // ⚠️ CHECKED 2026-09-14 (v0.41.0) AND UNAFFECTED: the guard above
+      // returns before any describe* helper, so the write path's new
+      // permission-aware message (`describeWriteError`, in `persistFn`) cannot
+      // un-silence this. `deletePoolMember`'s read failure also stays on `describeStorageError` — it
+      // returns a `reason` and never toasts, so it is neither path.
+      addToastGlobal(
+        describeStorageError(err, 'Failed to load team pool. Please check your connection.'),
+        'error',
+      );
+    }
+  }, []);
+
   const reload = useCallback(async () => {
     const seq = ++readSeqRef.current;
     const saveVersion = saveVersionRef.current;
@@ -116,32 +151,28 @@ export function useTeamPool() {
       appliedSeqRef.current = seq;
       poolRef.current = p;
       setPool(p);
+      setLoadState('loaded');
+      failToastShownRef.current = false;
     } catch (err) {
       if (!mountedRef.current) return; // v0.49.2 rule 1
-      const code = (err as { code?: string })?.code;
-      if (code !== 'permission-denied') {
-        // v0.31.0 (I2): see useSettings.reload for rationale. Silent on
-        // permission-denied to avoid double-toasting with useSettings,
-        // since both react to the same settings-listener bus emit.
-        //
-        // ⚠️ CHECKED 2026-09-14 (v0.41.0) AND UNAFFECTED: the guard above
-        // returns before any describe* helper, so the write path's new
-        // permission-aware message (`describeWriteError`, in `persistFn`) cannot
-        // un-silence this. `deletePoolMember`'s read failure also stays on `describeStorageError` — it
-        // returns a `reason` and never toasts, so it is neither path.
-        addToastGlobal(
-          describeStorageError(err, 'Failed to load team pool. Please check your connection.'),
-          'error',
-        );
-      }
+      readFailed(err);
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, [repository, hasUnsentEdit, isOwnCopy, supersedeFailed]);
+  }, [repository, hasUnsentEdit, isOwnCopy, supersedeFailed, readFailed]);
 
   useEffect(() => {
     reloadRef.current = reload;
   }, [reload]);
+
+  // §6.2: while no read has applied, read again every POOL_RETRY_MS and when the browser comes back online.
+  useEffect(() => {
+    if (loadState !== 'unreachable') return;
+    const retry = () => { void reloadRef.current(); };
+    const timer = setInterval(retry, POOL_RETRY_MS);
+    window.addEventListener('online', retry);
+    return () => { clearInterval(timer); window.removeEventListener('online', retry); };
+  }, [loadState]);
 
   // v0.49.2 rule 1: nothing this hook started runs on after it unmounts.
   useEffect(() => {
@@ -164,9 +195,11 @@ export function useTeamPool() {
 
 
   const addPoolMember = useCallback(
-    (name: string, role: string) => {
+    (name: string, role: string): PoolMember | null => {
+      const current = poolRef.current;
+      if (current === null) return null; // not loaded: refused (LIVE-01)
       const member: PoolMember = { id: generateId(), name, role };
-      commit([...poolRef.current, member]);
+      commit([...current, member]);
       ensureOriginRef();
       appendToChangeLog({ op: 'add', entity: 'pool-member', id: member.id });
       return member;
@@ -176,7 +209,9 @@ export function useTeamPool() {
 
   const updatePoolMember = useCallback(
     (id: string, updates: Partial<Omit<PoolMember, 'id'>>) => {
-      commit(poolRef.current.map((m) =>
+      const current = poolRef.current;
+      if (current === null) return; // not loaded: refused
+      commit(current.map((m) =>
         m.id === id ? { ...m, ...updates } : m,
       ));
     },
@@ -185,7 +220,9 @@ export function useTeamPool() {
 
   const archivePoolMember = useCallback(
     (id: string) => {
-      commit(poolRef.current.map((m) =>
+      const current = poolRef.current;
+      if (current === null) return; // not loaded: refused
+      commit(current.map((m) =>
         m.id === id ? { ...m, archived: true } : m,
       ));
       ensureOriginRef();
@@ -196,7 +233,9 @@ export function useTeamPool() {
 
   const unarchivePoolMember = useCallback(
     (id: string) => {
-      commit(poolRef.current.map((m) => {
+      const current = poolRef.current;
+      if (current === null) return; // not loaded: refused
+      commit(current.map((m) => {
         if (m.id !== id) return m;
         // Strip the archived field rather than setting false — keeps round-trip
         // exports clean (no `archived: false` noise).
@@ -255,7 +294,9 @@ export function useTeamPool() {
           canArchive: true,
         };
       }
-      commit(poolRef.current.filter((m) => m.id !== id));
+      const current = poolRef.current;
+      if (current === null) return { ok: false, canArchive: false }; // not loaded: refused
+      commit(current.filter((m) => m.id !== id));
       appendToChangeLog({ op: 'delete', entity: 'pool-member', id });
       return { ok: true };
     },
@@ -265,6 +306,9 @@ export function useTeamPool() {
   return {
     pool,
     loading,
+    /** `loaded` once a read has applied; edits are refused until then (LIVE-01). */
+    loadState,
+    retryLoad: reload,
     addPoolMember,
     updatePoolMember,
     archivePoolMember,

@@ -127,7 +127,7 @@ function ProjectDetail({ id }: { id: string }) {
   }, [project]);
   const { deleteProject } = useProjects();
   const { settings } = useSettings();
-  const { pool, addPoolMember, unarchivePoolMember } = useTeamPool();
+  const { pool, loadState: poolLoadState, addPoolMember, unarchivePoolMember } = useTeamPool();
   const { members, addAssignment, removeAssignment, reorderAssignments, sortAssignments } = useTeam({
     project,
     updateProject,
@@ -433,7 +433,9 @@ function ProjectDetail({ id }: { id: string }) {
             decided, and it costs nothing to defer: no snapshot exists in this
             release, so the site is inert either way. OPEN QUESTION for v0.40.0,
             when a writer exists. */}
-        {activeReforecast && settings && (
+        {/* v0.50.0 (LIVE-01): the Excel import writes the team pool, so it is not rendered until the account's pool
+            has loaded; an import built on the empty display pool replaced the account's pool at 218482c. */}
+        {activeReforecast && settings && poolLoadState === 'loaded' && (
           <ResourcePlanExcelPanel
             project={project}
             activeReforecast={activeReforecast}
