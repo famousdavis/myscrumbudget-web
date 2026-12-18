@@ -43,7 +43,10 @@ function sessionLive(uid: string): boolean {
  * itself is not cancelled: a create already sent may still land, which the record pass resolves (§7.4, B23).
  */
 export function raceSession<T>(uid: string, p: Promise<T>, ms: number = MOVE_WAIT_MS): Promise<T> {
-  if (!sessionLive(uid)) return Promise.reject(new SessionEndedError());
+  if (!sessionLive(uid)) {
+    p.catch(() => undefined); // observed, so a late rejection of `p` is never unhandled
+    return Promise.reject(new SessionEndedError());
+  }
   return new Promise<T>((resolve, reject) => {
     let done = false;
     const finish = (f: () => void) => { if (done) return; done = true; clearTimeout(timer); unsubscribe(); f(); };

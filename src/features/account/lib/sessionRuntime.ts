@@ -34,6 +34,8 @@ import { navigateHome } from './routerBridge';
 import { currentGeneration } from './generation';
 import { ACCT, TOS_KEY, uploadKey } from './keys';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
+import { decideOffer, forgetTouched, requestOffer, takeTouched } from './offer';
+import { readHolds } from './holds';
 
 /** The invite token's sessionStorage key (`useInvitationLanding`'s; `endings.page.test` pins that they agree). */
 export const INVITE_SESSION_KEY = 'msb:invite-session';
@@ -107,6 +109,36 @@ function afterSettle(user: SessionUser, info: { interactive: boolean }): void {
   void writeMyscrumbudgetProfile(fu);
   if (info.interactive || tosPendingNames(user.uid)) void writeAcceptanceRecord(fu);
   runRecordPass(user.uid);
+  runOfferDecision(user.uid, info.interactive);
+}
+
+/**
+ * The boot's old mode and hint, captured when the store is made: `session.ts` consumes `oldMode` at the first
+ * signed-in settle (R5) BEFORE `afterSettle` runs, so D10 reads this copy. It is consumed the same way: at the first
+ * signed-in settle, unless an invite token is present.
+ */
+let bootOffer: { oldMode: string | null; hint: boolean } | null = null;
+
+/** §7.6 / contract §7.2: whether the move's offer opens by itself at this settle. */
+function runOfferDecision(uid: string, interactive: boolean): void {
+  const s = storage();
+  const touched = takeTouched();
+  let inviteToken = false;
+  try { inviteToken = sessionStorage.getItem(INVITE_SESSION_KEY) !== null; } catch { /* none */ }
+  const oldMode = bootOffer?.oldMode ?? null;
+  const restoreWithHint = !interactive && (bootOffer?.hint ?? false);
+  if (!inviteToken) bootOffer = null;
+  if (inviteToken) return;
+  const mayD10 = oldMode === 'local-signed-in' && restoreWithHint;
+  const mayInteractive = interactive && (touched.size > 0 || readHolds(s, uid).length > 0);
+  if (!mayD10 && !mayInteractive) return; // nothing could open: read nothing
+  void import('./move')
+    .then(({ loadCandidates }) => loadCandidates(uid, createFirestoreRepository(uid), s))
+    .then((candidates) => {
+      const reason = decideOffer(candidates, { interactive, oldMode, restoreWithHint, inviteToken, touched });
+      if (reason && isCurrentSessionUid(uid)) requestOffer(uid, reason);
+    })
+    .catch((e: unknown) => { console.warn('[move] offer not decided:', (e as { name?: string })?.name ?? 'unknown'); });
 }
 
 /**
@@ -137,6 +169,10 @@ async function readAcceptance(uid: string): Promise<string | null> {
 
 export function getSessionStore(): SessionStore {
   if (store) return store;
+  try {
+    const s0 = storage();
+    bootOffer = { oldMode: s0.getItem(ACCT.oldMode), hint: s0.getItem(ACCT.hint) === '1' };
+  } catch { bootOffer = null; }
   store = createSessionStore({
     storage: storage(),
     firebaseConfigured: isFirebaseAvailable,
@@ -154,6 +190,13 @@ export function getSessionStore(): SessionStore {
     signOut: () => handlers.signOut?.() ?? Promise.resolve(),
     authStateReady: () => handlers.authStateReady?.() ?? Promise.resolve(),
     currentUser: () => handlers.currentUser?.() ?? null,
+  });
+  // §7.2: the page forgets its touched projects at every sign-out (and at every signed-in settle, `takeTouched`).
+  let wasSignedIn = false;
+  store.subscribe(() => {
+    const signedIn = store!.getState().status === 'signedIn';
+    if (wasSignedIn && !signedIn) forgetTouched();
+    wasSignedIn = signedIn;
   });
   return store;
 }

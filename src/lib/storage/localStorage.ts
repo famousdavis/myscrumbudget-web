@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license text.
 
 import { MoveNotAvailableError, type LocalRepository } from './repository';
+import { noteTouched } from '@/features/account/lib/offer';
 import type { Settings, Project, AppState, ProjectPrefPatch } from '@/types/domain';
 import { STORAGE_KEYS } from '@/types/storage';
 import { sameProjectContent } from './sameContent';
@@ -522,6 +523,7 @@ export function createLocalStorageRepository(): LocalRepository {
     },
 
     async saveProject(project) {
+      noteTouched(project.id); // §7.2: created or edited on this page while signed out
       const { entries, residue } = readEntries(STORAGE_KEYS.projects, isValidProjectEntry);
       const index = entries.findIndex((p) => p.id === project.id);
       if (index >= 0) {
@@ -533,6 +535,7 @@ export function createLocalStorageRepository(): LocalRepository {
     },
 
     async createProject(project) {
+      noteTouched(project.id); // §7.2: created or edited on this page while signed out
       // localStorage has no ownership concept — delegate to saveProject
       await repo.saveProject(project);
     },

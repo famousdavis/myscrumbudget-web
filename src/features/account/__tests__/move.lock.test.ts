@@ -130,6 +130,14 @@ describe('raceSession: every network wait races the session\'s end and 30 s', ()
     await expect(raceSession('bea', Promise.resolve(1))).rejects.toBeInstanceOf(SessionEndedError);
   });
 
+  // Found at M5 (the offer's read at a settle): refused at once, the wait's OWN rejection was never observed, and vitest
+  // reported it as an unhandled rejection. A run with such a rejection fails (vitest exits 1), which is this test's guard.
+  it('a refusal at once still observes the wait\'s own rejection (no unhandled rejection)', async () => {
+    const late = Promise.reject(Object.assign(new Error('late'), { code: 'unavailable' }));
+    await expect(raceSession('bea', late)).rejects.toBeInstanceOf(SessionEndedError);
+    await new Promise((r) => setTimeout(r, 0));
+  });
+
   it('gives up after 30 s, and not before', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     expect(MOVE_WAIT_MS).toBe(30_000);

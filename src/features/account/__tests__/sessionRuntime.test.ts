@@ -37,6 +37,14 @@ vi.mock('@/lib/firebase/claimPendingInvitations', () => ({
   claimPendingInvitationsAndNotify: vi.fn(() => { H.log.push('claim'); }),
 }));
 vi.mock('@/lib/firebase/accountAttribution', () => ({ fillAccountAttributionIfEmpty: vi.fn(async () => false) }));
+// v0.50.0 item 3 (M5): the offer's candidates are read through `move` (imported on demand); here they are a fixture.
+vi.mock('@/features/account/lib/move', () => ({
+  loadCandidates: vi.fn(async (uid: string) => {
+    H.log.push(`candidates:${uid}`);
+    return { list: [{ key: 'p1', kind: 'browser', name: 'Plan', createdOn: null, mayAlready: false, held: false, shared: false, dismissed: false }], counted: 1 };
+  }),
+  settleRecordPass: vi.fn(async () => 0),
+}));
 
 const V = '10-26-2026';
 const ADA = { uid: 'ada', displayName: 'Ada', email: 'ada@example.com', providerData: [{ providerId: 'google.com' }] } as unknown as User;
@@ -132,3 +140,37 @@ describe('the session runtime (W1)', () => {
     expect(terms).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('D10: the offer opens once by itself after the release (v0.50.0 item 3, M5; SPEC §7.6, contract §7.2 R5)', () => {
+  const BEA = { ...ADA, uid: 'bea', email: 'bea@example.com' } as unknown as User;
+
+  it('a restore with the hint, `local-signed-in` recorded, and a counted candidate: it opens once, then is consumed', async () => {
+    localStorage.setItem('spert_tos_accepted_version', V);
+    localStorage.setItem('msb:acct:oldMode', 'local-signed-in');
+    localStorage.setItem('msb:acct:hint', '1');
+    const rt = await runtime();
+    const offer = await import('../lib/offer');
+    await rt.reportAuth(ADA);
+    await vi.waitFor(() => expect(offer.getOfferRequest()).toEqual({ uid: 'ada', reason: 'd10' }));
+    offer.clearOfferRequest();
+    await rt.reportAuth(BEA);
+    await flush();
+    await flush();
+    expect(rt.getSessionStore().getState(), 'precondition: a second signed-in settle happened').toMatchObject({ status: 'signedIn', user: { uid: 'bea' } });
+    expect(H.log.filter((l) => l.startsWith('candidates:')), 'the second settle reads nothing: D10 was consumed').toEqual(['candidates:ada']);
+    expect(offer.getOfferRequest()).toBeNull();
+  });
+
+  it('`cloud` recorded: it never opens by itself, and reads nothing', async () => {
+    localStorage.setItem('spert_tos_accepted_version', V);
+    localStorage.setItem('msb:acct:oldMode', 'cloud');
+    localStorage.setItem('msb:acct:hint', '1');
+    const rt = await runtime();
+    const offer = await import('../lib/offer');
+    await rt.reportAuth(ADA);
+    await flush();
+    expect(H.log.some((l) => l.startsWith('candidates:'))).toBe(false);
+    expect(offer.getOfferRequest()).toBeNull();
+  });
+});
+

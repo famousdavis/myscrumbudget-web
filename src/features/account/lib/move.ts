@@ -32,9 +32,9 @@ import { getChangeLog, getOriginRef, getWorkspaceId } from '@/lib/storage/finger
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { REASON_FAILED, REASON_UNREACHABLE, REASON_UNREADABLE } from '@/lib/spert-account';
 import { projectFingerprint } from './fingerprint';
-import { isReadableForMove } from './candidates';
+import { buildCandidates, isReadableForMove, type CandidateInput, type Candidates } from './candidates';
 import { readHolds, readUploadRecord, removeHold, removeUploadRecord, writeUploadRecord, type UploadRecord } from './holds';
-import { ACCT, uploadKey } from './keys';
+import { ACCT, ACCT_PREFIX, WORKSPACE_KEY, dismissedKey, uploadKey } from './keys';
 import { raceSession, withAccountLock, SessionEndedError, WaitTimeoutError } from './locks';
 
 /** A ticked item: a project of this browser, or a hold for this account (moved as a new item, D12). */
@@ -452,4 +452,53 @@ async function completePending(s: Storage, deps: CloseDeps, r: Recorded): Promis
     return false;
   }
   return (await answerFor(deps.uid, deps.repository, r.record.accountId)) === 'exists';
+}
+
+// ── The candidates, read for this account (§7.6) ───────────────────────────────────────────────────────────────────
+
+/** Every upload record in this browser, of every account (the exclusions apply a `pending` of ANY account, K4). */
+function allRecords(s: Storage): CandidateInput['records'] {
+  const out: CandidateInput['records'] = [];
+  for (let i = 0; i < s.length; i++) {
+    const k = s.key(i) ?? '';
+    if (!k.startsWith(ACCT_PREFIX.upload)) continue;
+    const rest = k.slice(ACCT_PREFIX.upload.length);
+    const cut = rest.indexOf(':');
+    if (cut <= 0) continue;
+    const uid = rest.slice(0, cut);
+    const key = rest.slice(cut + 1);
+    const r = readUploadRecord(s, uid, key);
+    if (r) out.push({ uid, key, state: r.state, fp: r.fp });
+  }
+  return out;
+}
+
+export function readDismissed(s: Storage, uid: string): Set<string> {
+  const v = readJson<unknown>(s, dismissedKey(uid), []);
+  return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+}
+
+/** "Don't show again for these": per account; they stay in "Review…" (contract §7.2). */
+export function dismissCandidates(s: Storage, uid: string, keys: string[]): void {
+  const next = new Set([...readDismissed(s, uid), ...keys]);
+  try { s.setItem(dismissedKey(uid), JSON.stringify([...next])); } catch { /* quota: the line stays */ }
+}
+
+/**
+ * This account's candidates, against the account's rows read from the server. A hold recognised as landed (c) has its
+ * key removed here (B15). The workspace id is read, never created.
+ */
+export async function loadCandidates(uid: string, repository: Repository, s: Storage = localStorage): Promise<Candidates> {
+  const rows = await raceSession(uid, repository.readMoveRows());
+  const { candidates, landedHolds } = buildCandidates({
+    uid,
+    browserProjects: readBrowserProjects(s),
+    holds: readHolds(s, uid),
+    records: allRecords(s),
+    rows,
+    me: { originRef: getOriginRef() || null, workspaceId: s.getItem(WORKSPACE_KEY) },
+    dismissed: readDismissed(s, uid),
+  });
+  for (const heldId of landedHolds) removeHold(s, uid, heldId);
+  return candidates;
 }
