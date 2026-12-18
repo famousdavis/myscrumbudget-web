@@ -149,9 +149,31 @@ describe('Close (§7.5)', () => {
     seedBrowser([p1]);
     const m = moved(p1, 'acc-1');
     localStorage.setItem('msb:projects', raw);
+    const record = readUploadRecord(localStorage, 'ada', 'p1');
+    expect(record, 'precondition: the record').toMatchObject({ accountId: 'acc-1', state: 'moved' });
     expect(await closeMove([m], deps())).toBe(0);
     expect(localStorage.getItem('msb:projects')).toBe(raw);
     expect(localStorage.getItem(ACCT.movedLine)).toBeNull();
+    expect(readUploadRecord(localStorage, 'ada', 'p1'), 'N6: the record of a copy never compared stays').toEqual(record);
+  });
+
+  it('Close on an unreadable project list: a moved hold is still decided on its own fingerprint; the project\'s record stays', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    expect(writeHolds(localStorage, 'ada', [{ sourceId: 's1', name: 'Held', project: project('s1', 'Held'), shared: false }]), 'nothing refused').toEqual([]);
+    const held = readHolds(localStorage, 'ada')[0];
+    const key = `hold:${held.heldId}`;
+    const fp = projectFingerprint(held.project as object);
+    const mp = moved(p1, 'acc-1');
+    writeUploadRecord(localStorage, 'ada', key, { accountId: 'acc-h', at: 'x', fp, state: 'moved', name: 'Held' });
+    inAccount('acc-h');
+    localStorage.setItem('msb:projects', '{not json');
+    const record = readUploadRecord(localStorage, 'ada', 'p1');
+    expect(await closeMove([mp, { key, accountId: 'acc-h', name: 'Held', fp }], deps())).toBe(1);
+    expect(readHolds(localStorage, 'ada'), 'the hold went on its fingerprint match').toEqual([]);
+    expect(readUploadRecord(localStorage, 'ada', key), 'and its record with it').toBeNull();
+    expect(readUploadRecord(localStorage, 'ada', 'p1'), 'N6: the project\'s record stays').toEqual(record);
+    expect(localStorage.getItem('msb:projects')).toBe('{not json');
   });
 
   it('a project another tab writes during Close\'s server read stays', async () => {
@@ -303,6 +325,25 @@ describe('the settle\'s record pass (§7.5)', () => {
     expect(readUploadRecord(localStorage, 'ada', 'p1')).toBeNull();
     expect(readUploadRecord(localStorage, 'ada', 'p2')?.state).toBe('kept');
     expect(browserIds()).toEqual(['p2']);
+  });
+
+  it.each(['{not json', '{"p1":{}}'])('the settle on an unreadable project list changes nothing, records included (%s)', async (raw) => {
+    const [p1, p2, p3] = [project('p1', 'Moved'), project('p2', 'Pending'), project('p3', 'Kept')];
+    seedBrowser([p1, p2, p3]);
+    moved(p1, 'acc-1');
+    moved(p2, 'acc-2', { state: 'pending' });
+    moved(p3, 'acc-3', { state: 'kept' });
+    localStorage.setItem('msb:projects', raw);
+    const records = ['p1', 'p2', 'p3'].map((k) => readUploadRecord(localStorage, 'ada', k));
+    const before = keptSnapshot();
+    fire().set('myscrumbudget_settings/ada', { laborRates: [], teamPool: [], projectPrefs: { 'acc-2': { color: 'teal' } }, projectOrder: ['acc-2'] });
+    const accountBefore = structuredClone(fire().get('myscrumbudget_settings/ada'));
+    expect(await settleRecordPass(deps())).toBe(0);
+    expect(fire().get('myscrumbudget_settings/ada'), 'no prefs entry written from a copy never read').toEqual(accountBefore);
+    expect(localStorage.getItem('msb:projects')).toBe(raw);
+    expect(localStorage.getItem(ACCT.movedLine)).toBeNull();
+    expect(keptSnapshot()).toEqual(before);
+    expect(['p1', 'p2', 'p3'].map((k) => readUploadRecord(localStorage, 'ada', k)), 'N6: every record stays').toEqual(records);
   });
 
   it('another account\'s records are not touched', async () => {

@@ -6,9 +6,11 @@
  * The move: one run, under the account's Web Lock (the SPEC's §7.4; ACCOUNT-CONTRACT §7.1, §7.3, §7.4).
  *
  * 0. Wait for this tab's saves; read the account's settings from the server.
- * 1. Each ticked item is read again with its record, and skipped if it has a `pending` or `moved` record for this
- *    account, an unchanged `kept` one, or is gone. Its record is written `pending` and read back BEFORE the first
- *    account write (§7.1): a page that dies from here on leaves a record the settle resolves (§7.5).
+ * 1. Each ticked item is read again with its record, and skipped if it has a `moved` record for this account, an
+ *    unchanged `kept` one, or is gone. An item with a `pending` record of this account is NOT skipped: it is retried
+ *    against its recorded id (step 2; SPEC §7.4 step 2, probe C), so a page that died mid-move is finished, never
+ *    created twice. Its record is written `pending` (a new item's under a new id) and read back BEFORE the first account
+ *    write (§7.1): a page that dies from here on leaves a record the settle resolves (§7.5).
  * 2. A retried `pending` record asks the server whether its recorded id exists: exists → never created again;
  *    `absent` → created, but first, if THIS page issued a create for it that has not settled, that create is awaited
  *    for up to 10 s (B5: a refused read of a document whose create is still on its way is not "absent"); any other
@@ -313,7 +315,9 @@ interface Recorded { key: string; record: UploadRecord }
  * ⚠️ ONE SYNCHRONOUS BLOCK (§7.5): read this browser's list, remove each copy whose content still matches its record's
  * fingerprint, write the list back, and drop those records. Nothing awaits between the read and the write, so a project
  * another tab writes meanwhile is never lost. A copy that no longer matches stays, and its record is dropped: it is a
- * candidate again (R1, I6). An unreadable list is left as it is. Returns how many copies went.
+ * candidate again (R1, I6). An unreadable list is left as it is, and so are the records of the projects it would have
+ * held: their copies were never compared (N6). A hold's record is still decided on its own fingerprint. Returns how many
+ * copies went.
  */
 function removeMatchingCopies(s: Storage, uid: string, found: Recorded[], now: Date): number {
   let removed = 0;
@@ -334,6 +338,9 @@ function removeMatchingCopies(s: Storage, uid: string, found: Recorded[], now: D
       const heldId = f.key.slice('hold:'.length);
       const hold = readHolds(s, uid).find((x) => x.heldId === heldId);
       if (hold && projectFingerprint(hold.project as object) === f.record.fp) { removeHold(s, uid, heldId); removed += 1; }
+    } else if (list === null) {
+      // N6: this browser's list could not be read, so its copy was never compared. The record stays, for a later pass.
+      continue;
     }
     removeUploadRecord(s, uid, f.key);
   }
@@ -407,10 +414,12 @@ function recordsOf(s: Storage, uid: string): Recorded[] {
   return out;
 }
 
-/** Whether the item a record names is still in this browser. */
+/** Whether the item a record names may still be in this browser: an unreadable list counts as "it may" (N6). */
 function copyExists(s: Storage, uid: string, key: string): boolean {
   if (key.startsWith('hold:')) return readHolds(s, uid).some((h) => h.heldId === key.slice('hold:'.length));
-  return (readBrowserProjects(s) ?? []).some((p) => !!p && typeof p === 'object' && (p as { id?: unknown }).id === key);
+  const list = readBrowserProjects(s);
+  if (list === null) return true;
+  return list.some((p) => !!p && typeof p === 'object' && (p as { id?: unknown }).id === key);
 }
 
 /**
@@ -441,6 +450,9 @@ export function settleRecordPass(deps: CloseDeps): Promise<number> {
 
 /** A `pending` record whose project exists: its prefs entry again, then confirmed from the server (§7.5). */
 async function completePending(s: Storage, deps: CloseDeps, r: Recorded): Promise<boolean> {
+  // N6: with this browser's list unreadable, the copy's colour and archive cannot be read, and writing the entry from
+  // nothing would clear what step 5 may already have written. The record stays `pending`, for a later pass.
+  if (!r.key.startsWith('hold:') && readBrowserProjects(s) === null) return false;
   const found = readItem(s, deps.uid, r.key.startsWith('hold:')
     ? { kind: 'hold', heldId: r.key.slice('hold:'.length), name: r.record.name }
     : { kind: 'browser', browserId: r.key, name: r.record.name });
