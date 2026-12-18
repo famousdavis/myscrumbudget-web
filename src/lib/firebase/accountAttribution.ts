@@ -7,7 +7,7 @@
  * by mask only (the document has no field allowlist; no rules change). The settings writers' masks never name it, so a
  * settings save never removes it.
  */
-import { doc, runTransaction } from 'firebase/firestore';
+import { doc, getDoc, runTransaction, setDoc } from 'firebase/firestore';
 import { db } from './config';
 import { SETTINGS_COL } from './collections';
 import { parseAttribution, type Attribution } from '@/features/account/lib/boot';
@@ -32,5 +32,20 @@ export async function fillAccountAttributionIfEmpty(uid: string, value: Attribut
       mergeFields: [ACCOUNT_ATTRIBUTION_FIELD],
     });
     return true;
+  });
+}
+
+/** Settings, signed in (§11.2): the account's value, or null when it has none. Rejects when the read fails. */
+export async function readAccountAttribution(uid: string): Promise<Attribution | null> {
+  if (!db) return null;
+  const snap = await getDoc(doc(db, SETTINGS_COL, uid));
+  return snap.exists() ? attributionFromField(snap.data()?.[ACCOUNT_ATTRIBUTION_FIELD]) : null;
+}
+
+/** Settings, signed in (§11.2): writes the account's value by mask, so no other settings field is touched. */
+export async function writeAccountAttribution(uid: string, value: Attribution): Promise<void> {
+  if (!db) return;
+  await setDoc(doc(db, SETTINGS_COL, uid), { [ACCOUNT_ATTRIBUTION_FIELD]: { name: value.name, id: value.id } }, {
+    mergeFields: [ACCOUNT_ATTRIBUTION_FIELD],
   });
 }

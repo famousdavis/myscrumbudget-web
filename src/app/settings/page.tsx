@@ -20,7 +20,6 @@ import { HolidayTable } from '@/features/settings/components/HolidayTable';
 import { ThresholdSettings } from '@/features/settings/components/ThresholdSettings';
 import { DataPortability } from '@/features/settings/components/DataPortability';
 import { ExportAttribution } from '@/features/settings/components/ExportAttribution';
-import { CloudStorageSection } from '@/features/settings/components/CloudStorageSection';
 import { LocalStorageWarningToggle } from '@/features/settings/components/LocalStorageWarningToggle';
 import { Skeleton } from '@/components/Skeleton';
 import { HeadingRow } from '@/components/HeadingRow';
@@ -240,8 +239,6 @@ export default function SettingsPage() {
           </h3>
           <LocalStorageWarningToggle />
         </div>
-        <hr className="border-zinc-200 dark:border-zinc-800" />
-        <CloudStorageSection />
         <hr className="border-zinc-200 dark:border-zinc-800" />
         <ExportAttribution />
         <hr className="border-zinc-200 dark:border-zinc-800" />

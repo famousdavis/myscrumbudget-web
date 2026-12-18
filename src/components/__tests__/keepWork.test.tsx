@@ -159,10 +159,7 @@ async function open(user: SessionUser | null, view: 'window' | 'settings' = 'win
       </RepositoryProvider></AuthProvider>,
     );
   });
-  if (view === 'settings') {
-    await waitFor(() => screen.getByRole('button', { name: /^Cloud Storage/ }));
-    await live(() => { fireEvent.click(screen.getByRole('button', { name: /^Cloud Storage/ })); });
-  }
+  if (view === 'settings') await ready('settings'); // v0.50.0 (item 2): Settings has no Cloud Storage section (§11.2)
 }
 
 type Page = 'settings' | 'team' | 'projects' | `project:${string}`;
@@ -473,15 +470,15 @@ describe('signing out keeps this browser’s work (R1)', () => {
     expect(inBrowser().projects).toEqual(['From the other tab', 'One']);
   });
 
-  // v0.50.0 (W7, REWRITE-MAP table 2): the box keeps the focus up to the click, so what commits it is the steps' own
-  // blur: §4.6 step 0 at a sign-in (then this browser's flush), §8 step 0 at a sign-out (then the bounded flush to the
-  // account, §8.1). Either way it is saved where it was typed, and nothing reloads (T9).
+  // v0.50.0 (W7, REWRITE-MAP table 2): the box keeps the focus up to the click. Signed out, what commits it is §4.6
+  // step 0's own blur at the sign-in (then this browser's flush). Signed in, since item 2 Sign out is the Account
+  // dialog's, and opening the dialog moves the focus to its title, which commits the box; §8's bounded flush then sends
+  // it to the account (§8.1). Either way it is saved where it was typed, and nothing reloads (T9).
   it.each(['signed out', 'signed in'] as const)('[K10] %s: a threshold typed just before the session changes is saved where it was typed', async (who) => {
     seedAccount([]);
     await seedBrowser([]);
     const browserBefore = localStorage.getItem('msb:settings');
     await openApp(who === 'signed in' ? ADA : null, 'settings');
-    await press(/^Cloud Storage/);
     await press(/^Dashboard Thresholds/);
     const box = screen.getByLabelText('Amber above (%)');
     await live(() => { box.focus(); fireEvent.change(box, { target: { value: '9' } }); });
@@ -492,7 +489,9 @@ describe('signing out keeps this browser’s work (R1)', () => {
       expect(stored('msb:settings').trafficLightThresholds.amberPercent).toBe(9);
       expect(settingsOf()!.trafficLightThresholds!.amberPercent, 'the account keeps its own').toBe(5);
     } else {
-      await live(() => { fireEvent.click(screen.getByRole('button', { name: 'Sign out' })); });
+      // Item 2: Sign out is the Account dialog's (§5). Opening it moves the focus to its title, which commits the box.
+      await press(/^Signed in as/);
+      await press('Sign out');
       await waitFor(() => expect(h.session).toBeNull());
       expect(settingsOf()!.trafficLightThresholds!.amberPercent).toBe(9);
       expect(localStorage.getItem('msb:settings'), 'this browser’s settings unchanged (I4)').toBe(browserBefore);

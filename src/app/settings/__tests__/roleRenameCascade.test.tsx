@@ -15,11 +15,11 @@
  * the same localStorage and look equivalent, but a spy on one never sees calls on the
  * other — the v0.37.0 scar. The provider mock hands out exactly one.
  *
- * ⚠️ Three modules must be mocked to mount this page, and the second two are the ones
- * that get forgotten: `RepositoryProvider` (the storage seam), `Toast` — BOTH
- * `addToastGlobal` (used by the hooks) AND `useToast` (used by `HolidayTable` and by the
- * page itself) — and `AuthProvider`, because `CloudStorageSection` calls `useAuth` and
- * throws outside a provider.
+ * ⚠️ Two modules must be mocked to mount this page, and the second is the one that gets
+ * forgotten: `RepositoryProvider` (the storage seam) and `Toast` — BOTH `addToastGlobal`
+ * (used by the hooks) AND `useToast` (used by `HolidayTable` and by the page itself).
+ * v0.50.0 (item 2): the `AuthProvider` mock is gone with `CloudStorageSection`, its only
+ * reason (Settings has no account section, ACCOUNT-CONTRACT §11.2); nothing here calls `useAuth`.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -38,9 +38,6 @@ vi.mock('@/components/RepositoryProvider', () => ({ useRepository: () => shared.
 vi.mock('@/components/Toast', () => ({
   addToastGlobal: vi.fn(),
   useToast: () => ({ addToast: (message: string, variant?: string) => { toasts.push({ message, variant }); } }),
-}));
-vi.mock('@/components/AuthProvider', () => ({
-  useAuth: () => ({ user: null, loading: false }),
 }));
 
 import SettingsPage from '../page';
