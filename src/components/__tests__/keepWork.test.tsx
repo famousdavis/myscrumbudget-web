@@ -187,6 +187,9 @@ async function openApp(user: SessionUser | null, page: Page): Promise<void> {
 }
 /** Somebody signs in on the open page. */
 const signIn = (user: SessionUser) => {
+  // v0.50.0: a load that settles signed out removes the stored acceptance (SPEC §3, D22), and a sign-in on the page
+  // shows the Terms dialog first, which stores it again before the popup (§4.6). This helper stands for that sign-in.
+  localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
   h.session = user;
   h.auth.currentUser = user;
   account.state.uid = user.uid;

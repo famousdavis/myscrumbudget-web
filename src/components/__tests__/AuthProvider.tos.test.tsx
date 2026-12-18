@@ -56,6 +56,9 @@ vi.mock('@/lib/firebase/auth', () => ({
 vi.mock('firebase/firestore', () => ({
   doc: (_db: unknown, collection: string, id: string) => ({ path: `${collection}/${id}` }),
   getDoc: h.getDoc,
+  // v0.50.0 (the SPEC's §4.5): the Terms check reads the record FROM THE SERVER; this fake has no cache, so both reads
+  // answer from the same store.
+  getDocFromServer: h.getDoc,
   setDoc: h.setDoc,
   serverTimestamp: () => h.SERVER_TIMESTAMP,
 }));
@@ -74,6 +77,7 @@ vi.mock('@/lib/firebase/claimPendingInvitations', () => ({
 }));
 
 import { AuthProvider, useAuth } from '../AuthProvider';
+import { resetSessionRuntimeForTests } from '@/features/account/lib/sessionRuntime';
 
 const UID = 'uid-ada';
 const ACCEPTANCE_PATH = `users/${UID}`;
@@ -88,9 +92,13 @@ function wrapper({ children }: { children: ReactNode }) {
   return <AuthProvider>{children}</AuthProvider>;
 }
 
-/** Mount the provider and resolve the auth state to `user`. */
-async function resolveAuth(user: User | null) {
+/**
+ * Mount the provider and resolve the auth state to `user`. `interactive`: the report follows this page's own sign-in
+ * popup (v0.50.0, the SPEC's §4.5: only then, or for a pending one, is the acceptance record written).
+ */
+async function resolveAuth(user: User | null, interactive = false) {
   const { result } = renderHook(() => useAuth(), { wrapper });
+  if (interactive) await act(async () => { await result.current.signInWithGoogle(); });
   await act(async () => {
     h.listener?.(user);
   });
@@ -106,6 +114,7 @@ function acceptanceWrites() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetSessionRuntimeForTests();
   localStorage.clear();
   h.store.clear();
   h.listener = null;
@@ -211,7 +220,7 @@ describe('AuthProvider — a session restored without the current acceptance in 
 describe('AuthProvider — the current acceptance is in this browser', () => {
   it('records the acceptance of a first sign-in made through the consent modal', async () => {
     localStorage.setItem(TOS_STORAGE_KEY, TOS_VERSION); // TosConsentModal sets it before the popup
-    const result = await resolveAuth(USER);
+    const result = await resolveAuth(USER, true);
 
     await waitFor(() => expect(acceptanceWrites()).toHaveLength(1));
     expect(acceptanceWrites()[0][1]).toStrictEqual({
@@ -228,7 +237,7 @@ describe('AuthProvider — the current acceptance is in this browser', () => {
   it('updates a record that names the October 5, 2026 editions after the user accepts the new ones', async () => {
     localStorage.setItem(TOS_STORAGE_KEY, TOS_VERSION);
     h.store.set(ACCEPTANCE_PATH, { tosVersion: '10-05-2026', appId: APP_ID });
-    await resolveAuth(USER);
+    await resolveAuth(USER, true);
 
     await waitFor(() => expect(acceptanceWrites()).toHaveLength(1));
     expect(h.store.get(ACCEPTANCE_PATH)).toMatchObject({ tosVersion: TOS_VERSION, appId: APP_ID });

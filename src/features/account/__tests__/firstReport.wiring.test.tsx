@@ -31,6 +31,7 @@ vi.mock('@/lib/firebase/auth', () => ({
 vi.mock('firebase/firestore', () => ({
   doc: (_db: unknown, c: string, id: string) => ({ path: `${c}/${id}` }),
   getDoc: h.getDoc,
+  getDocFromServer: h.getDoc, // v0.50.0 (§4.5): the Terms check reads from the server
   setDoc: h.setDoc,
   serverTimestamp: () => ({}),
   runTransaction: vi.fn(),
