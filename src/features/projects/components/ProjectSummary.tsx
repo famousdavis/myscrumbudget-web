@@ -47,24 +47,30 @@ function InlineEditableField({ label, value, onChange, tooltip, badge }: InlineE
   // v0.49.2 (F2): the draft the field opened with, or last took from the
   // account. Closing a field nobody typed in writes nothing.
   const openedWithRef = useRef<string | null>(null);
+  // The draft as typed, readable from the sync below (which runs on `value` only).
+  const draftRef = useRef(String(value));
+  const editingRef = useRef(false);
 
-  // Sync when prop changes (e.g., reforecast switch), open or not, as before
-  // v0.49.2. The value changes under an open field only when someone else
-  // changed this figure (or the person's own Undo): an unrelated reload no
-  // longer touches the project at all (`useProject`, v0.49.2), so a draft is
-  // never replaced by an unrelated change.
+  // v0.50.0 (the SPEC's §6.3, G1's rule; Choice 8): a store sync never replaces an open draft that differs from the value
+  // the field last took or committed. The field takes the new value as its reference, so Enter still commits the draft
+  // (it now differs from that reference) and a draft equal to it writes nothing. Untouched, or closed, the field shows the
+  // new value as before (a reforecast switch, the person's own Undo). v0.49.1 replaced a typed draft here (R7).
   useEffect(() => {
-    const draft = String(value);
-    openedWithRef.current = draft;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setEditValue(draft);
+    const next = String(value);
+    const typed = editingRef.current && draftRef.current !== openedWithRef.current;
+    openedWithRef.current = next;
+    if (typed) return;
+    draftRef.current = next;
+    setEditValue(next);
   }, [value]);
 
   const save = () => {
+    editingRef.current = false;
     if (editValue === openedWithRef.current) {
       setEditing(false);
       return;
     }
+    openedWithRef.current = editValue; // the value the field committed
     const parsed = parseFloat(editValue);
     const clamped = Math.max(0, Number.isFinite(parsed) ? parsed : 0);
     onChange?.(clamped);
@@ -72,6 +78,8 @@ function InlineEditableField({ label, value, onChange, tooltip, badge }: InlineE
   };
 
   const cancel = () => {
+    editingRef.current = false;
+    draftRef.current = String(value);
     setEditValue(String(value));
     setEditing(false);
   };
@@ -85,6 +93,8 @@ function InlineEditableField({ label, value, onChange, tooltip, badge }: InlineE
     if (!editing) {
       const draft = value ? String(value) : '';
       openedWithRef.current = draft;
+      draftRef.current = draft;
+      editingRef.current = true;
       setEditValue(draft);
       setEditing(true);
     }
@@ -118,7 +128,7 @@ function InlineEditableField({ label, value, onChange, tooltip, badge }: InlineE
           type="number"
           min="0"
           value={editValue}
-          onChange={(e) => setEditValue(e.target.value)}
+          onChange={(e) => { draftRef.current = e.target.value; setEditValue(e.target.value); }}
           onBlur={save}
           onKeyDown={handleKeyDown}
           onFocus={(e) => e.target.select()}
