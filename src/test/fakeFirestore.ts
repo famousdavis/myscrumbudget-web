@@ -152,6 +152,10 @@ export function createFakeFirestore() {
       void state.readTrip().then(() => { if (listening) next({ metadata: { hasPendingWrites: false } }); });
       return () => { listening = false; };
     },
+    // v0.50.0 (§5.2): the server reads. This fake has no cache, so every read is a server read; a read trip that the
+    // test fails stands for an unreachable server (FAKES.md is to check this against firebase 12.12.1).
+    getDocFromServer: async (ref: Ref) => { await state.readTrip(); return read(ref); },
+    getDocsFromServer: async (from: { col: string }) => sdk.getDocs(from),
     runTransaction,
     deleteField: () => DELETE,
     FieldPath: FakeFieldPath,

@@ -4,7 +4,7 @@
 
 import {
   doc, getDoc, setDoc, deleteDoc, deleteField, runTransaction, FieldPath,
-  collection, query, where, getDocs, writeBatch,
+  collection, query, where, getDocs, writeBatch, getDocFromServer, getDocsFromServer,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/config';
 import { PROJECTS_COL, SETTINGS_COL } from '@/lib/firebase/collections';
@@ -609,7 +609,9 @@ export function createFirestoreRepository(uid: string): Repository {
       collection(fdb, PROJECTS_COL),
       where(`members.${uid}`, 'in', ['owner', 'editor', 'viewer']),
     );
-    const snap = await getDocs(q);
+    // v0.50.0 (§5.2, I11/K7): what a person sees is read from the SERVER. `getDocs` can answer from the memory cache
+    // (empty at a cold load, stale after one), so offline it showed an empty or old list as the account's.
+    const snap = await getDocsFromServer(q);
     const rows: ProjectRow[] = [];
     snap.forEach((d) => {
       // ⚠️ ONE DOCUMENT AT A TIME (v0.44.6). Any member can write a project
@@ -743,7 +745,8 @@ export function createFirestoreRepository(uid: string): Repository {
   const impl: Repository = {
     // ── Settings ──
     async getSettings(): Promise<Settings> {
-      const snap = await getDoc(settingsRef);
+      // v0.50.0 (§5.2): from the server, as every read a person sees.
+      const snap = await getDocFromServer(settingsRef);
       if (!snap.exists()) return DEFAULT_SETTINGS;
       const data = snap.data();
       // v0.31.0 (K2): schemaVersion migration integration point.
@@ -780,7 +783,7 @@ export function createFirestoreRepository(uid: string): Repository {
 
     // ── Team Pool (stored in settings doc) ──
     async getTeamPool(): Promise<PoolMember[]> {
-      const snap = await getDoc(settingsRef);
+      const snap = await getDocFromServer(settingsRef);
       if (!snap.exists()) return [];
       return (snap.data().teamPool as PoolMember[]) ?? [];
     },
@@ -828,7 +831,7 @@ export function createFirestoreRepository(uid: string): Repository {
       // and, worse, would let a seed run from them.
       const [rows, settingsSnap] = await Promise.all([
         listProjectRows(),
-        getDoc(settingsRef),
+        getDocFromServer(settingsRef), // v0.50.0 (§5.2)
       ]);
       const prefs = readReaderPrefs(settingsSnap.exists() ? settingsSnap.data() : undefined);
       const withPrefs = rows.map((row) => {
@@ -882,8 +885,9 @@ export function createFirestoreRepository(uid: string): Repository {
       // detail page, Clone and the per-tile export all read through here, and a
       // reader must see one set of values whichever path they arrive by.
       const [snap, settingsSnap] = await Promise.all([
-        getDoc(doc(fdb, PROJECTS_COL, id)),
-        getDoc(settingsRef),
+        // v0.50.0 (§5.2): both from the server.
+        getDocFromServer(doc(fdb, PROJECTS_COL, id)),
+        getDocFromServer(settingsRef),
       ]);
       if (!snap.exists()) return null;
       const data = snap.data();

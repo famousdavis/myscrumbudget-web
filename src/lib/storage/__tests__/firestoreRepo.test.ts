@@ -114,7 +114,8 @@ let beforeTxInvocation: ((invocation: number) => void) | null = null;
 
 vi.mock('@/lib/firebase/config', () => ({ db: {} }));
 
-vi.mock('firebase/firestore', () => ({
+vi.mock('firebase/firestore', () => {
+  const m = {
   doc: (_db: unknown, col: string, id: string) => ({ col, id }),
   getDoc: async (ref: { id: string }) => {
     getDocIds.push(ref.id);
@@ -178,7 +179,10 @@ vi.mock('firebase/firestore', () => ({
   },
   deleteField: () => DELETE_FIELD,
   FieldPath: MockFieldPath,
-}));
+  };
+  // v0.50.0 (§5.2): the repository's seen reads are server reads; this mock has no cache, so they are the same reads.
+  return { ...m, getDocFromServer: m.getDoc, getDocsFromServer: m.getDocs };
+});
 
 const {
   createFirestoreRepository,
