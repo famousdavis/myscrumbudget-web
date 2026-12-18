@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useDebouncedSave, retryDelayMs, RETRY_LIMIT } from '../useDebouncedSave';
 import {
-  anyUnsent, boundedFlush, lostSaves, takeLostAtEnding, cancelAll,
+  anyUnsent, boundedFlush, lostSaves, takeLostAtEnding, cancelAll, flushAll,
 } from '@/lib/storage/pendingSaveRegistry';
 import { advanceGeneration, currentGeneration } from '@/features/account/lib/generation';
 
@@ -161,6 +161,22 @@ describe('B13 (v): a hook stays registered until its queue is empty', () => {
     gate.resolve();
     await settle();
     expect(anyUnsent()).toBe(false);
+  });
+});
+
+describe('B13 (v), registration: a hook that was left can still be flushed', () => {
+  it('after unmount, flushAll() sends a value still in the debounce, behind the save in flight', async () => {
+    const gate = deferred();
+    const calls: string[] = [];
+    const saveFn = vi.fn((v: string) => { calls.push(v); return v === 'a' ? gate.promise : Promise.resolve(); });
+    const { result, unmount } = renderHook(() => useDebouncedSave<string>(saveFn));
+    act(() => { result.current.save('a'); vi.advanceTimersByTime(500); });
+    act(() => { result.current.save('b'); });
+    unmount();
+    void flushAll();
+    gate.resolve();
+    await settle();
+    expect(calls, 'b went at the flush, with no debounce tick').toEqual(['a', 'b']);
   });
 });
 
