@@ -308,4 +308,28 @@ describe('§4.6 steps 0–3 at a sign-in from a page on this browser (W5: T13\'s
     expect(nav.path).toBe('/');
     expect(getSwitchGate().getState().closed, 'gated until the account\'s first load').toBe(true);
   });
+
+  it('B2 at a sign-in: a draft still focused is blurred into this browser before the page restarts', async () => {
+    function DraftPage() { // commits on blur, as the Thresholds and Actual Cost boxes do
+      const { settings, updateSettings } = useSettings();
+      if (!settings) return null;
+      return (
+        <input
+          data-testid="draft" defaultValue="0.03"
+          onBlur={(e) => { const v = Number(e.currentTarget.value); updateSettings((s) => ({ ...s, discountRateAnnual: v })); }}
+        />
+      );
+    }
+    render(<Shell><DraftPage /></Shell>);
+    const draft = await screen.findByTestId('draft');
+    draft.focus();
+    fireEvent.change(draft, { target: { value: '0.05' } });
+    expect(storedRate(), 'precondition: not committed').not.toBe(0.05);
+
+    await signIn();
+
+    expect(storedRate()).toBe(0.05);
+    expect(account.writes, 'the account').toEqual([]);
+  });
 });
+

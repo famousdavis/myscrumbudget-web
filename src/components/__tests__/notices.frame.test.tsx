@@ -32,10 +32,20 @@ vi.mock('next/link', () => ({
   default: ({ children, ...rest }: { children: React.ReactNode }) => <a {...rest}>{children}</a>,
 }));
 
+// A settled person's repository (the caution's W5 cases sign in): every read answers, nothing is written.
+vi.mock('@/lib/storage/firestoreRepo', () => ({
+  createFirestoreRepository: () => new Proxy({}, {
+    get: (_t, prop) => (prop === 'then' ? undefined : () => Promise.resolve(prop === 'getProjects' ? [] : undefined)),
+  }),
+}));
+
 import { Shell } from './shellTestHarness';
+import { getSessionStore, resetSessionRuntimeForTests } from '@/features/account/lib/sessionRuntime';
+import { act } from '@testing-library/react';
 
 beforeEach(() => {
   localStorage.clear();
+  resetSessionRuntimeForTests(); // the module-singleton session store
   hook.state = 'pre_auth';
   window.matchMedia = vi.fn().mockImplementation(() => ({
     matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -120,5 +130,21 @@ describe('each notice on the frame', () => {
       expect(screen.getByRole('button', { name }).classList.contains('sf-notice-dismiss')).toBe(false);
     }
     for (const b of dismiss) expect(b.getAttribute('type')).toBe('button');
+  });
+});
+
+describe('the caution follows the session, never a stored mode (v0.50.0, W5)', () => {
+  it('nobody signed in, with a legacy stored mode of cloud: the caution shows (v0.49.3 hid it)', async () => {
+    localStorage.setItem('msb:storageMode', 'cloud');
+    await renderShell();
+    expect(screen.getByText(/Your data exists only in this browser/)).toBeInTheDocument();
+  });
+
+  it('a settled person is on the account: the caution goes', async () => {
+    await renderShell();
+    expect(screen.getByText(/Your data exists only in this browser/)).toBeInTheDocument();
+    await act(async () => { await getSessionStore().report({ uid: 'ada', displayName: 'Ada', email: null }); });
+    expect(getSessionStore().getState().status, 'precondition: settled').toBe('signedIn');
+    expect(screen.queryByText(/Your data exists only in this browser/)).not.toBeInTheDocument();
   });
 });
