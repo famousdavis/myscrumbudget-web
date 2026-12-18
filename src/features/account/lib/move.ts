@@ -389,15 +389,18 @@ export function closeMove(moved: MovedItem[], deps: CloseDeps): Promise<number> 
 /**
  * Keep (§7.5): each moved record becomes `kept`, with the fingerprint the move SENT, so an edit made since makes the copy
  * a candidate again. If storage refuses, the `moved` record is removed and the copy stays: it is then recognised as an
- * earlier upload (§7.6 b) and neither offered nor counted (C10). Removes nothing.
+ * earlier upload (§7.6 b) and neither offered nor counted (C10). Removes nothing. Returns how many storage refused, for
+ * the result screen's B.1 line.
  */
-export function keepMove(moved: MovedItem[], deps: { uid: string; storage?: Storage; now?: () => Date }): void {
+export function keepMove(moved: MovedItem[], deps: { uid: string; storage?: Storage; now?: () => Date }): number {
   const s = deps.storage ?? localStorage;
   const now = deps.now ?? (() => new Date());
+  let refused = 0;
   for (const m of moved) {
     const kept = writeUploadRecord(s, deps.uid, m.key, { accountId: m.accountId, at: now().toISOString(), fp: m.fp, state: 'kept', name: m.name });
-    if (!kept) removeUploadRecord(s, deps.uid, m.key);
+    if (!kept) { removeUploadRecord(s, deps.uid, m.key); refused += 1; }
   }
+  return refused;
 }
 
 /** Every upload record of this account in this browser. */

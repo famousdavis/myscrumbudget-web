@@ -42,7 +42,10 @@ import { createFirestoreRepository } from '@/lib/storage/firestoreRepo';
 import type { Repository } from '@/lib/storage/repository';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { REASON_FAILED, REASON_UNREACHABLE, REASON_UNREADABLE } from '@/lib/spert-account';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { isMoveRunning, resetMoveForTests, runMove, type MoveItem } from '@/features/account/lib/move';
+import { MoveDialog } from '@/features/account/components/MoveDialog';
+import { createElement } from 'react';
 import { readUploadRecord, writeUploadRecord } from '@/features/account/lib/holds';
 import { projectFingerprint } from '@/features/account/lib/fingerprint';
 
@@ -357,5 +360,48 @@ describe('the move\'s run (§7.4)', () => {
     });
     expect(during).toBe(true);
     expect(isMoveRunning()).toBe(false);
+  });
+});
+
+// The dialog's three M-R names (DELETED-TESTS: the Modal's "'Cancel' changes nothing", the Section's covering while the
+// upload ran, and its Sign out disabled while an upload ran). The third is the Account dialog's, in AccountDialog.move.test.tsx.
+describe('the move\'s dialog (§7.3, §7.4)', () => {
+  const allKeys = () => Object.fromEntries(Object.keys(localStorage).sort().map((k) => [k, localStorage.getItem(k)]));
+
+  it('a move closed before any tick changes nothing in this browser or the account', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    const before = allKeys();
+    const accountBefore = JSON.stringify([accountProjects(), accountSettings()]);
+    let closed = 0;
+    render(createElement(MoveDialog, { uid: 'ada', email: 'ada@example.com', repository: wrapped([]), reason: 'review', onClose: () => { closed += 1; } }));
+    await screen.findByText('Plan');
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(closed).toBe(1);
+    expect(allKeys(), 'every browser key byte-equal, records included').toEqual(before);
+    expect(JSON.stringify([accountProjects(), accountSettings()]), 'the account untouched').toBe(accountBefore);
+  });
+
+  it('Close is disabled while the move runs', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const real = createFirestoreRepository('ada');
+    const slow = wrapped([], { createMovedProject: async (...a) => { await gate; return real.createMovedProject(...a); } });
+    let closed = 0;
+    const { container } = render(createElement(MoveDialog, { uid: 'ada', email: 'ada@example.com', repository: slow, reason: 'review', onClose: () => { closed += 1; } }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Plan/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move 1 project' }));
+    await screen.findByRole('button', { name: 'Moving…' });
+    expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Not now' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /Plan/ })).toBeDisabled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.mouseDown(container.firstChild as Element);
+    expect(closed, 'neither Escape nor the backdrop closes it').toBe(0);
+    release();
+    await screen.findByText('Moved 1 project into ada@example.com.');
+    expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
   });
 });
