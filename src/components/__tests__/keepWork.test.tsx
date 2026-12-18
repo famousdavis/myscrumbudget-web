@@ -344,7 +344,8 @@ describe('signing out keeps this browser’s work (R1)', () => {
     expect(inBrowser()).toEqual({ projects: null, pool: ['Ann'], rates: ANALYST });
   });
 
-  it('[B] the tab closes after the first of three projects has uploaded', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[B] the tab closes after the first of three projects has uploaded', async () => {
     await seedBrowser([project('p1', 'One'), project('p2', 'Two'), project('p3', 'Three')]);
     await open(ADA);
     await chooseCloud();
@@ -362,7 +363,8 @@ describe('signing out keeps this browser’s work (R1)', () => {
     expect(inBrowser().projects).toEqual(['One', 'Three', 'Two']);
   });
 
-  it('[B, control] the upload completes: all three are in the account', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[B, control] the upload completes: all three are in the account', async () => {
     await seedBrowser([project('p1', 'One'), project('p2', 'Two'), project('p3', 'Three')]);
     await open(ADA);
     await chooseCloud();
@@ -385,7 +387,8 @@ describe('signing out keeps this browser’s work (R1)', () => {
     expect(inBrowser().projects).toEqual(['Made signed out']);
   });
 
-  it('[D] a project another tab, still in local storage, makes after this tab’s upload', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[D] a project another tab, still in local storage, makes after this tab’s upload', async () => {
     await seedBrowser([project('p1', 'One')]);
     await open(ADA);
     const otherTab = repository;
@@ -464,7 +467,8 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect((await costs())['In the account'], 'and its project costs what it did').toBe(33600);
   });
 
-  it('[H] a backup uploaded again arrives as a new project; the live shared one is untouched', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[H] a backup uploaded again arrives as a new project; the live shared one is untouched', async () => {
     seedAccount([project('c1', 'Plan as backed up')]);
     localStorage.setItem('msb:storageMode', 'cloud');
     await open(ADA);
@@ -485,7 +489,8 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect(account.state.projectGets, 'no existing project is looked up by its id').toEqual([]);
   });
 
-  it('[K1] the account has rates and no people: the uploaded project costs what it did', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[K1] the account has rates and no people: the uploaded project costs what it did', async () => {
     seedAccount([], settings({ Engineer: 200 }), []);
     await seedBrowser([project('p1', 'New')]);
     expect(await costs()).toEqual({ New: 16800 });
@@ -575,7 +580,8 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect(await costs()).toEqual({ New: 16800 });
   });
 
-  it('a failed first upload leaves the person in local storage with everything', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('a failed first upload leaves the person in local storage with everything', async () => {
     seedAccount([], { ...settings({ Engineer: 200 }), laborRates: 'not a list' as never });
     const before = structuredClone(settingsOf());
     await seedBrowser([project('p1', 'New')]);
@@ -630,7 +636,8 @@ describe('the app never changes storage under an open page (X1)', () => {
     expect(settingsOf()!.discountRateAnnual).toBe(0.03);
   }
 
-  it('[N1] Back during the upload: a person added on Team Pool stays here, and the page reloads by itself', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[N1] Back during the upload: a person added on Team Pool stays here, and the page reloads by itself', async () => {
     await seedBoth();
     const finishUpload = await holdAnUpload();
     await go('team');
@@ -645,7 +652,8 @@ describe('the app never changes storage under an open page (X1)', () => {
     await accountIsWhole();
   });
 
-  it('[N1b] Back at the question: the page reloads, so nobody goes on working in the wrong storage', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[N1b] Back at the question: the page reloads, so nobody goes on working in the wrong storage', async () => {
     await seedBoth();
     const finishUpload = await holdAnUpload();
     await finishUpload();
@@ -657,7 +665,8 @@ describe('the app never changes storage under an open page (X1)', () => {
     await accountIsWhole();
   });
 
-  it('[N2] Back, then Settings again: what is being typed when the upload ends is saved here before the reload', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[N2] Back, then Settings again: what is being typed when the upload ends is saved here before the reload', async () => {
     await seedBoth();
     const finishUpload = await holdAnUpload();
     await go('team');
@@ -677,7 +686,8 @@ describe('the app never changes storage under an open page (X1)', () => {
     await accountIsWhole();
   });
 
-  it('[N4] an import preview opened before the upload cannot replace a live shared project', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[N4] an import preview opened before the upload cannot replace a live shared project', async () => {
     await seedBoth();
     const live1 = { ...account.get('myscrumbudget_projects/c1')!, name: 'Later work', members: { ada: 'owner', bea: 'editor' } };
     account.set('myscrumbudget_projects/c1', live1);
@@ -695,7 +705,8 @@ describe('the app never changes storage under an open page (X1)', () => {
     expect(account.get('myscrumbudget_projects/c1')).toEqual(live1);
   });
 
-  it('an edit right after the upload stays here: Settings', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('an edit right after the upload stays here: Settings', async () => {
     await seedBoth();
     await openApp(ADA, 'settings');
     await uploadFromTheWindow();
@@ -704,7 +715,8 @@ describe('the app never changes storage under an open page (X1)', () => {
     await accountIsWhole();
   });
 
-  it('an edit right after the upload stays here: Team Pool', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('an edit right after the upload stays here: Team Pool', async () => {
     await seedBoth();
     await openApp(ADA, 'team');
     await uploadFromTheWindow();
@@ -713,7 +725,8 @@ describe('the app never changes storage under an open page (X1)', () => {
     await accountIsWhole();
   });
 
-  it('an edit right after the upload stays here: a project opened from a backup of the account’s own', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('an edit right after the upload stays here: a project opened from a backup of the account’s own', async () => {
     await seedBoth([project('c1', 'Old backup')]);
     await openApp(ADA, 'project:c1');
     await press(/^Notes/);
@@ -725,7 +738,8 @@ describe('the app never changes storage under an open page (X1)', () => {
     await accountIsWhole(['Old backup']);
   });
 
-  it.each([
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip.each([
     ['just before the click', true],
     ['while Clear reads the account', false],
   ])('an edit under the question %s: Clear Local Data keeps that project, with its people and rates', async (_when, before) => {
@@ -750,7 +764,8 @@ describe('the app never changes storage under an open page (X1)', () => {
     expect(await localCosts()).toEqual({ New: 16800 });
   });
 
-  it('[P2] Ctrl+Z at the question undoes nothing on the project under it', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[P2] Ctrl+Z at the question undoes nothing on the project under it', async () => {
     await seedBoth([project('c1', 'Old backup')]);
     await openApp(ADA, 'project:c1');
     await press(/^Notes/);
@@ -776,7 +791,8 @@ describe('the app never changes storage under an open page (X1)', () => {
     expect(account.get('myscrumbudget_projects/c1')).toEqual(before);
   });
 
-  it('a failed upload leaves the page open, editable and in this browser', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('a failed upload leaves the page open, editable and in this browser', async () => {
     await seedBoth();
     account.set('myscrumbudget_settings/ada', { laborRates: 'not a list', teamPool: [CY] });
     await openApp(ADA, 'settings');
@@ -822,7 +838,8 @@ describe('a page starts again when its storage changes with no reload (X2)', () 
     expect(inAccount()).toEqual({ projects: ['Existing'], pool: ['Cy'], rates: ENGINEER });
   });
 
-  it('[I1] an invitation link: the same, and the invitation’s own notice lives through it', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 sign-in flow that relied on the invitation's storage-mode auto-flip, deleted by W6. REWRITE-MAP table 2: rewritten in W7; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[I1] an invitation link: the same, and the invitation’s own notice lives through it', async () => {
     seedAccount([project('c1', 'Existing', ['cy'])]);
     await seedBrowser([]);
     sessionStorage.setItem('msb:invite-session', 'a token');
@@ -888,7 +905,8 @@ describe('the question before an upload has a third answer (R2)', () => {
 });
 
 describe('Clear Local Data removes only what the account has (R4)', () => {
-  it('[G] an entry that could not be read was never uploaded, so it stays, with the people and rates', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[G] an entry that could not be read was never uploaded, so it stays, with the people and rates', async () => {
     await seedBrowser([project('p1', 'One')]);
     localStorage.setItem('msb:projects', JSON.stringify([...stored('msb:projects'), { name: 'Damaged but there' }]));
     await open(ADA);
@@ -898,7 +916,8 @@ describe('Clear Local Data removes only what the account has (R4)', () => {
     expect(inBrowser()).toEqual({ projects: ['Damaged but there'], pool: ['Ann'], rates: ANALYST });
   });
 
-  it('[M7] a project another tab made meanwhile keeps the people and rates it is priced with', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[M7] a project another tab made meanwhile keeps the people and rates it is priced with', async () => {
     await seedBrowser([project('p1', 'One')]);
     await open(ADA);
     const otherTab = repository;
@@ -909,7 +928,8 @@ describe('Clear Local Data removes only what the account has (R4)', () => {
     expect(await localCosts()).toEqual({ Three: 16800 });
   });
 
-  it('[control] with nothing left behind, every copy the account has is removed', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[control] with nothing left behind, every copy the account has is removed', async () => {
     await seedBrowser([project('p1', 'One')]);
     await open(ADA);
     await chooseCloud();
