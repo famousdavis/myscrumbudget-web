@@ -12,6 +12,8 @@
 import { describe, it, expect, vi } from 'vitest';
 
 const unavailable = () => Object.assign(new Error('offline'), { code: 'unavailable' });
+/** Which collection's server is down in this test, so each read is seen on its own (a list read also reads settings). */
+const down = vi.hoisted(() => ({ col: '' }));
 
 vi.mock('@/lib/firebase/config', () => ({ db: { name: 'db' } }));
 vi.mock('firebase/firestore', () => ({
@@ -23,8 +25,14 @@ vi.mock('firebase/firestore', () => ({
   getDoc: async () => ({ exists: () => false, data: () => undefined, id: '' }),
   getDocs: async () => ({ docs: [], forEach: () => {} }),
   // The server: unreachable.
-  getDocFromServer: async () => { throw unavailable(); },
-  getDocsFromServer: async () => { throw unavailable(); },
+  getDocFromServer: async (ref: { col: string }) => {
+    if (ref.col === down.col) throw unavailable();
+    return { exists: () => false, data: () => undefined, id: '' };
+  },
+  getDocsFromServer: async (q: { col: string }) => {
+    if (q.col === down.col) throw unavailable();
+    return { docs: [], forEach: () => {} };
+  },
   setDoc: async () => {}, deleteDoc: async () => {}, runTransaction: async () => {}, writeBatch: () => ({}),
   deleteField: () => ({}), FieldPath: class {},
 }));
@@ -33,15 +41,23 @@ import { createFirestoreRepository } from '../firestoreRepo';
 
 describe('§5.2: a seen read never answers the cache as the account\'s', () => {
   const repo = createFirestoreRepository('u1');
-  for (const [name, read] of [
-    ['the project list', () => repo.getProjects()],
-    ['the list with owners', () => repo.getProjectsWithOwners()],
-    ['a project', () => repo.getProject('p1')],
-    ['the settings', () => repo.getSettings()],
-    ['the team pool', () => repo.getTeamPool()],
+  for (const [name, col, read] of [
+    ['the project list', 'myscrumbudget_projects', () => repo.getProjects()],
+    ['the list with owners', 'myscrumbudget_projects', () => repo.getProjectsWithOwners()],
+    ['a project', 'myscrumbudget_projects', () => repo.getProject('p1')],
+    ['the settings', 'myscrumbudget_settings', () => repo.getSettings()],
+    ['the team pool', 'myscrumbudget_settings', () => repo.getTeamPool()],
+    ['the list\'s settings overlay', 'myscrumbudget_settings', () => repo.getProjectsWithOwners()],
   ] as const) {
-    it(`${name} rejects while the server cannot be reached`, async () => {
+    it(`${name} rejects while that server read cannot be reached`, async () => {
+      down.col = col;
       await expect(read()).rejects.toMatchObject({ code: 'unavailable' });
     });
   }
+
+  it('control: with both reachable, the reads answer', async () => {
+    down.col = '';
+    await expect(repo.getProjects()).resolves.toEqual([]);
+    await expect(repo.getTeamPool()).resolves.toEqual([]);
+  });
 });
