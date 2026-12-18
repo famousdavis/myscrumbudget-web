@@ -6,6 +6,9 @@ import Link from 'next/link';
 import { APP_VERSION } from '@/lib/constants';
 import { HeadingRow } from '@/components/HeadingRow';
 import { CopyrightYear } from '@/components/CopyrightYear';
+import { Segments } from '@/features/account/components/Segments';
+import { aboutUntilSignInText, aboutWhenSignedInText } from '@/lib/spert-account';
+import { APP_WORDS } from '@/features/account/lib/words';
 
 /**
  * MyScrumBudget's guides, a copy of its entry in the Help Center's list (spert-landing-page `src/data/help.ts`, hub
@@ -57,7 +60,7 @@ export default function AboutPage() {
       <HeadingRow>
         About MyScrumBudget<span className="sf-mark sf-mark--tm">™</span>
       </HeadingRow>
-      <div className="sf-about" data-sf="about">
+      <div className="sf-about" data-sf="about" data-sf-account="1">
         <section>
           <h2>What is MyScrumBudget{TM}?</h2>
           <p>
@@ -104,16 +107,9 @@ export default function AboutPage() {
 
         <section>
           <h2>Your data and storage</h2>
-          <p>
-            Unless you sign in and choose cloud storage, MyScrumBudget{TM} keeps your projects in this browser, on this
-            device, and sends them to no server. Clearing this site&apos;s data deletes them, so export a backup from time
-            to time.
-          </p>
-          <p>
-            If you sign in, with Google or with a Microsoft work or school account, and choose cloud storage, your
-            projects are saved to your account in Google Firebase, over encrypted (HTTPS) connections. You can then open
-            them on any device and share them with other people.
-          </p>
+          {/* v0.50.0: ACCOUNT-CONTRACT §11.3's approved paragraphs, from the module (no Connect AI; no held paragraph). */}
+          <p><Segments value={aboutUntilSignInText(APP_WORDS, false)} markClass="sf-mark sf-mark--tm" /></p>
+          <p><Segments value={aboutWhenSignedInText(APP_WORDS)} markClass="sf-mark sf-mark--tm" /></p>
         </section>
 
         <section className="sf-about-legal" data-sf="about-legal">

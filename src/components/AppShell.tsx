@@ -73,9 +73,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </MigrationGuard>
         )}
         <FirstRunBanner />
-        <LocalStorageWarningBanner />
-        {/* What an ending says (§8): outside PageGate, so it lives through the gate and the page's remount. */}
+        {/* What an ending says (§8): the Terms and elsewhere notices, third and fourth in ACCOUNT-CONTRACT §11.1's order,
+            before the caution. Outside PageGate, so it lives through the gate and the page's remount. */}
         <EndingNotices />
+        <LocalStorageWarningBanner />
       </div>
       <main
         id="main-content"

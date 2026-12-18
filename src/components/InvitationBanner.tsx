@@ -9,6 +9,8 @@ import { GoogleLogo } from '@/components/icons/GoogleLogo';
 import { MicrosoftLogo } from '@/components/icons/MicrosoftLogo';
 import { TermsDialog } from '@/features/account/components/TermsDialog';
 import { Segments } from '@/features/account/components/Segments';
+import { SIGN_IN_WITH_GOOGLE, SIGN_IN_WITH_MICROSOFT, SIGNING_IN, invitationSignedOutText } from '@/lib/spert-account';
+import { APP_WORDS } from '@/features/account/lib/words';
 import { useInvitationLanding } from '@/hooks/useInvitationLanding';
 import { useSignInWithTosGate } from '@/hooks/useSignInWithTosGate';
 
@@ -89,31 +91,34 @@ function PreAuthContent() {
     handleTosAccepted,
     handleTosCancel,
     signInError,
+    signingIn,
   } = useSignInWithTosGate();
 
+  // v0.50.0 (ACCOUNT-CONTRACT §10): the module's words, the one sign-in (the Terms gate, §6.3's errors), and the buttons
+  // named by their visible text, which reads "Signing in…" while the popup is open.
   return (
     <>
       <p className="font-medium">
-        You&rsquo;ve been invited to a MyScrumBudget project. Sign in to accept.
+        <Segments value={invitationSignedOutText(APP_WORDS)} />
       </p>
       <div className="flex flex-col gap-2 sm:flex-row">
         <button
           type="button"
           onClick={() => handleSignIn('google')}
-          aria-label="Sign in with Google"
+          disabled={signingIn !== null}
           className="flex items-center justify-center gap-2 rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-700 shadow-sm hover:bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
         >
           <GoogleLogo size={16} />
-          Sign in with Google
+          {signingIn === 'google' ? SIGNING_IN : SIGN_IN_WITH_GOOGLE}
         </button>
         <button
           type="button"
           onClick={() => handleSignIn('microsoft')}
-          aria-label="Sign in with Microsoft"
+          disabled={signingIn !== null}
           className="flex items-center justify-center gap-2 rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-700 shadow-sm hover:bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
         >
           <MicrosoftLogo size={16} />
-          Sign in with Microsoft
+          {signingIn === 'microsoft' ? SIGNING_IN : SIGN_IN_WITH_MICROSOFT}
         </button>
       </div>
       {signInError && (

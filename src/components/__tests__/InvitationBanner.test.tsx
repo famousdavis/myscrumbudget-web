@@ -34,19 +34,23 @@ const hook = vi.hoisted(() => ({
 vi.mock('@/hooks/useInvitationLanding', () => ({
   useInvitationLanding: () => hook.result,
 }));
+const signIn = vi.hoisted(() => ({ signingIn: null as null | 'google' | 'microsoft', handleSignIn: (() => {}) as (p: string) => void }));
 vi.mock('@/hooks/useSignInWithTosGate', () => ({
   useSignInWithTosGate: () => ({
-    handleSignIn: () => {},
+    handleSignIn: (p: string) => signIn.handleSignIn(p),
     showTosModal: false,
     handleTosAccepted: () => {},
     handleTosCancel: () => {},
     signInError: null,
+    signingIn: signIn.signingIn,
   }),
 }));
 
 import { InvitationBanner } from '../InvitationBanner';
 
 beforeEach(() => {
+  signIn.signingIn = null;
+  signIn.handleSignIn = () => {};
   hook.result = {
     state: 'idle',
     claimedNames: [],
@@ -94,5 +98,31 @@ describe('InvitationBanner — v0.38.1 outcomes reach the DOM', () => {
     expect(nodes.find(n => n.tagName === 'SPAN')).toHaveAttribute('aria-live', 'polite');
     // The pre-v0.38.1 single copy must be gone from this state.
     expect(screen.queryByText(/didn.t match your account/)).toBeNull();
+  });
+});
+
+describe('InvitationBanner signed out (ACCOUNT-CONTRACT §10, v0.50.0)', () => {
+  it('the module\'s words, and the two sign-in buttons named by their text, each the one sign-in', async () => {
+    const { render, screen, fireEvent } = await import('@testing-library/react');
+    const { invitationSignedOutText, plainText, SIGN_IN_WITH_GOOGLE, SIGN_IN_WITH_MICROSOFT } = await import('@/lib/spert-account');
+    const { APP_WORDS } = await import('@/features/account/lib/words');
+    const pressed: string[] = [];
+    signIn.handleSignIn = (p) => { pressed.push(p); };
+    hook.result = { ...hook.result, state: 'pre_auth' };
+    render(<InvitationBanner />);
+    expect(screen.getByRole('status').textContent).toContain(plainText(invitationSignedOutText(APP_WORDS)));
+    fireEvent.click(screen.getByRole('button', { name: SIGN_IN_WITH_GOOGLE }));
+    fireEvent.click(screen.getByRole('button', { name: SIGN_IN_WITH_MICROSOFT }));
+    expect(pressed).toEqual(['google', 'microsoft']);
+  });
+
+  it('while the popup is open both buttons are disabled and the pressed one reads "Signing in…"', async () => {
+    const { render, screen } = await import('@testing-library/react');
+    const { SIGN_IN_WITH_MICROSOFT, SIGNING_IN } = await import('@/lib/spert-account');
+    signIn.signingIn = 'google';
+    hook.result = { ...hook.result, state: 'pre_auth' };
+    render(<InvitationBanner />);
+    expect(screen.getByRole('button', { name: SIGNING_IN })).toBeDisabled();
+    expect(screen.getByRole('button', { name: SIGN_IN_WITH_MICROSOFT })).toBeDisabled();
   });
 });

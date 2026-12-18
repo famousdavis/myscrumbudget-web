@@ -84,7 +84,8 @@ describe("M4: the printed report keeps its own footer; the frame's footer still 
 describe("M5: About has no line under its title; the tagline keeps its wording", () => {
   it('the heading row is followed directly by the About page, and the old wording is gone', () => {
     const about = read('app', 'about', 'page.tsx');
-    expect(about).toMatch(/<\/HeadingRow>\s*<div className="sf-about" data-sf="about">/);
+    // v0.50.0: `.sf-about` carries the account contract's marker (ACCOUNT-CONTRACT §15.2; FRAME-CONTRACT's 2026-12-06 row).
+    expect(about).toMatch(/<\/HeadingRow>\s*<div className="sf-about" data-sf="about" data-sf-account="1">/);
     expect(about).not.toContain('APP_TAGLINE');
     expect(about).not.toContain('Scrum project budget forecasting tool');
     expect(APP_TAGLINE).toBe('Project budget forecasting for any project type');

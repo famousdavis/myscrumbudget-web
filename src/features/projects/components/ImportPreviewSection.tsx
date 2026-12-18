@@ -158,16 +158,6 @@ export function ImportPreviewSection({
         </p>
       )}
 
-      {/* Cloud hydration hint */}
-      {preview.mode === 'cloud' &&
-        preview.existingProjects.length === 0 &&
-        shownCount > 0 && (
-          <p className="mb-2 rounded bg-zinc-50 px-3 py-2 text-xs text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
-            If you just enabled cloud sync, your existing projects may still be loading.
-            Cancel and try again once the Projects page shows your projects.
-          </p>
-        )}
-
       {/* Projects section header — shows full file count when duplicates dropped */}
       <p className="mb-2 text-sm font-medium text-zinc-700 dark:text-zinc-300">
         {duplicatesDropped > 0
