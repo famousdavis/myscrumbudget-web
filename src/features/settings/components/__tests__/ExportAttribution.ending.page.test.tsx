@@ -115,7 +115,7 @@ import { resetEndingStepsForTests } from '@/features/account/lib/endingSteps';
 import { cancelAll } from '@/lib/storage/pendingSaveRegistry';
 import { TOS_VERSION } from '@/lib/tos/tosConstants';
 import { TOS_KEY } from '@/features/account/lib/keys';
-import { UNSENT_LOST_ADDENDUM, UNSENT_PROMPT } from '@/lib/spert-account';
+import { SIGN_OUT, UNSENT_LOST_ADDENDUM, UNSENT_PROMPT } from '@/lib/spert-account';
 import { ExportAttribution } from '@/features/settings/components/ExportAttribution';
 
 const ADA = { uid: 'ada', displayName: 'ada', email: 'ada@example.com', providerData: [{ providerId: 'google.com' }] };
@@ -208,5 +208,35 @@ describe('J1: the signed-in Export Attribution write is tracked by the endings',
     expect(prompt, 'nothing was left unsent, so nothing is asked').toBeNull();
     expect(lostLine, 'and nothing is named').toBeNull();
     expect(h.toasts).toEqual([]);
+  });
+
+  // J6 (Orch's L1): the route a person takes. Opening the Account dialog moves focus to its title, so the box is
+  // committed by that blur BEFORE the ending starts (not by the ending's own blur, as in the first case). The write is
+  // tracked either way; this pins that the dialog's Sign out waits for it and names it.
+  it('through the chip and the Account dialog: the dialog commits the box, then Sign out waits 5 s and asks, with the lost line', async () => {
+    await adaTypesAName('Ada Lovelace');
+    h.attrWrite = () => new Promise<void>(() => {}); // offline: the write never settles
+    const chip = document.querySelector<HTMLElement>('[data-sf="chip"]');
+    expect(chip, 'precondition: the chip is rendered').not.toBeNull();
+    await act(async () => { fireEvent.click(chip!); });
+    await settle();
+    const signOutButton = await screen.findByRole('button', { name: SIGN_OUT });
+    const committedByTheDialog = [...h.attrWrites];
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    fireEvent.click(signOutButton);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4900); });
+    const askedEarly = screen.queryByText(UNSENT_PROMPT) !== null;
+    const signedOutEarly = [...h.atSignOut];
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    const prompt = screen.queryByText(UNSENT_PROMPT);
+    const lostLine = screen.queryByText(UNSENT_LOST_ADDENDUM);
+    vi.useRealTimers();
+    expect(committedByTheDialog, 'opening the dialog committed the box, before Sign out').toEqual(['Ada Lovelace']);
+    expect(h.attrWrites, 'and the ending wrote it no second time').toEqual(['Ada Lovelace']);
+    expect(askedEarly, 'not before 5 s').toBe(false);
+    expect(signedOutEarly, 'nothing ends while it waits').toEqual([]);
+    expect(prompt, 'after 5 s it asks').not.toBeNull();
+    expect(lostLine, 'and names the attribution with the lost line').not.toBeNull();
+    expect(h.atSignOut, 'nothing ends while it asks').toEqual([]);
   });
 });
