@@ -2,86 +2,104 @@
 // Licensed under the GNU General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-
-const mocks = vi.hoisted(() => ({
-  flushAll: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-  cancelAll: vi.fn(),
-  getStorageMode: vi.fn<() => 'local' | 'cloud'>(() => 'local'),
-  auth: { currentUser: null as { uid: string } | null },
-}));
-
-vi.mock('@/lib/storage/pendingSaveRegistry', () => ({
-  flushAll: mocks.flushAll,
-  cancelAll: mocks.cancelAll,
-}));
-vi.mock('@/lib/storage/storageMode', () => ({
-  getStorageMode: mocks.getStorageMode,
-}));
-vi.mock('@/lib/firebase/config', () => ({
-  auth: mocks.auth,
-}));
-
+/**
+ * The close flush (v0.50.0, the SPEC's §5.3; William's tab-close decision, "Fold into v0.50.0").
+ *
+ * §0's loss at 218482c: with Cloud stored and no live session, the page writes this browser's store, but a tab close
+ * cancelled every save because the stored mode read `cloud`; the last edit in the 500 ms debounce was dropped. Measured
+ * at 218482c: 0.07 kept in local mode, stays 0.03 with Cloud stored. The tests below run the real hook and the real
+ * registry; the falsifier is 218482c's rule (decide by `msb:storageMode`), which loses the edit.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { renderHook, act } from '@testing-library/react';
+import { render, fireEvent } from '@testing-library/react';
+import { createElement, useState } from 'react';
 import { registerTabCloseFlush } from '../tabCloseFlush';
+import { cancelAll } from '../pendingSaveRegistry';
+import { useDebouncedSave } from '@/hooks/useDebouncedSave';
 
-describe('registerTabCloseFlush', () => {
-  beforeEach(() => {
-    mocks.flushAll.mockReset().mockResolvedValue(undefined);
-    mocks.cancelAll.mockReset();
-    mocks.getStorageMode.mockReturnValue('local');
-    mocks.auth.currentUser = null;
+const STORE = 'msb:projects';
+let unregister: () => void = () => {};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  localStorage.clear();
+  unregister = registerTabCloseFlush();
+});
+afterEach(() => {
+  unregister();
+  act(() => cancelAll());
+  vi.useRealTimers();
+});
+
+/** A hook that writes this browser's store, as the localStorage repository does. */
+function useBrowserSave() {
+  return useDebouncedSave<number>((v) => { localStorage.setItem(STORE, JSON.stringify({ actualCost: v })); });
+}
+const stored = () => JSON.parse(localStorage.getItem(STORE) ?? 'null')?.actualCost ?? null;
+
+describe('the close flush sends to the repository in use, whatever the stored mode', () => {
+  for (const [state, setup] of [
+    ['signed out, no mode', () => {}],
+    ['Cloud stored with no live session (§0)', () => { localStorage.setItem('msb:storageMode', 'cloud'); }],
+    ['restoring settled signed out with Cloud left stored', () => {
+      localStorage.setItem('msb:storageMode', 'cloud');
+      localStorage.setItem('msb:acct:hint', '1');
+    }],
+  ] as const) {
+    it(`${state}: an edit in the debounce is in the store at pagehide`, () => {
+      setup();
+      localStorage.setItem(STORE, JSON.stringify({ actualCost: 0.03 }));
+      const { result } = renderHook(() => useBrowserSave());
+      act(() => result.current.save(0.07));
+      expect(stored(), 'precondition: the edit is still in the debounce').toBe(0.03);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(stored()).toBe(0.07);
+    });
+  }
+
+  it('beforeunload flushes too', () => {
+    const { result } = renderHook(() => useBrowserSave());
+    act(() => result.current.save(0.11));
+    window.dispatchEvent(new Event('beforeunload'));
+    expect(stored()).toBe(0.11);
   });
 
-  it('registers distinct pagehide and beforeunload handlers', () => {
-    const addSpy = vi.spyOn(window, 'addEventListener');
-    const cleanup = registerTabCloseFlush();
-    const calls = addSpy.mock.calls;
-    const pageHideHandler = calls.find(([type]) => type === 'pagehide')?.[1];
-    const beforeUnloadHandler = calls.find(([type]) => type === 'beforeunload')?.[1];
-    expect(pageHideHandler).toBeDefined();
-    expect(beforeUnloadHandler).toBeDefined();
-    expect(pageHideHandler).not.toBe(beforeUnloadHandler);
-    cleanup();
-    addSpy.mockRestore();
+  it('a waiting value goes beside a save in flight (G20\'s exception)', () => {
+    const calls: number[] = [];
+    const { result } = renderHook(() => useDebouncedSave<number>((v) => { calls.push(v); return new Promise<void>(() => {}); }));
+    act(() => { result.current.save(1); vi.advanceTimersByTime(500); });
+    act(() => result.current.save(2));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(calls).toEqual([1, 2]);
+  });
+
+  it('a focused draft that commits on blur is blurred first, then sent', () => {
+    function Field() {
+      const { save } = useBrowserSave();
+      const [draft, setDraft] = useState('');
+      return createElement('input', {
+        'aria-label': 'Actual Cost',
+        value: draft,
+        onChange: (e: { target: { value: string } }) => setDraft(e.target.value),
+        onBlur: () => save(Number(draft)),
+      });
+    }
+    const { getByLabelText } = render(createElement(Field));
+    const input = getByLabelText('Actual Cost') as HTMLInputElement;
+    input.focus();
+    fireEvent.change(input, { target: { value: '0.09' } });
+    expect(document.activeElement).toBe(input);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(stored()).toBe(0.09);
   });
 
   it('cleanup removes both listeners', () => {
-    const removeSpy = vi.spyOn(window, 'removeEventListener');
-    const cleanup = registerTabCloseFlush();
-    cleanup();
-    const types = removeSpy.mock.calls.map(([type]) => type);
-    expect(types).toContain('pagehide');
-    expect(types).toContain('beforeunload');
-    removeSpy.mockRestore();
-  });
-
-  it('calls flushAll in local mode (no credentials required)', () => {
-    mocks.getStorageMode.mockReturnValue('local');
-    mocks.auth.currentUser = null;
-    const cleanup = registerTabCloseFlush();
+    const { result } = renderHook(() => useBrowserSave());
+    unregister();
+    act(() => result.current.save(0.5));
     window.dispatchEvent(new Event('pagehide'));
-    expect(mocks.flushAll).toHaveBeenCalledTimes(1);
-    expect(mocks.cancelAll).not.toHaveBeenCalled();
-    cleanup();
-  });
-
-  it('calls flushAll in cloud mode with authenticated user', () => {
-    mocks.getStorageMode.mockReturnValue('cloud');
-    mocks.auth.currentUser = { uid: 'user-123' };
-    const cleanup = registerTabCloseFlush();
     window.dispatchEvent(new Event('beforeunload'));
-    expect(mocks.flushAll).toHaveBeenCalledTimes(1);
-    expect(mocks.cancelAll).not.toHaveBeenCalled();
-    cleanup();
-  });
-
-  it('calls cancelAll (not flushAll) in cloud mode with no current user', () => {
-    mocks.getStorageMode.mockReturnValue('cloud');
-    mocks.auth.currentUser = null;
-    const cleanup = registerTabCloseFlush();
-    window.dispatchEvent(new Event('pagehide'));
-    expect(mocks.cancelAll).toHaveBeenCalledTimes(1);
-    expect(mocks.flushAll).not.toHaveBeenCalled();
-    cleanup();
+    expect(stored()).toBeNull();
   });
 });

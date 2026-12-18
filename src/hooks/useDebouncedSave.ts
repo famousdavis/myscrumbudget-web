@@ -269,6 +269,15 @@ export function useDebouncedSave<T>(
     }
   }, [enqueue, pump, retryEntry, markLost, startEntry]);
 
+  /** At a page close: send the waiting value now, beside a save in flight (G20's exception); the page cannot wait. */
+  const closeFlush = useCallback(() => {
+    if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+    const entry = pendingRef.current ?? queuedRef.current;
+    pendingRef.current = null;
+    queuedRef.current = null;
+    if (entry) void run(entry, false);
+  }, [run]);
+
   const cancel = useCallback(() => {
     if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
     pendingRef.current = null;
@@ -308,7 +317,7 @@ export function useDebouncedSave<T>(
 
   useEffect(() => {
     mountedRef.current = true;
-    const unregisterGlobal = register(cancel, flush, isUnsent);
+    const unregisterGlobal = register(cancel, flush, isUnsent, closeFlush);
     const unregisterKeyed = registryKey ? registerKeyed(registryKey, cancel) : () => {};
     unregisterRef.current = () => { unregisterGlobal(); unregisterKeyed(); };
     return () => {
@@ -316,7 +325,7 @@ export function useDebouncedSave<T>(
       // Stay registered until the queue is empty (B13).
       releaseIfDone();
     };
-  }, [cancel, flush, isUnsent, registryKey, releaseIfDone]);
+  }, [cancel, flush, isUnsent, closeFlush, registryKey, releaseIfDone]);
 
   return { save, flush, cancel, isPending, isUnsent, hasLost, supersedeFailed };
 }

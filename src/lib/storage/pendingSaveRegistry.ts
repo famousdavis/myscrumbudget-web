@@ -21,16 +21,35 @@ import { advanceGeneration, currentGeneration } from '@/features/account/lib/gen
 const cancels = new Set<() => void>();
 const flushes = new Set<() => Promise<void>>();
 const unsentProbes = new Set<() => boolean>();
+const closeFlushes = new Set<() => void>();
 
-export function register(cancel: () => void, flush: () => Promise<void>, isUnsent?: () => boolean): () => void {
+export function register(
+  cancel: () => void,
+  flush: () => Promise<void>,
+  isUnsent?: () => boolean,
+  closeFlush?: () => void,
+): () => void {
   cancels.add(cancel);
   flushes.add(flush);
   if (isUnsent) unsentProbes.add(isUnsent);
+  if (closeFlush) closeFlushes.add(closeFlush);
   return () => {
     cancels.delete(cancel);
     flushes.delete(flush);
     if (isUnsent) unsentProbes.delete(isUnsent);
+    if (closeFlush) closeFlushes.delete(closeFlush);
   };
+}
+
+/** At a page close: every queue sends its waiting value now, beside a save in flight (tabCloseFlush.ts). */
+export function closeFlushAll(): void {
+  for (const closeFlush of closeFlushes) {
+    try {
+      closeFlush();
+    } catch {
+      /* one queue's failure must not stop the others */
+    }
+  }
 }
 
 /**

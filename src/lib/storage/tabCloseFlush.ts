@@ -3,28 +3,27 @@
 // See LICENSE file in the project root for full license text.
 
 /**
- * Tab-close flush handler. Registers pagehide and beforeunload listeners
- * that flush pending debounced saves before the page unloads.
+ * Tab-close flush (v0.50.0, the SPEC's §5.3 close flush; William: "Fold into v0.50.0").
  *
- * Credential guard: in cloud mode with no authenticated user, pending writes
- * would fail with PERMISSION_DENIED. cancelAll() is called instead.
- * Local-mode saves always flush — localStorage.setItem is synchronous.
+ * At `pagehide` and `beforeunload`: blur the focused element, so a draft that commits on blur reaches its hook, then
+ * send every queue's waiting value to **the repository in use**, the one each hook was created with. It is never
+ * decided by a stored mode: until v0.49.3 a stored mode of `cloud` with no live session cancelled every save, while the
+ * page was writing this browser's store, and the last edit in the 500 ms debounce was dropped at a close.
  *
- * Known limitation (cloud mode): MSB uses memoryLocalCache() (no IndexedDB).
- * The setDoc call is initiated and best-effort; network round-trip may not
- * complete before unload. pagehide with bfcache gives additional time.
+ * Signed in, a waiting value goes beside a save in flight (G20's exception): the page is closing, so it cannot wait.
+ * A send at a close is best effort (R-MSB-3): MSB uses `memoryLocalCache()`, and a network write may not complete
+ * before unload.
  */
-
-import { flushAll, cancelAll } from '@/lib/storage/pendingSaveRegistry';
-import { getStorageMode } from '@/lib/storage/storageMode';
-import { auth } from '@/lib/firebase/config';
+import { closeFlushAll } from '@/lib/storage/pendingSaveRegistry';
 
 function handleTabClose(): void {
-  if (getStorageMode() === 'cloud' && !auth?.currentUser) {
-    cancelAll();
-    return;
+  try {
+    const el = typeof document !== 'undefined' ? document.activeElement : null;
+    if (el instanceof HTMLElement) el.blur();
+  } catch {
+    /* a blur that throws must not stop the flush */
   }
-  void flushAll();
+  closeFlushAll();
 }
 
 export function registerTabCloseFlush(): () => void {
