@@ -50,7 +50,8 @@ import type { Repository } from '@/lib/storage/repository';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { REASON_FAILED, REASON_UNREACHABLE, REASON_UNREADABLE } from '@/lib/spert-account';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { isMoveRunning, resetMoveForTests, runMove, type MoveItem } from '@/features/account/lib/move';
+import { closeMove, isMoveRunning, resetMoveForTests, runMove, settleRecordPass, type MoveItem } from '@/features/account/lib/move';
+import { lockName } from '@/features/account/lib/locks';
 import { MoveDialog } from '@/features/account/components/MoveDialog';
 import { AccountDialog } from '@/features/account/components/AccountDialog';
 import { createElement } from 'react';
@@ -355,6 +356,31 @@ describe('the move\'s run (§7.4)', () => {
     const result = await runMove([item(m), item(k), item(e)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
     expect(result.moved.map((x) => [x.key, x.accountId])).toEqual([['pe', 'acc-1']]);
     expect(Object.keys(accountProjects())).toEqual(['acc-1']);
+  });
+
+  it.each(['the run', 'Close', 'the settle\'s pass'])('%s waits for the account\'s lock while another tab holds it (T4, T5)', async (which) => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    if (which !== 'the run') {
+      writeUploadRecord(localStorage, 'ada', 'p1', { accountId: 'acc-9', at: 'x', fp: projectFingerprint(p1), state: 'moved', name: 'Plan' });
+      fire().set('myscrumbudget_projects/acc-9', { name: 'Plan', owner: 'ada', members: { ada: 'owner' } });
+    }
+    let releaseOther!: () => void;
+    const other = navigator.locks.request(lockName('ada'), { mode: 'exclusive' }, () => new Promise<void>((r) => { releaseOther = r; }));
+    const log: string[] = [];
+    const repository = wrapped(log);
+    const flushes: string[] = [];
+    const step = which === 'the run'
+      ? runMove([item(p1)], { uid: 'ada', repository, flush: async () => { flushes.push('flush'); }, newId })
+      : which === 'Close'
+        ? closeMove([{ key: 'p1', accountId: 'acc-9', name: 'Plan', fp: projectFingerprint(p1) }], { uid: 'ada', repository })
+        : settleRecordPass({ uid: 'ada', repository });
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+    expect([...flushes, ...log], 'nothing runs while the other tab holds the lock').toEqual([]);
+    releaseOther();
+    await other;
+    await step;
+    expect([...flushes, ...log].length, 'it ran once the lock was free').toBeGreaterThan(0);
   });
 
   it('isMoveRunning is true while the run holds the lock, and false after', async () => {
