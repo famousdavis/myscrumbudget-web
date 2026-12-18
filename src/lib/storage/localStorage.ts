@@ -2,7 +2,7 @@
 // Licensed under the GNU General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
-import type { Repository } from './repository';
+import { MoveNotAvailableError, type Repository } from './repository';
 import type { Settings, Project, AppState, ProjectPrefPatch } from '@/types/domain';
 import { STORAGE_KEYS } from '@/types/storage';
 import { sameProjectContent } from './sameContent';
@@ -696,6 +696,11 @@ export function createLocalStorageRepository(): Repository {
       }];
       setChangeLog(withImportEvent);
     },
+
+    // The move (v0.50.0): this browser's repository has no account to move into (§7.4).
+    async existsOnServer() { throw new MoveNotAvailableError(); },
+    async readMoveRows() { throw new MoveNotAvailableError(); },
+    async mergeIntoAccount() { throw new MoveNotAvailableError(); },
 
     async getVersion() {
       return get<string>(STORAGE_KEYS.version, DATA_VERSION);

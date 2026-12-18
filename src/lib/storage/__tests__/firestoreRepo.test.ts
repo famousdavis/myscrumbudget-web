@@ -82,6 +82,10 @@ const existingDocs = new Map<string, Record<string, unknown>>();
 const getDocIds: string[] = [];
 /** When set, getDoc throws, as the rules refuse a `get` of a project that does not exist. */
 let getDocThrows = false;
+/** Item 3 (M1): when set, getDoc throws this (a Firestore error carries a `code`). */
+let getDocError: unknown = null;
+/** Item 3 (M1): ids whose query answer carries this page's unsent write (`metadata.hasPendingWrites`). */
+const pendingIds = new Set<string>();
 /** Documents the mocked getDocs query will return, as [id, data] pairs. */
 const queryDocs = new Map<string, Record<string, unknown>>();
 /** How many list queries were run (v0.42.0 — `createProject` must run none). */
@@ -120,6 +124,7 @@ vi.mock('firebase/firestore', () => {
   getDoc: async (ref: { id: string }) => {
     getDocIds.push(ref.id);
     if (getDocThrows) throw new Error('PERMISSION_DENIED');
+    if (getDocError) throw getDocError;
     const data = existingDocs.get(ref.id);
     return { exists: () => data !== undefined, data: () => data, id: ref.id };
   },
@@ -135,7 +140,7 @@ vi.mock('firebase/firestore', () => {
     getDocsCalls += 1;
     // getProjects uses snap.forEach, not snap.docs — a `{ docs: [] }` mock
     // would throw rather than return an empty result.
-    const entries = [...queryDocs.entries()].map(([id, data]) => ({ id, data: () => data, ref: { col: 'myscrumbudget_projects', id } }));
+    const entries = [...queryDocs.entries()].map(([id, data]) => ({ id, data: () => data, ref: { col: 'myscrumbudget_projects', id }, metadata: { hasPendingWrites: pendingIds.has(id) } }));
     return { forEach: (fn: (d: { id: string; data: () => Record<string, unknown> }) => void) => entries.forEach(fn), docs: entries };
   },
   writeBatch: () => ({
@@ -234,6 +239,8 @@ beforeEach(() => {
   batchOps.length = 0;
   deletedIds.length = 0;
   getDocThrows = false;
+  getDocError = null;
+  pendingIds.clear();
   getDocsCalls = 0;
   txSetCalls.length = 0;
   txGetIds.length = 0;
@@ -2342,5 +2349,63 @@ describe('saveProject → getProject round trip compares equal on the written fi
     storeLikeFirestore('p1');
     const back = await repo.getProject('p1');
     expect(sameProjectContent(back, edited)).toBe(true);
+  });
+});
+
+describe('the move\'s repository reads (v0.50.0 item 3, M1; SPEC §7.4 step 2, §7.6)', () => {
+  const coded = (code: string) => Object.assign(new Error(code), { code });
+
+  it('existsOnServer: a document read from the server is "exists"', async () => {
+    existingDocs.set('acc-1', { name: 'Moved' });
+    expect(await createFirestoreRepository(UID).existsOnServer('acc-1')).toBe('exists');
+    expect(getDocIds).toEqual(['acc-1']);
+  });
+
+  it('existsOnServer: a refused read of an id this account minted is "absent" (the rules refuse a missing document)', async () => {
+    getDocError = coded('permission-denied');
+    expect(await createFirestoreRepository(UID).existsOnServer('acc-1')).toBe('absent');
+  });
+
+  it.each(['unavailable', 'deadline-exceeded', 'internal'])('existsOnServer: any other answer (%s) is "unknown", never absent', async (code) => {
+    getDocError = coded(code);
+    expect(await createFirestoreRepository(UID).existsOnServer('acc-1')).toBe('unknown');
+  });
+
+  it('readMoveRows: each row\'s fingerprint is the content this reader sees, with their colour; origin, pending writes and membership', async () => {
+    const { projectFingerprint } = await import('@/features/account/lib/fingerprint');
+    const a = makeProject({ id: 'a', name: 'Alpha' });
+    const b = makeProject({ id: 'b', name: 'Beta' });
+    const docOf = (p: Project, extra: Record<string, unknown>) => ({
+      name: p.name, startDate: p.startDate, endDate: p.endDate, reforecasts: p.reforecasts,
+      activeReforecastId: p.activeReforecastId, owner: UID, members: { [UID]: 'owner' }, ...extra,
+    });
+    queryDocs.set('a', docOf(a, { _originRef: 'ws-here' }));
+    queryDocs.set('b', docOf(b, {}));
+    pendingIds.add('b');
+    existingDocs.set(UID, { projectPrefsSeed: 1, projectPrefs: { a: { color: 'teal' } }, projectOrder: ['a', 'b'] });
+    const rows = await createFirestoreRepository(UID).readMoveRows();
+    const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+    expect(rows).toHaveLength(2);
+    expect(byId.a).toEqual({ id: 'a', fp: projectFingerprint({ ...a, color: 'teal' }), originRef: 'ws-here', hasPendingWrites: false, isMember: true });
+    expect(byId.a.fp, 'the colour is part of the content compared').not.toBe(projectFingerprint(a));
+    expect(byId.b).toEqual({ id: 'b', fp: projectFingerprint(b), originRef: null, hasPendingWrites: true, isMember: true });
+  });
+
+  it('mergeIntoAccount: one masked transaction on the settings document; returns the pool after it and who it put in', async () => {
+    const ann: PoolMember = { id: 'pm1', name: 'Ann', role: 'Analyst' };
+    existingDocs.set(UID, { discountRateAnnual: 0.05, laborRates: [{ role: 'Engineer', hourlyRate: 100 }], teamPool: [] });
+    const state = {
+      version: '0.16.0', msbExportKind: 'dataset', projects: [makeProject()], teamPool: [ann],
+      settings: { discountRateAnnual: 0.03, laborRates: [{ role: 'Analyst', hourlyRate: 80 }], holidays: [],
+        trafficLightThresholds: { amberPercent: 5, redPercent: 15, violetPercent: 20 } },
+    } as unknown as Parameters<ReturnType<typeof createFirestoreRepository>['mergeIntoAccount']>[0];
+    const merged = await createFirestoreRepository(UID).mergeIntoAccount(state);
+    expect(runTransactionCalls).toBe(1);
+    expect(setDocCalls, 'nothing written outside the transaction').toEqual([]);
+    expect(txSetCalls).toHaveLength(1);
+    expect(txSetCalls[0].options?.mergeFields, 'only the merged fields, never the whole document').toEqual(Object.keys(txSetCalls[0].data));
+    expect(txSetCalls[0].data.teamPool).toEqual([ann]);
+    expect(txSetCalls[0].data.discountRateAnnual, 'the account\'s own settings are not replaced').toBeUndefined();
+    expect(merged).toEqual({ pool: [ann], putIn: ['pm1'] });
   });
 });

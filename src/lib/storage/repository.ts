@@ -14,6 +14,28 @@ import type { Settings, PoolMember, Project, AppState, ProjectPrefPatch } from '
  * `ownerUid`, never on `role` (A-01): `role` is carried so that rule is visible
  * and testable, not to be used as the gate.
  */
+/** A row the recogniser reads (the SPEC's §7.6; `recognise.ts`'s `AccountRow`). */
+export interface MoveRow {
+  id: string;
+  /** `projectFingerprint` of the content as this reader sees it (their colour and archive applied). */
+  fp: string;
+  originRef: string | null;
+  /** True when the SDK's answer carried this page's own unsent write (B15: never evidence). */
+  hasPendingWrites: boolean;
+  isMember: boolean;
+}
+
+/** What the settings merge returns: the account's pool after it, and who it put in (for the second pass). */
+export interface MoveMerge {
+  pool: PoolMember[];
+  putIn: string[];
+}
+
+/** The repository of this browser: there is no account to move into. */
+export class MoveNotAvailableError extends Error {
+  constructor() { super('the move needs an account'); this.name = 'MoveNotAvailableError'; }
+}
+
 export type ProjectOwnership = Record<string, { ownerUid: string | null; role: string | null }>;
 
 export interface Repository {
@@ -146,6 +168,22 @@ export interface Repository {
 
   exportAll(): Promise<AppState>;
   importAll(state: AppState): Promise<void>;
+
+  // ── The move (v0.50.0, item 3; the SPEC's §7.4–§7.6). The ACCOUNT repository answers; this browser's refuses
+  // (`MoveNotAvailableError`): signed out there is nothing to move into.
+  /**
+   * §7.4 step 2: is the document with this id in the account, read from the SERVER. `permission-denied` is `absent`:
+   * the rules refuse a `get` of a missing document exactly as of another account's, and only an id this account minted
+   * is ever asked about (contract §7.1). Any other answer is `unknown` (the record stays `pending`).
+   */
+  existsOnServer(id: string): Promise<'exists' | 'absent' | 'unknown'>;
+  /** §7.6: every project this reader can see, as the recogniser's rows (server read; prefs applied to the content). */
+  readMoveRows(): Promise<MoveRow[]>;
+  /**
+   * §7.4 steps 3 and 6: the settings merge (`uploadMerge.ts`, R3), in one transaction on the RAW document. It adds the
+   * people the moved projects use and a rate for each role with none; the account's settings are never replaced.
+   */
+  mergeIntoAccount(state: AppState, putInBefore?: string[]): Promise<MoveMerge>;
 
   // v0.50.0 (W4, SPEC §10): `clear()` is deleted. Nothing in the app may remove this browser's or the account's
   // stores wholesale; an ending removes only the session's keys (I4).

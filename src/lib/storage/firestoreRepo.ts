@@ -8,7 +8,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/config';
 import { PROJECTS_COL, SETTINGS_COL } from '@/lib/firebase/collections';
-import type { Repository, ProjectOwnership } from './repository';
+import type { Repository, ProjectOwnership, MoveRow } from './repository';
 import type {
   Settings, PoolMember, Project, AppState, CostSnapshot, ProjectPrefsEntry, ProjectPrefPatch,
 } from '@/types/domain';
@@ -24,6 +24,7 @@ import { sameProjectContent } from './sameContent';
 import { noteCloudLoadIssue } from './cloudLoadGuard';
 import { flushAllAndWait } from './pendingSaveRegistry';
 import { mergeUploadIntoAccount, type UploadMerge } from './uploadMerge';
+import { projectFingerprint } from '@/features/account/lib/fingerprint';
 import {
   applyPrefsToProject, buildSeedEntries, EMPTY_READER_PREFS, isSeeded, orderProjects,
   readReaderPrefs, readStoredOrder, type OrderableProject, type ReaderPrefs,
@@ -581,6 +582,9 @@ export function createFirestoreRepository(uid: string): Repository {
     /** The `owner` FIELD and the reader's role (v0.47.7). On the ROW, never on the Project. */
     ownerUid: string | null;
     role: string | null;
+    /** The move's recogniser (§7.6): the document's `_originRef`, and whether this answer carried an unsent write. */
+    originRef: string | null;
+    hasPendingWrites: boolean;
   };
 
   /**
@@ -637,6 +641,9 @@ export function createFirestoreRepository(uid: string): Repository {
           // same reason as `order` and `createdAt` above.
           ownerUid: typeof data.owner === 'string' ? data.owner : null,
           role: members && typeof members === 'object' && typeof members[uid] === 'string' ? members[uid] : null,
+          originRef: typeof data._originRef === 'string' ? data._originRef : null,
+          // Missing metadata counts as unconfirmed: never evidence for the recogniser (B15).
+          hasPendingWrites: d.metadata?.hasPendingWrites !== false,
           value: docToProject(d.id, data),
         });
       } catch {
@@ -1210,6 +1217,35 @@ export function createFirestoreRepository(uid: string): Repository {
         entity: 'dataset',
         source: 'file',
       }]);
+    },
+
+    // ── The move (v0.50.0, item 3; §7.4–§7.6) ──
+    async existsOnServer(id: string): Promise<'exists' | 'absent' | 'unknown'> {
+      try {
+        const snap = await getDocFromServer(doc(fdb, PROJECTS_COL, id));
+        return snap.exists() ? 'exists' : 'absent';
+      } catch (err) {
+        // The rules refuse a `get` of a missing document (contract §7.1): for an id this account minted, a refusal
+        // means the document is absent. Anything else (offline, `unavailable`) proves nothing.
+        return (err as { code?: string })?.code === 'permission-denied' ? 'absent' : 'unknown';
+      }
+    },
+
+    async readMoveRows(): Promise<MoveRow[]> {
+      const [rows, settingsSnap] = await Promise.all([listProjectRows(), getDocFromServer(settingsRef)]);
+      const prefs = readReaderPrefs(settingsSnap.exists() ? settingsSnap.data() : undefined);
+      return rows.map((row) => ({
+        id: row.id,
+        fp: projectFingerprint(applyPrefsToProject(row.value, prefs)),
+        originRef: row.originRef,
+        hasPendingWrites: row.hasPendingWrites,
+        isMember: row.role !== null,
+      }));
+    },
+
+    async mergeIntoAccount(state: AppState, putInBefore: string[] = []) {
+      const { pool, putIn } = await takeIntoAccount(state, putInBefore);
+      return { pool, putIn };
     },
 
     async getVersion(): Promise<string> {
