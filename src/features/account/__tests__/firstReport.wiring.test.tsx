@@ -19,7 +19,7 @@ const h = vi.hoisted(() => ({
   getDoc: vi.fn(),
   setDoc: vi.fn(),
   fill: vi.fn(),
-  performSignOutCleanup: vi.fn(),
+  ending: vi.fn(),
 }));
 
 vi.mock('@/lib/firebase/config', () => ({ db: { name: 'db' }, isFirebaseAvailable: true }));
@@ -37,7 +37,17 @@ vi.mock('firebase/firestore', () => ({
   runTransaction: vi.fn(),
 }));
 vi.mock('@/lib/firebase/accountAttribution', () => ({ fillAccountAttributionIfEmpty: h.fill }));
-vi.mock('@/lib/auth/signOutCleanup', () => ({ performSignOutCleanup: h.performSignOutCleanup }));
+// v0.50.0 (W4): the endings are `endings.ts`'s; observed here by which ran, for whom, then the store's completion.
+vi.mock('@/features/account/lib/endings', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/account/lib/endings')>();
+  return {
+    ...actual,
+    endWithoutChoice: async (d: { store: { completeEnding(): void } }, kind: string, u: { uid: string }) => {
+      h.ending(kind, u.uid);
+      d.store.completeEnding();
+    },
+  };
+});
 vi.mock('@/lib/firebase/profileWrites', () => ({
   writeSpertsuiteProfile: vi.fn().mockResolvedValue(undefined),
   writeMyscrumbudgetProfile: vi.fn().mockResolvedValue(undefined),
@@ -59,7 +69,7 @@ beforeEach(() => {
   h.getDoc.mockReset();
   h.setDoc.mockReset().mockResolvedValue(undefined);
   h.fill.mockReset().mockResolvedValue(true);
-  h.performSignOutCleanup.mockReset().mockResolvedValue(undefined);
+  h.ending.mockReset();
 });
 
 describe('the boot at module evaluation', () => {
@@ -109,7 +119,7 @@ describe("auth's first report decides the set-aside record", () => {
     await mount();
     await act(async () => { h.listener?.(USER); });
     await act(async () => { await Promise.resolve(); });
-    expect(h.performSignOutCleanup).toHaveBeenCalled();
+    expect(h.ending).toHaveBeenCalledWith('terms', USER.uid);
     expect(h.fill).not.toHaveBeenCalled();
     expect(localStorage.getItem('msb:acct:attribution')).toBeNull();
     expect(localStorage.getItem('msb:acct:fromSession')).toBeNull();

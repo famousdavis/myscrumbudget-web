@@ -14,6 +14,7 @@ import type { ReactNode } from 'react';
 import DashboardPage from '../page';
 import { ToastProvider } from '@/components/Toast';
 import type { Project } from '@/types/domain';
+import { clearStoredKeys } from '@/test/clearStoredKeys';
 
 const { repo } = await vi.hoisted(async () => {
   const { createLocalStorageRepository } = await import('@/lib/storage/localStorage');
@@ -53,7 +54,7 @@ const one = (c: HTMLElement, name: string) => c.querySelectorAll<HTMLElement>(`[
 
 beforeEach(async () => {
   localStorage.clear();
-  await repo.clear();
+  clearStoredKeys();
 });
 
 describe('Projects on the frame: the heading row', () => {

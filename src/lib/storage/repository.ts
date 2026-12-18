@@ -147,7 +147,8 @@ export interface Repository {
   exportAll(): Promise<AppState>;
   importAll(state: AppState): Promise<void>;
 
-  clear(): Promise<void>;
+  // v0.50.0 (W4, SPEC §10): `clear()` is deleted. Nothing in the app may remove this browser's or the account's
+  // stores wholesale; an ending removes only the session's keys (I4).
   getVersion(): Promise<string>;
   migrateIfNeeded(): Promise<void>;
 }

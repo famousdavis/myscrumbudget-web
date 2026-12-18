@@ -67,6 +67,7 @@ vi.mock('@/components/AuthProvider', () => {
   return { useAuth: () => value };
 });
 import type { Project } from '@/types/domain';
+import { clearStoredKeys } from '@/test/clearStoredKeys';
 
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: unknown; children: ReactNode }) => (
@@ -175,7 +176,7 @@ function dropAt(el: Element, clientX: number, clientY: number) {
 
 beforeEach(async () => {
   localStorage.clear();
-  await repo.clear();
+  clearStoredKeys();
 });
 
 describe('DashboardPage — project grid', () => {

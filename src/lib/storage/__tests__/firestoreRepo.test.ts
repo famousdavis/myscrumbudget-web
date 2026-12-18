@@ -764,21 +764,6 @@ describe('the remaining repository operations', () => {
     expect(JSON.stringify(exported), 'and the other uid appears nowhere in the export').not.toContain('alice');
   });
 
-  it('clear deletes every OWNED project and the settings document', async () => {
-    queryDocs.set('p1', { name: 'A', owner: UID });
-    queryDocs.set('p2', { name: 'B', owner: UID });
-
-    const repo = createFirestoreRepository(UID);
-    await repo.clear();
-
-    expect(batchOps).toEqual([
-      { op: 'delete', id: 'p1' },
-      { op: 'delete', id: 'p2' },
-    ]);
-    // The settings doc is keyed on the uid and deleted outside the batch.
-    expect(deletedIds).toEqual([UID]);
-  });
-
   it('getVersion reports the current data version and migrateIfNeeded is a no-op', async () => {
     // Cloud data is always current — migrations run at the app layer before
     // anything reaches Firestore. Pinned so the no-op stays deliberate.

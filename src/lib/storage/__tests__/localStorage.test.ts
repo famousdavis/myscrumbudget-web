@@ -14,6 +14,7 @@ import {
   setExportAttribution,
   getChangeLog,
 } from '../fingerprint';
+import { clearStoredKeys } from '@/test/clearStoredKeys';
 
 function makeProject(overrides: Partial<Project> = {}): Project {
   return {
@@ -221,7 +222,7 @@ describe('LocalStorage Repository', () => {
       ]);
 
       const exported = await repo.exportAll();
-      await repo.clear();
+      clearStoredKeys();
 
       // Verify cleared
       expect(await repo.getProjects()).toEqual([]);
@@ -295,18 +296,6 @@ describe('LocalStorage Repository', () => {
       // hoursPerMonth should be stripped
       const settings = await repo.getSettings();
       expect((settings as unknown as Record<string, unknown>).hoursPerMonth).toBeUndefined();
-    });
-  });
-
-  describe('Clear', () => {
-    it('removes all stored data', async () => {
-      await repo.saveProject(makeProject());
-      await repo.clear();
-      const projects = await repo.getProjects();
-      expect(projects).toEqual([]);
-      // Settings should return defaults after clear
-      const settings = await repo.getSettings();
-      expect(settings).toEqual(DEFAULT_SETTINGS);
     });
   });
 

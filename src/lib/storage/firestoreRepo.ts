@@ -4,7 +4,7 @@
 
 import {
   doc, getDoc, setDoc, deleteDoc, deleteField, runTransaction, FieldPath,
-  collection, query, where, getDocs, writeBatch, getDocFromServer, getDocsFromServer,
+  collection, query, where, getDocFromServer, getDocsFromServer,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/config';
 import { PROJECTS_COL, SETTINGS_COL } from '@/lib/firebase/collections';
@@ -1210,43 +1210,6 @@ export function createFirestoreRepository(uid: string): Repository {
         entity: 'dataset',
         source: 'file',
       }]);
-    },
-
-    async clear(): Promise<void> {
-      // ⚠️ THIS ALSO DESTROYS THE READER'S PREFERENCES AND THEIR SEED MARKER
-      // (v0.42.0), because both live in the settings document deleted below. The
-      // next load then finds no marker and re-seeds from whatever the remaining
-      // project documents still carry, so the reader gets their pre-release
-      // colours and archive state back. An admin restore that writes this
-      // document whole has the same effect.
-      //
-      // ⚠️ This method has NO CALLER today — the "Clear Local Data" button uses
-      // `clearUploaded` (localUpload.ts) — which is the only reason that is a footnote
-      // rather than a defect. If one is added, decide what it should do with the
-      // marker before shipping it.
-      // Delete all owned projects
-      // ⚠️ This lists by `owner` alone, and firestore.rules keeps a DISJUNCTIVE
-      // list rule on this collection — members[uid] in [...] || owner == uid —
-      // specifically so this query is permitted. Narrowing that rule to the plain
-      // members form the other apps use would make this return PERMISSION_DENIED
-      // and clear() would silently delete nothing.
-      // ⚠️ Pinned by rules-tests/project-collections-list.test.ts in the
-      // spert-landing-page repo (`npm run test:rules`), which encodes this query AS
-      // WRITTEN and lives in a DIFFERENT repository — it will NOT fail when you
-      // edit this line.
-      const q = query(
-        collection(fdb, PROJECTS_COL),
-        where('owner', '==', uid),
-      );
-      const snap = await getDocs(q);
-      const batch = writeBatch(fdb);
-      snap.forEach((d) => {
-        batch.delete(d.ref);
-      });
-      await batch.commit();
-
-      // Delete settings doc
-      await deleteDoc(settingsRef);
     },
 
     async getVersion(): Promise<string> {

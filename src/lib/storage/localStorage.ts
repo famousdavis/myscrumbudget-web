@@ -671,7 +671,7 @@ export function createLocalStorageRepository(): Repository {
      * Every other write preserves unreadable residue; this one replaces each key
      * wholesale. Without that exemption a user whose storage is damaged could
      * never clear it — the residue would survive every write forever, including
-     * the import meant to repair it. `clear()` is exempt for the same reason.
+     * the import meant to repair it. (`clear()` was exempt too; v0.50.0 deleted it, SPEC §10.)
      */
     async importAll(state) {
       set(STORAGE_KEYS.version, state.version);
@@ -695,14 +695,6 @@ export function createLocalStorageRepository(): Repository {
         source: 'file',
       }];
       setChangeLog(withImportEvent);
-    },
-
-    // ⚠️ No caller since v0.49.3. "Clear Local Data" used it until then, and it
-    // deleted what the upload had not sent; see `clearUploaded`.
-    async clear() {
-      Object.values(STORAGE_KEYS).forEach((key) => {
-        localStorage.removeItem(key);
-      });
     },
 
     async getVersion() {

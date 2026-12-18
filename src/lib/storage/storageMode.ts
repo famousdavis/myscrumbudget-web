@@ -12,7 +12,3 @@ export function getStorageMode(): StorageMode {
   return mode === 'cloud' ? 'cloud' : 'local';
 }
 
-export function setStorageMode(mode: StorageMode): void {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(STORAGE_MODE_KEY, mode);
-}

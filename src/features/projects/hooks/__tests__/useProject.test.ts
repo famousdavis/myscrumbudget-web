@@ -20,6 +20,7 @@ vi.mock('@/components/RepositoryProvider', () => {
 });
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import type { Project } from '@/types/domain';
+import { clearStoredKeys } from '@/test/clearStoredKeys';
 
 function makeProject(overrides: Partial<Project> = {}): Project {
   return {
@@ -55,12 +56,12 @@ async function loadHook() {
 
 describe('useProject — undo/redo', () => {
   beforeEach(async () => {
-    await repo.clear();
+    clearStoredKeys();
     await repo.saveProject(makeProject());
   });
 
   afterEach(async () => {
-    await repo.clear();
+    clearStoredKeys();
   });
 
   it('loads the project and starts with empty stacks', async () => {

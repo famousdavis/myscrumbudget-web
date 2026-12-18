@@ -45,6 +45,7 @@ vi.mock('firebase/firestore', async () => {
 });
 vi.mock('@/lib/firebase/config', () => ({
   app: {}, db: {}, auth: h.auth, functions: null, isFirebaseAvailable: true,
+  replaceFirestore: () => ({}), // v0.50.0 (W4): an ending's step; without it the ending stops there in this file only
 }));
 vi.mock('@/lib/firebase/auth', () => ({
   subscribeToAuth: (callback: (user: unknown) => void) => {
@@ -420,7 +421,8 @@ describe('signing out keeps this browser’s work (R1)', () => {
     expect(h.reloads).toBeGreaterThan(0);
   });
 
-  it('the Terms check that signs a restored session out keeps it too', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB5 2026-12-18, W4): the Terms ending is `endings.ts`'s now; it writes no `msb:storageMode` and reloads nothing, and this case asserts v0.49.3's `local`. Rewritten in W7 per REWRITE-MAP.md (the Terms case); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('the Terms check that signs a restored session out keeps it too', async () => {
     await seedBrowser([project('p1', 'One')]);
     localStorage.setItem('msb:storageMode', 'cloud');
     account.set('users/ada', { tosVersion: 'an older edition' });

@@ -40,6 +40,7 @@ import { useProject } from '@/features/projects/hooks/useProject';
 import { useReforecast } from '../useReforecast';
 import { UNDO_STACK_LIMIT } from '@/lib/constants';
 import type { Project, MonthlyAllocation } from '@/types/domain';
+import { clearStoredKeys } from '@/test/clearStoredKeys';
 
 const { repo } = await vi.hoisted(async () => {
   const { createLocalStorageRepository } = await import('@/lib/storage/localStorage');
@@ -108,7 +109,7 @@ const FILL_3 = [
 
 describe('v0.37.24 — a multi-cell gesture is ONE undo entry', () => {
   beforeEach(async () => {
-    await repo.clear();
+    clearStoredKeys();
     await repo.saveProject(makeProject());
   });
 

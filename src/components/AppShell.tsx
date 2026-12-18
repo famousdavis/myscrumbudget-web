@@ -19,6 +19,7 @@ import { INVITATIONS_ENABLED } from '@/lib/featureFlags';
 import { bodyCapped } from '@/lib/nav/activeNav';
 import { registerRouterReplace } from '@/features/account/lib/routerBridge';
 import { getSwitchGate, useGate } from '@/features/account/lib/sessionRuntime';
+import { EndingNotices, EndingOverlay } from '@/features/account/components/EndingSurface';
 
 /**
  * The SPERT® Suite app frame around every MyScrumBudget screen (FRAME26, v0.45.0). It replaced the sidebar, `TopBar`
@@ -56,6 +57,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [closed, pathname]);
 
   return (
+    <>
     <div className="sf-app" data-sf="app">
       <a href="#main-content" className="sf-skip" data-sf="skip">
         Skip to main content
@@ -72,6 +74,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
         <FirstRunBanner />
         <LocalStorageWarningBanner />
+        {/* What an ending says (§8): outside PageGate, so it lives through the gate and the page's remount. */}
+        <EndingNotices />
       </div>
       <main
         id="main-content"
@@ -86,5 +90,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </main>
       <Footer />
     </div>
+    {/* The ending's question and live region (§8), after .sf-app as the toast container is: not part of the frame. */}
+    <EndingOverlay />
+    </>
   );
 }

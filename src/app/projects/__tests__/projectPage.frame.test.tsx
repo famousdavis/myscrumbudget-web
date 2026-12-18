@@ -15,6 +15,7 @@ import type { ReactNode } from 'react';
 import ProjectPage from '../[id]/page';
 import { ToastProvider } from '@/components/Toast';
 import type { Project } from '@/types/domain';
+import { clearStoredKeys } from '@/test/clearStoredKeys';
 
 const { repo } = await vi.hoisted(async () => {
   const { createLocalStorageRepository } = await import('@/lib/storage/localStorage');
@@ -59,7 +60,7 @@ function renderPage(id: string) {
 
 beforeEach(async () => {
   localStorage.clear();
-  await repo.clear();
+  clearStoredKeys();
   window.matchMedia = vi.fn().mockImplementation(() => ({
     matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
   })) as unknown as typeof window.matchMedia;

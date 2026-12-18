@@ -13,7 +13,7 @@ import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-const REWRITE_IN_PLACE_MAX = 32;
+const REWRITE_IN_PLACE_MAX = 33; // W4 (Build-ACCT-MSB5): + the Terms case
 const MARKER = /^\s*\/\/ REWRITE-IN-PLACE \(v0\.50\.0/;
 
 function walk(dir: string, out: string[]): string[] {

@@ -24,6 +24,7 @@ import { ToastProvider } from '@/components/Toast';
 import type { Project } from '@/types/domain';
 import { register, registerKeyed } from '@/lib/storage/pendingSaveRegistry';
 import { isLeaving } from '@/lib/firebase/leftProjects';
+import { clearStoredKeys } from '@/test/clearStoredKeys';
 
 type Ownership = Record<string, { ownerUid: string | null; role: string | null }>;
 
@@ -109,7 +110,7 @@ const OWNERSHIP: Ownership = {
 
 beforeEach(async () => {
   localStorage.clear();
-  await repo.clear();
+  clearStoredKeys();
   leaveProjectMock.mockReset();
   state.ownership = { ...OWNERSHIP };
   await repo.saveProject(makeProject('p-own', 'Mine'));

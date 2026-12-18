@@ -34,7 +34,8 @@ import { navigateHome } from './routerBridge';
 import { currentGeneration } from './generation';
 import { ACCT, TOS_KEY } from './keys';
 
-const INVITE_SESSION_KEY = 'msb:invite-session';
+/** The invite token's sessionStorage key (`useInvitationLanding`'s; `endings.page.test` pins that they agree). */
+export const INVITE_SESSION_KEY = 'msb:invite-session';
 
 /** The steps the wiring supplies: the endings (§8) and §4.6's steps 0–3. */
 export type SessionHandlers = Pick<

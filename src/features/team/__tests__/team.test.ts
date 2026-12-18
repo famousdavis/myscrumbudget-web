@@ -8,6 +8,7 @@ import { createLocalStorageRepository } from '@/lib/storage/localStorage';
 import type { Project, PoolMember, ProjectAssignment, Reforecast } from '@/types/domain';
 import { resolveAssignments, getActiveReforecast } from '@/lib/utils/teamResolution';
 import { useTeam } from '../hooks/useTeam';
+import { clearStoredKeys } from '@/test/clearStoredKeys';
 
 const repo = createLocalStorageRepository();
 
@@ -82,7 +83,7 @@ const pool: PoolMember[] = [
 
 describe('Team Assignment CRUD (per-reforecast)', () => {
   beforeEach(async () => {
-    await repo.clear();
+    clearStoredKeys();
   });
 
   it('adds an assignment to the active reforecast', async () => {
@@ -174,7 +175,7 @@ describe('Team Assignment CRUD (per-reforecast)', () => {
 
 describe('Per-reforecast roster independence', () => {
   beforeEach(async () => {
-    await repo.clear();
+    clearStoredKeys();
   });
 
   function projectWithTwoReforecasts(): Project {

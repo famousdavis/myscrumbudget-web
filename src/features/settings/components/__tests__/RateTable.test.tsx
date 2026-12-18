@@ -606,8 +606,8 @@ describe('RateTable — Getting Started deep link (v0.37.16)', () => {
 
   it('expanding the section by hand still marks step 1 reviewed', () => {
     // [REGRESSION] The pre-v0.37.16 path, and nothing in this repo pinned it
-    // before now — the only other test naming this key is
-    // signOutCleanup.test.ts:35, which pins that it is CLEARED, not written.
+    // before now. (v0.50.0: signOutCleanup.test.ts, which pinned that sign-out
+    // CLEARED it, is gone; an ending now keeps it: endings.page.test's T2 test.)
     // Making the section controlled must not cost the click path its write.
     renderPlain();
     expect(localStorage.getItem('msb:acct:ratesReviewed')).toBeNull();

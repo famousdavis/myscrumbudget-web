@@ -11,9 +11,8 @@
  * the first report's decision (once), the settle, and the after-settle writes. `useAuth()` keeps its shape: `user` is
  * the Firebase user only once the store has SETTLED that person, and `loading` is the store's `restoring`.
  *
- * ⚠️ W2 → W4 (the wiring's commits): until W4 installs the ending runner, the Terms and elsewhere endings and the
- * sign-out by choice still call v0.49.3's `performSignOutCleanup`, so this commit changes who decides, not what an
- * ending does. W4 replaces all three and deletes `signOutCleanup.ts`.
+ * The endings (§8) are `endingSteps.ts`'s, installed into the store on mount (W4): Terms, elsewhere and a change of
+ * person run from the store's reports; `signOut` is the ending by choice. None of them reloads the page (T9).
  */
 import '@/features/account/lib/bootEntry';
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react';
@@ -24,9 +23,9 @@ import {
   signInWithMicrosoft as doSignInMicrosoft,
   signInWithGoogle as doSignInGoogle,
 } from '@/lib/firebase/auth';
-import { performSignOutCleanup } from '@/lib/auth/signOutCleanup';
+import { installEndings, signOutByChoice } from '@/features/account/lib/endingSteps';
 import {
-  getSessionStore, reportAuth, useSession, installSessionHandlers, beginInteractiveSignIn, endInteractiveSignIn,
+  reportAuth, useSession, beginInteractiveSignIn, endInteractiveSignIn,
 } from '@/features/account/lib/sessionRuntime';
 
 interface AuthContextType {
@@ -55,16 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
 
   useEffect(() => {
-    const store = getSessionStore();
-    // Interim (W2 → W4): v0.49.3's clean-up as the endings' steps, then the store's own completion.
-    installSessionHandlers({
-      termsEnding: async () => {
-        try { await performSignOutCleanup(); } finally { store.completeEnding(); }
-      },
-      elsewhereEnding: async (u) => {
-        try { await performSignOutCleanup(u.uid); } finally { store.completeEnding(); }
-      },
-    });
+    installEndings();
     if (!isFirebaseAvailable) {
       void reportAuth(null);
       return;
@@ -77,11 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signInWithMicrosoft = useCallback(() => interactive(doSignInMicrosoft), []);
   const signInWithGoogle = useCallback(() => interactive(doSignInGoogle), []);
-  const signOut = useCallback(async () => {
-    const store = getSessionStore();
-    store.beginEnding('choice'); // B7: the reason first, so the null that follows is this page's own
-    try { await performSignOutCleanup(); } finally { store.completeEnding(); }
-  }, []);
+  const signOut = useCallback(async () => { await signOutByChoice(); }, []);
 
   const settled = session.status === 'signedIn' && firebaseUser !== null && firebaseUser.uid === session.user?.uid;
   return (
