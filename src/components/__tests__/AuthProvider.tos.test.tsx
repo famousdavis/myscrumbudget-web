@@ -5,7 +5,7 @@
 /**
  * The Terms check AuthProvider runs when an auth state resolves.
  *
- * A first sign-in comes through TosConsentModal, which stores the current
+ * A first sign-in comes through the Terms dialog (v0.50.0; TosConsentModal before), which stores the current
  * edition in this browser before the popup opens, so the provider writes the
  * acceptance record. A session restored without that local acceptance must
  * not be stamped with the current edition: the provider trusts the record only
@@ -236,7 +236,7 @@ describe('AuthProvider — a session restored without the current acceptance in 
 
 describe('AuthProvider — the current acceptance is in this browser', () => {
   it('records the acceptance of a first sign-in made through the consent modal', async () => {
-    localStorage.setItem(TOS_STORAGE_KEY, TOS_VERSION); // TosConsentModal sets it before the popup
+    localStorage.setItem(TOS_STORAGE_KEY, TOS_VERSION); // accepting the Terms dialog stores it before the popup (useSignInWithTosGate, v0.50.0)
     const result = await resolveAuth(USER, true);
 
     await waitFor(() => expect(acceptanceWrites()).toHaveLength(1));
