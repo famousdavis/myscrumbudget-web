@@ -72,11 +72,12 @@ describe('the one sign-in (ACCOUNT-CONTRACT §6, v0.50.0)', () => {
     const { result } = renderHook(() => useSignInWithTosGate());
     await act(async () => { result.current.handleSignIn('microsoft'); });
     expect(result.current.showTosModal).toBe(true);
-    mocks.signInWithMicrosoft.mockImplementation(async () => {
-      expect(localStorage.getItem(TOS_STORAGE_KEY), 'stored before the popup').toBe(TOS_VERSION);
-    });
+    // Read inside the popup, asserted outside it: an expect thrown in the mock is a failed popup, which the hook catches.
+    let atPopup: string | null = 'not opened';
+    mocks.signInWithMicrosoft.mockImplementation(async () => { atPopup = localStorage.getItem(TOS_STORAGE_KEY); });
     await act(async () => { result.current.handleTosAccepted(); });
     expect(mocks.signInWithMicrosoft).toHaveBeenCalledTimes(1);
+    expect(atPopup, 'stored before the popup').toBe(TOS_VERSION);
     expect(result.current.showTosModal).toBe(false);
   });
 
