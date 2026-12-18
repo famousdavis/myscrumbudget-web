@@ -9,10 +9,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createSessionStore, type SessionUser, type SessionStore } from '../lib/session';
 import {
-  endByChoice, endWithoutChoice, changePerson, outcomeOf, endingNoticeLines,
+  endByChoice, endWithoutChoice, changePerson, outcomeOf, endingNoticeLines, endingAnnouncement,
   type EndingDeps, type EndingSnapshot, type EndingOutcome, type HeldProject,
 } from '../lib/endings';
-import { UNSENT_KEPT_ADDENDUM, UNSENT_LOST_ADDENDUM, termsSignOutNotice, signedOutElsewhereNotice } from '@/lib/spert-account';
+import {
+  UNSENT_KEPT_ADDENDUM, UNSENT_LOST_ADDENDUM, termsSignOutNotice, signedOutElsewhereNotice, signedOutAnnouncement,
+} from '@/lib/spert-account';
 import { APP_WORDS } from '../lib/words';
 import { resetFirstReportForTests } from '../lib/firstReport';
 
@@ -109,7 +111,7 @@ describe('§8.1 by choice', () => {
     expect(log, 'no question').not.toContain('ask');
     expect(log, 'the hold is kept').toContain('keepHolds:1');
     expect(log.indexOf('keepHolds:1')).toBeLessThan(log.indexOf('closeWriteTarget'));
-    expect(outcomes).toEqual([{ kind: 'elsewhere', outcome: { kept: 1, lost: false } }]);
+    expect(outcomes).toEqual([{ kind: 'elsewhere', outcome: { kept: 1, lost: false, refused: 0 } }]);
   });
   it('D3: a null during the question closes it (\'closed\'): continues as §8.3, and the hold is kept', async () => {
     const d = deps({
@@ -119,13 +121,13 @@ describe('§8.1 by choice', () => {
     expect(await endByChoice(d, ADA)).toBe('ended');
     expect(log, 'the hold is kept').toContain('keepHolds:1');
     expect(log.indexOf('keepHolds:1')).toBeLessThan(log.indexOf('closeWriteTarget'));
-    expect(outcomes).toEqual([{ kind: 'elsewhere', outcome: { kept: 1, lost: false } }]);
+    expect(outcomes).toEqual([{ kind: 'elsewhere', outcome: { kept: 1, lost: false, refused: 0 } }]);
   });
   it('D3: the person\'s own "Sign out anyway": no hold, and the outcome says it was not kept', async () => {
     const d = deps({ snapshot: vi.fn(() => HELD), ask: vi.fn(async () => 'anyway' as const) });
     expect(await endByChoice(d, ADA)).toBe('ended');
     expect(log.some((l) => l.startsWith('keepHolds'))).toBe(false);
-    expect(outcomes).toEqual([{ kind: 'choice', outcome: { kept: 0, lost: true } }]);
+    expect(outcomes).toEqual([{ kind: 'choice', outcome: { kept: 0, lost: true, refused: 0 } }]);
   });
   it('the question: Stay keeps the session; Keep writes the holds', async () => {
     const stay = deps({ snapshot: vi.fn(() => HELD), ask: vi.fn(async () => 'stay' as const) });
@@ -159,7 +161,7 @@ describe('§8.2 Terms and §8.3 elsewhere', () => {
     await endWithoutChoice(d, 'terms', ADA);
     expect(log.indexOf('keepHolds:1'), 'the hold is kept').toBeGreaterThan(-1);
     expect(log.indexOf('keepHolds:1')).toBeLessThan(log.indexOf('closeWriteTarget'));
-    expect(outcomes).toEqual([{ kind: 'terms', outcome: { kept: 1, lost: false } }]);
+    expect(outcomes).toEqual([{ kind: 'terms', outcome: { kept: 1, lost: false, refused: 0 } }]);
     expect(endingNoticeLines('terms', outcomes[0].outcome, APP_WORDS)).toEqual([termsSignOutNotice(APP_WORDS)]);
   });
   it('D2: Terms with an unholdable change: the notice carries the lost line', async () => {
@@ -200,7 +202,7 @@ describe('D4: the notice says only what happened', () => {
       keepHolds: vi.fn(() => ({ written: [], refused: ['p1'] })),
     });
     await endWithoutChoice(d, 'elsewhere', ADA);
-    expect(outcomes[0].outcome).toEqual({ kept: 0, lost: true });
+    expect(outcomes[0].outcome).toEqual({ kept: 0, lost: true, refused: 1 });
     expect(endingNoticeLines('elsewhere', outcomes[0].outcome, APP_WORDS))
       .toEqual([signedOutElsewhereNotice(APP_WORDS), UNSENT_LOST_ADDENDUM]);
   });
@@ -210,7 +212,7 @@ describe('D4: the notice says only what happened', () => {
       keepHolds: vi.fn(() => ({ written: ['p1'], refused: ['p2'] })),
     });
     await endWithoutChoice(d, 'elsewhere', ADA);
-    expect(outcomes[0].outcome).toEqual({ kept: 1, lost: true });
+    expect(outcomes[0].outcome).toEqual({ kept: 1, lost: true, refused: 1 });
     expect(endingNoticeLines('elsewhere', outcomes[0].outcome, APP_WORDS))
       .toEqual([signedOutElsewhereNotice(APP_WORDS), UNSENT_KEPT_ADDENDUM, UNSENT_LOST_ADDENDUM]);
   });
@@ -221,6 +223,31 @@ describe('D4: the notice says only what happened', () => {
   it('nothing unsent: the bare notice; a change of person: none', () => {
     expect(endingNoticeLines('elsewhere', outcomeOf(EMPTY, { written: [], refused: [] }), APP_WORDS))
       .toEqual([signedOutElsewhereNotice(APP_WORDS)]);
-    expect(endingNoticeLines('person', { kept: 0, lost: true }, APP_WORDS)).toEqual([]);
+    expect(endingNoticeLines('person', { kept: 0, lost: true, refused: 1 }, APP_WORDS)).toEqual([]);
+  });
+});
+
+describe('D7: a hold the person chose to keep, and storage refused, is named', () => {
+  it('by choice, Keep, the hold refused: the lost line in the notices slot; the announcement as before', async () => {
+    const d = deps({
+      snapshot: vi.fn(() => HELD),
+      ask: vi.fn(async () => 'keep' as const),
+      keepHolds: vi.fn(() => ({ written: [], refused: ['p1'] })),
+    });
+    await endByChoice(d, ADA);
+    expect(outcomes[0]).toEqual({ kind: 'choice', outcome: { kept: 0, lost: true, refused: 1 } });
+    expect(endingNoticeLines('choice', outcomes[0].outcome, APP_WORDS)).toEqual([UNSENT_LOST_ADDENDUM]);
+    expect(endingAnnouncement('choice', APP_WORDS)).toBe(signedOutAnnouncement(APP_WORDS));
+  });
+  it('by choice, Keep, the hold written: no notice', async () => {
+    const d = deps({ snapshot: vi.fn(() => HELD), ask: vi.fn(async () => 'keep' as const) });
+    await endByChoice(d, ADA);
+    expect(endingNoticeLines('choice', outcomes[0].outcome, APP_WORDS)).toEqual([]);
+  });
+  it('by choice, "Sign out anyway": the question already named the loss, so no notice repeats it', async () => {
+    const d = deps({ snapshot: vi.fn(() => HELD), ask: vi.fn(async () => 'anyway' as const) });
+    await endByChoice(d, ADA);
+    expect(endingNoticeLines('choice', outcomes[0].outcome, APP_WORDS)).toEqual([]);
+    expect(endingAnnouncement('terms', APP_WORDS)).toBeNull();
   });
 });

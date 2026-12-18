@@ -52,10 +52,14 @@ export interface KeepResult {
   refused: string[];
 }
 
-/** What the notice may say (D4): how many holds were written, and whether anything unsent was not kept. */
+/**
+ * What the notice may say (D4): how many holds were written, whether anything unsent was not kept, and how many holds
+ * storage refused (D7).
+ */
 export interface EndingOutcome {
   kept: number;
   lost: boolean;
+  refused: number;
 }
 
 export interface EndingDeps {
@@ -91,18 +95,25 @@ const hasUnsent = (s: EndingSnapshot): boolean => s.holds.length > 0 || s.unhold
  */
 export function outcomeOf(snap: EndingSnapshot, kept: KeepResult | null): EndingOutcome {
   const written = kept ? snap.holds.filter((h) => kept.written.includes(h.sourceId)).length : 0;
-  return { kept: written, lost: snap.unholdable || snap.lost.length > 0 || written < snap.holds.length };
+  const refused = kept ? snap.holds.filter((h) => kept.refused.includes(h.sourceId)).length : 0;
+  return { kept: written, lost: snap.unholdable || snap.lost.length > 0 || written < snap.holds.length, refused };
+}
+
+/** By choice, the polite live region's line (contract §8.1); the other endings announce nothing there. */
+export function endingAnnouncement(kind: EndingKind, w: AppWords): string | null {
+  return kind === 'choice' ? signedOutAnnouncement(w) : null;
 }
 
 /**
- * The lines an ending shows (contract §8): by choice, the polite announcement; Terms, its notice with the lost line
+ * The notices slot's lines for an ending (contract §8): by choice, the lost line only when a hold the person chose to keep
+ * was refused by storage (D7, contract §8.1/K8; what the question already named does not repeat); Terms, its notice with the lost line
  * (no kept line: the contract gives Terms none, D2); elsewhere, its notice with the kept line only when a hold was
  * written and the lost line whenever anything was not kept (D20, D4); a change of person, none (C8, R-MSB-15).
  */
 export function endingNoticeLines(kind: EndingKind, o: EndingOutcome, w: AppWords): string[] {
   const lostLine = o.lost ? [UNSENT_LOST_ADDENDUM] : [];
   switch (kind) {
-    case 'choice': return [signedOutAnnouncement(w)];
+    case 'choice': return o.refused > 0 ? [UNSENT_LOST_ADDENDUM] : [];
     case 'terms': return [termsSignOutNotice(w), ...lostLine];
     case 'elsewhere': return [signedOutElsewhereNotice(w), ...(o.kept > 0 ? [UNSENT_KEPT_ADDENDUM] : []), ...lostLine];
     case 'person': return [];
