@@ -1,0 +1,73 @@
+// Copyright (C) 2026 William W. Davis, MSPM, PMP. All rights reserved.
+// Licensed under the GNU General Public License v3.0.
+// See LICENSE file in the project root for full license text.
+
+/**
+ * The hold's `shared` flag (Orch's amendment 2 to the wiring GO): it says "shared WITH YOU", which is true only when
+ * someone else owns the project (`fromSharedItem`; contract §7.3). An owner's own project that the owner shared with
+ * others is held with `shared: false`, and must stay so after a local edit and after a listener reload. An editor's
+ * project is held with `shared: true`. Do not "fix" the owner's case: `firestoreRepo.getProject` attaches `_isOwner`
+ * for the owner on every read, and `saveProject` keeps it.
+ *
+ * ⚠️ This pins the hold; the offer's line (no `fromSharedItem` for the owner's case, the line for the editor's) is
+ * pinned with the offer itself (item 3, the move's candidates and holds).
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { renderHook, act, waitFor } from '@testing-library/react';
+import type { Project } from '@/types/domain';
+
+const H = vi.hoisted(() => ({ isOwner: true }));
+const read = (): Project => ({
+  id: 'p1', name: 'Lantern Example', startDate: '2027-01-04', endDate: '2027-06-30', activeReforecastId: 'rf1',
+  reforecasts: [{
+    id: 'rf1', name: 'Baseline', createdAt: '2026-12-01T00:00:00.000Z', startDate: '2027-01-04', endDate: '2027-06-30',
+    reforecastDate: '2026-12-01', allocations: [], assignments: [], productivityWindows: [], actualCost: 0,
+    baselineBudget: 10000,
+  }],
+  ...(H.isOwner ? { _isOwner: true } : {}),
+} as unknown as Project);
+const never = () => new Promise<void>(() => {}); // the edit stays unsent, so it is held
+const REPO = {
+  repository: { getProject: vi.fn(async () => read()), saveProject: never, saveProjectIfUnchanged: never },
+  isCloud: true,
+};
+vi.mock('@/components/RepositoryProvider', () => ({ useRepository: () => REPO }));
+vi.mock('@/components/Toast', () => ({ addToastGlobal: () => {}, useToast: () => ({ addToast: () => {} }) }));
+
+const { useProject } = await import('@/features/projects/hooks/useProject');
+const { takeHolds, cancelAll } = await import('@/lib/storage/pendingSaveRegistry');
+const { cloudSyncBus } = await import('@/lib/firebase/cloudSyncBus');
+
+async function openAndEdit() {
+  const hk = renderHook(() => useProject('p1'));
+  await waitFor(() => expect(hk.result.current.project?.name).toBe('Lantern Example'));
+  act(() => { hk.result.current.updateProject((p) => ({ ...p, name: 'Lantern Renamed' })); });
+  return hk;
+}
+
+beforeEach(() => { cancelAll(); });
+
+describe('the hold\'s shared flag', () => {
+  it('an owner\'s project (shared with others or not) is held with shared: false, after a local edit', async () => {
+    H.isOwner = true;
+    const hk = await openAndEdit();
+    expect(takeHolds()).toEqual([expect.objectContaining({ sourceId: 'p1', name: 'Lantern Renamed', shared: false })]);
+    hk.unmount();
+  });
+
+  it('an owner\'s project is still held with shared: false after a listener reload', async () => {
+    H.isOwner = true;
+    const hk = await openAndEdit();
+    await act(async () => { cloudSyncBus.emit('projects'); });
+    await act(async () => { await Promise.resolve(); });
+    expect(takeHolds()).toEqual([expect.objectContaining({ sourceId: 'p1', shared: false })]);
+    hk.unmount();
+  });
+
+  it('an editor\'s project (someone else owns it) is held with shared: true', async () => {
+    H.isOwner = false;
+    const hk = await openAndEdit();
+    expect(takeHolds()).toEqual([expect.objectContaining({ sourceId: 'p1', shared: true })]);
+    hk.unmount();
+  });
+});
