@@ -39,6 +39,8 @@ interface RepositoryContextValue {
   repository: Repository;
   /** True when the session is signed in and settled: the page uses the account. */
   isCloud: boolean;
+  /** The settled person's uid when `isCloud`, else null (B4 reads this person's holds). */
+  uid: string | null;
 }
 
 const RepositoryContext = createContext<RepositoryContextValue | null>(null);
@@ -82,7 +84,7 @@ export function RepositoryProvider({ children }: { children: ReactNode }) {
   const repository = closed ? theSentinel() : target;
 
   const value = useMemo<RepositoryContextValue>(
-    () => ({ repository, isCloud: uid !== null }),
+    () => ({ repository, isCloud: uid !== null, uid }),
     [repository, uid],
   );
 

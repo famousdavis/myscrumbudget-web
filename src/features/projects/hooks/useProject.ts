@@ -16,6 +16,8 @@ import { useUnreachableRetry, isFirstLoadUnreachable, type LoadState } from '@/f
 import { isLeaving } from '@/lib/firebase/leftProjects';
 import { sameProjectContent } from '@/lib/storage/sameContent';
 import { registerHoldable } from '@/lib/storage/pendingSaveRegistry';
+import { refusedUrlGoesHome } from '@/features/account/lib/refusedUrl';
+import { navigateHome } from '@/features/account/lib/routerBridge';
 
 function pushBounded(stack: Project[], snapshot: Project): Project[] {
   const next = [...stack, snapshot];
@@ -25,7 +27,7 @@ function pushBounded(stack: Project[], snapshot: Project): Project[] {
 }
 
 export function useProject(id: string) {
-  const { repository } = useRepository();
+  const { repository, uid } = useRepository();
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
   // v0.50.0 (§6.1–§6.2): a first load that failed is unreachable; a later failed read keeps what loaded.
@@ -174,12 +176,19 @@ export function useProject(id: string) {
     return false;
   }, []);
 
-  /** A read failed: a first load is unreachable (§6.2); a later one keeps what loaded (§6.1) and toasts. */
-  const readFailed = useCallback((err: unknown) => {
+  /**
+   * A read failed: a first load is unreachable (§6.2); a later one keeps what loaded (§6.1) and toasts. Returns
+   * `'home'` when the page is leaving for Projects (B4), so the skeleton stays up until it does.
+   */
+  const readFailed = useCallback((err: unknown): 'home' | void => {
     // v0.47.6 (A-01): the reader is leaving this project, so a refused read is
     // the expected result, not a fault. Stay quiet and keep what is on screen
     // until the page navigates away. See `leftProjects.ts`.
     if ((err as { code?: string })?.code === 'permission-denied' && isLeaving(id)) return;
+    // B4 (§4.6; contract §6.2): a restore kept a URL the account refuses, and the id is this browser's or held. Go to
+    // Projects with no notice and no toast; nothing on this page is applied or cleared.
+    // `navigateHome()` is false only with no router registered: the usual handling then follows, never a skeleton left up.
+    if (refusedUrlGoesHome(err, !loadedRef.current, id, uid, window.localStorage) && navigateHome()) return 'home';
     if (isFirstLoadUnreachable(err, loadedRef.current ? true : null)) {
       setLoadState('unreachable'); // §6.2: the body says so and the hook keeps trying; no toast
       return;
@@ -191,11 +200,12 @@ export function useProject(id: string) {
     // §6.1: a later failed read keeps the project that loaded (v0.49.3 blanked it here). A refusal still clears it:
     // the reader lost access (v0.47.6's owner removal), and a copy kept on screen would take edits that cannot land.
     if (!loadedRef.current || (err as { code?: string })?.code === 'permission-denied') applyProject(null);
-  }, [id, applyProject]);
+  }, [id, uid, applyProject]);
 
   const reload = useCallback(async () => {
     const seq = ++readSeqRef.current;
     const saveVersion = saveVersionRef.current;
+    let goingHome = false;
     // v0.38.0: `getProject` reads through `getProjects`, which now THROWS when
     // stored data is unreadable rather than silently reporting an empty list.
     // Without this catch that rejection is unhandled and the page sits on the
@@ -223,9 +233,10 @@ export function useProject(id: string) {
       setLoadState('loaded');
     } catch (err) {
       if (!mountedRef.current) return; // v0.49.2 rule 1
-      readFailed(err);
+      if (readFailed(err) === 'home') goingHome = true;
     } finally {
-      if (mountedRef.current) setLoading(false);
+      // B4: leaving for Projects; "Project not found." must not flash before the route changes.
+      if (mountedRef.current && !goingHome) setLoading(false);
     }
   }, [id, applyProject, repository, hasUnsentEdit, isOwnCopy, supersedeFailed, readFailed]);
 

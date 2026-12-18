@@ -3,9 +3,9 @@
 // See LICENSE file in the project root for full license text.
 
 /**
- * The endings' real steps (the SPEC's §8; W4 of the wiring), installed into THE session store. `endings.ts` holds the
- * order and is pure; this module supplies each step and the small state the question and the notices read
- * (`EndingSurface`).
+ * The endings' real steps (the SPEC's §8; W4 of the wiring) and §4.6's in-place steps 0–3 (W5), installed into THE
+ * session store. `endings.ts` holds the order and is pure; this module supplies each step and the small state the
+ * question and the notices read (`EndingSurface`).
  *
  * - `blur`: the focused field, blurred inside `flushSync` so its commit runs now, then one task (B2).
  * - `snapshot`: the holds from page memory, whether anything unholdable is unsent, and this generation's `lost` entries
@@ -174,10 +174,29 @@ export function createEndingDeps(): EndingDeps {
   };
 }
 
-/** Installs the endings into THE session store (W4). Idempotent: the store reads the handlers at each ending. */
+/**
+ * §4.6 steps 0–3 (W5): becoming signed in from a page on this browser (an interactive sign-in, or a late settle with no
+ * hint). The store runs it before it settles, so the page still writes to this browser throughout:
+ * 0. blur the focused field inside `flushSync`, then one task (B2: a draft that commits on blur reaches its hook);
+ * 1. flush this browser's waiting saves and wait (C3, B14). They are local and land at once; bounded as the endings are;
+ * 2. in one task, `cancelAll()` and close the switch gate (the body shows "Loading…", every consumer gets the sentinel);
+ * 3. `router.replace('/')`.
+ * ⚠️ Step 1 comes BEFORE step 2: with `cancelAll` first, an edit still in its debounce is dropped (B14's falsifier).
+ * A restore with the hint runs none of this (the store decides; C§6.2).
+ */
+export async function beforeInPlaceSettle(): Promise<void> {
+  await blur();
+  await boundedFlush(flushAllAndWait);
+  cancelAll();
+  getSwitchGate().close();
+  navigateHome();
+}
+
+/** Installs the endings and §4.6's steps into THE session store. Idempotent: the store reads the handlers each time. */
 export function installEndings(): void {
   const d = createEndingDeps();
   installSessionHandlers({
+    beforeInPlaceSettle,
     termsEnding: (u) => endWithoutChoice(d, 'terms', u),
     elsewhereEnding: (u) => endWithoutChoice(d, 'elsewhere', u),
     changeOfPerson: (from) => changePerson(d, from),

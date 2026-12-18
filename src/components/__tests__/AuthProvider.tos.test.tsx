@@ -16,7 +16,7 @@
  * the invitation claim and the sign-out cleanup are spies.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import type { User } from 'firebase/auth';
@@ -136,6 +136,13 @@ beforeEach(() => {
   h.ending.mockReset();
   h.writeSpertsuiteProfile.mockResolvedValue(undefined);
   h.writeMyscrumbudgetProfile.mockResolvedValue(undefined);
+});
+
+// W5: a sign-in's settle now awaits §4.6's in-place steps (a blur task, a flush). A test that answers the Terms read
+// last ("does not sign the user back in…") leaves that settle running; drained here, or its generation bump lands in
+// the next test and abandons that test's settle.
+afterEach(async () => {
+  await act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); });
 });
 
 describe('AuthProvider — a session restored without the current acceptance in this browser', () => {

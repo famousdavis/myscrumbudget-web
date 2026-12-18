@@ -12,12 +12,18 @@
  * - **C11's §5.1 rows (the stale writer):** a consumer that outlives the gate (as the invitation banner does) writes
  *   through every §5.1 writer while the gate is closed; nothing reaches either store.
  *
- * The gate is closed here by an installed `beforeInPlaceSettle` that does §4.6 steps 2 and 3 only (close, then
- * `replace('/')`); W5 installs the real steps 0–3. The account is a fake repository whose first read the test holds.
+ * - **T13's C3 half (W5):** an interactive sign-in from a page on this browser runs §4.6 steps 0–3 for real
+ *   (`beforeInPlaceSettle`): this browser's waiting save lands in `msb:settings` BEFORE the gate closes, and nothing of
+ *   it reaches the account.
+ * - **B14's late settle (W5):** a settle with no hint and no popup (Firebase restoring a session this page did not know
+ *   of) takes the same steps: a project edit still in its debounce is in `msb:projects`.
+ *
+ * The gate is closed by the REAL `beforeInPlaceSettle` (W5; W3 used a stand-in that did steps 2 and 3 only). The
+ * account is a fake repository whose first read the test holds.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useEffect } from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useRepository, RepositoryGate } from '@/components/RepositoryProvider';
 import type { Repository } from '@/lib/storage/repository';
 
@@ -75,7 +81,10 @@ import {
   getSessionStore, getSwitchGate, installSessionHandlers, resetSessionRuntimeForTests,
 } from '@/features/account/lib/sessionRuntime';
 import { resetRepositoryProviderForTests } from '@/components/RepositoryProvider';
-import { navigateHome } from '@/features/account/lib/routerBridge';
+import { beforeInPlaceSettle } from '@/features/account/lib/endingSteps';
+import { useSettings } from '@/features/settings/hooks/useSettings';
+import { useProject } from '@/features/projects/hooks/useProject';
+import { cancelAll } from '@/lib/storage/pendingSaveRegistry';
 import { isWriteTargetClosed } from '@/lib/storage/sentinelRepo';
 import { TOS_VERSION } from '@/lib/tos/tosConstants';
 import { TOS_KEY } from '@/features/account/lib/keys';
@@ -125,8 +134,8 @@ beforeEach(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({
     matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
   })) as unknown as typeof window.matchMedia;
-  // §4.6 steps 2 and 3 (W5 installs the real 0–3).
-  installSessionHandlers({ beforeInPlaceSettle: async () => { getSwitchGate().close(); navigateHome(); } });
+  cancelAll(); // the module-singleton queue registry: nothing waits from an earlier test
+  installSessionHandlers({ beforeInPlaceSettle }); // §4.6 steps 0–3, the real ones (W5)
 });
 
 async function mountSignedOut() {
@@ -189,7 +198,8 @@ describe('the switch gate in the page (C1, C2)', () => {
 
   it('a settled first load does not open the gate until / has committed', async () => {
     await mountSignedOut();
-    // Steps 2 only: close, and no replace, so the path stays on /settings until the test moves it.
+    // A stand-in for step 2 alone (close, no replace), so the path stays on /settings: this pins the GATE's rule, not
+    // the steps.
     installSessionHandlers({ beforeInPlaceSettle: async () => { getSwitchGate().close(); } });
     nav.replaces = [];
     await signIn();
@@ -239,5 +249,63 @@ describe('C11, §5.1 rows: a writer that outlives the gate reaches neither store
     await expect(write(held.repo!)).rejects.toSatisfy(isWriteTargetClosed);
     expect(stores(), "this browser's three stores").toEqual(before);
     expect(account.writes, 'the account').toEqual([]);
+  });
+});
+
+describe('§4.6 steps 0–3 at a sign-in from a page on this browser (W5: T13\'s C3 half, B14\'s late settle)', () => {
+  /** A Settings page on this browser: one edit, left in its 500 ms debounce. */
+  function SettingsPage() {
+    const { settings, updateSettings } = useSettings();
+    if (!settings) return null;
+    return (
+      <button type="button" data-testid="edit" onClick={() => updateSettings((s) => ({ ...s, discountRateAnnual: 0.07 }))}>
+        edit
+      </button>
+    );
+  }
+  const storedRate = () => (JSON.parse(localStorage.getItem('msb:settings') ?? 'null') as { discountRateAnnual?: number } | null)
+    ?.discountRateAnnual;
+
+  it('C3: the waiting settings save lands in msb:settings BEFORE the gate closes; the account gets none of it', async () => {
+    render(<Shell><SettingsPage /></Shell>);
+    fireEvent.click(await screen.findByTestId('edit'));
+    expect(storedRate(), 'precondition: the edit is still in its debounce').not.toBe(0.07);
+    const atClose: Array<number | undefined> = [];
+    const off = getSwitchGate().subscribe(() => { if (getSwitchGate().getState().closed) atClose.push(storedRate()); });
+
+    await signIn();
+    off();
+
+    expect(atClose, "msb:settings when the gate closed").toEqual([0.07]);
+    expect(storedRate()).toBe(0.07);
+    expect(account.writes, 'the account').toEqual([]);
+    expect(nav.path).toBe('/');
+  });
+
+  it('B14, a late settle with no hint: a project edit in its debounce is in msb:projects', async () => {
+    localStorage.setItem('msb:projects', JSON.stringify([{ id: 'p1', name: 'Mine' }]));
+    nav.path = '/projects/p1';
+    function ProjectPage() {
+      const { project, updateProject } = useProject('p1');
+      if (!project) return null;
+      return (
+        <button type="button" data-testid="edit" onClick={() => updateProject((p) => ({ ...p, name: 'Edited' }))}>
+          {project.name}
+        </button>
+      );
+    }
+    render(<Shell><ProjectPage /></Shell>);
+    fireEvent.click(await screen.findByTestId('edit'));
+    const name = () => (JSON.parse(localStorage.getItem('msb:projects') ?? '[]') as Array<{ name: string }>)[0]?.name;
+    expect(name(), 'precondition: the edit is still in its debounce').toBe('Mine');
+    expect(getSessionStore().getState().status, 'no hint: the page is signed out').toBe('signedOut');
+
+    await act(async () => { await getSessionStore().report(ADA); }); // no popup: a late settle
+    await flush();
+
+    expect(name()).toBe('Edited');
+    expect(account.writes, 'the account').toEqual([]);
+    expect(nav.path).toBe('/');
+    expect(getSwitchGate().getState().closed, 'gated until the account\'s first load').toBe(true);
   });
 });

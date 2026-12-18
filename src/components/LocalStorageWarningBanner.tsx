@@ -5,7 +5,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { getStorageMode } from '@/lib/storage/storageMode';
+import { useSession } from '@/features/account/lib/sessionRuntime';
 import { STORAGE_KEYS } from '@/types/storage';
 
 export function LocalStorageWarningBanner() {
@@ -20,11 +20,15 @@ export function LocalStorageWarningBanner() {
   // which is safe wherever the banner sits. "Got it" is in-memory only: the
   // layout stays mounted across in-app navigation, so the caution stays hidden
   // until the next page load and returns on the next one.
+  //
+  // v0.50.0: there is no storage mode (SPEC §1). The caution is for a page on this browser's data, which is a page
+  // whose session is signed out; while restoring (the server's snapshot too) and signed in it stays hidden.
+  // `msb:storageMode` is read by the boot alone.
+  const session = useSession();
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
     try {
-      if (getStorageMode() !== 'local') return;
       if (localStorage.getItem(STORAGE_KEYS.suppressLocalStorageWarning) === 'true') return;
       // Deliberate: defer until after hydration. Reading these values at
       // useState init would re-introduce the hydration mismatch.
@@ -35,7 +39,7 @@ export function LocalStorageWarningBanner() {
     }
   }, []);
 
-  if (!visible) return null;
+  if (!visible || session.status !== 'signedOut') return null;
 
   return (
     // The frame's caution notice (`.sf-notice--caution`, FRAME26 contract §3, v0.45.0). Its "Got it" is the frame's

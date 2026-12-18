@@ -6,7 +6,8 @@
  * The account chip on the frame's `.sf-chip` (FRAME26, v0.45.0). REWRITTEN from `StorageStatusPill.contrast.test.tsx`,
  * which pinned stage 0's classes (`text-gray-500 dark:text-gray-400` on "Local only", `text-[#0070f3]
  * dark:text-[#51a2ff]` on "Sign in", v0.44.14) — exactly what the frame's tokens replace. This pins:
- *   - the three states on `.sf-chip > .sf-chip-state + .sf-chip-act`, their names unchanged;
+ *   - the states on `.sf-chip > .sf-chip-state + .sf-chip-act`, their names unchanged (v0.50.0: two; with no storage
+ *     mode, SPEC §1, a signed-in chip is the account's whatever the retired `msb:storageMode` says);
  *   - no colour set inline or by a utility on the chip or its segments, except the avatar's fill and the signed-in
  *     name (the stylesheet is unlayered and would win anyway);
  *   - the stylesheet's mapping (state → muted, act → link, hover → --sf-hover) and the contrast of each pair, at rest
@@ -20,7 +21,6 @@ import { contrast, rule, token, trunc, type Theme } from '@/styles/__tests__/fra
 
 let mockUser: { displayName: string; email: string } | null = null;
 vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ user: mockUser }) }));
-vi.mock('next/navigation', () => ({ usePathname: () => '/' }));
 
 import { StorageStatusPill } from '../StorageStatusPill';
 
@@ -40,7 +40,7 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-describe('StorageStatusPill: the three states on .sf-chip', () => {
+describe('StorageStatusPill: the states on .sf-chip', () => {
   it('signed out: "Local only" + "Sign in", named "Open cloud storage settings"', () => {
     render(<StorageStatusPill onOpen={() => {}} />);
     const b = chip();
@@ -51,21 +51,22 @@ describe('StorageStatusPill: the three states on .sf-chip', () => {
     expect(seg(b, 'sf-chip-act').textContent).toBe('Sign in');
   });
 
-  it('signed in, local: name and a 22 px avatar, the lock in the act segment, the old name kept', () => {
+  it('signed in with a legacy stored mode of local: still the account\'s chip (v0.50.0, no storage mode; W5)', () => {
+    // v0.49.3 drew a "local mode" chip here, with the lock. The key is now read by the boot alone.
     mockUser = { displayName: 'Ada Lovelace', email: 'ada@example.com' };
     localStorage.setItem('msb:storageMode', 'local');
     render(<StorageStatusPill onOpen={() => {}} />);
     const b = chip();
-    expect(b.getAttribute('aria-label')).toBe('Signed in as Ada in local mode. Open cloud storage settings.');
+    expect(b.getAttribute('aria-label')).toBe('Signed in as Ada. Open cloud storage settings.');
     expect(seg(b, 'sf-chip-state').textContent).toBe('AAda');
     const avatar = seg(b, 'sf-chip-state').firstElementChild as HTMLElement;
     expect(avatar.className.split(/\s+/)).toEqual(expect.arrayContaining(['h-[22px]', 'w-[22px]']));
-    expect(seg(b, 'sf-chip-act').querySelector('svg rect')).not.toBeNull();
+    expect(seg(b, 'sf-chip-act').querySelector('svg rect'), 'no lock').toBeNull();
+    expect(seg(b, 'sf-chip-act').querySelector('svg path')!.getAttribute('fill')).toBe('currentColor');
   });
 
-  it('signed in, cloud: the cloud in the act segment, the old name kept', () => {
+  it('signed in: the cloud in the act segment, the old name kept', () => {
     mockUser = { displayName: 'Ada Lovelace', email: 'ada@example.com' };
-    localStorage.setItem('msb:storageMode', 'cloud');
     render(<StorageStatusPill onOpen={() => {}} />);
     const b = chip();
     expect(b.getAttribute('aria-label')).toBe('Signed in as Ada. Open cloud storage settings.');
@@ -130,15 +131,6 @@ describe('StorageStatusPill: contrast of the frame tokens it wears', () => {
     });
   }
 
-  it('the signed-in-local lock (gray-500 / gray-400) meets 3 : 1 on both grounds, at rest and on hover', () => {
-    mockUser = { displayName: 'Ada Lovelace', email: 'a@x.com' };
-    render(<StorageStatusPill onOpen={() => {}} />);
-    const svg = seg(chip(), 'sf-chip-act').querySelector('svg')!;
-    expect(svg.getAttribute('class')).toBe('text-gray-500 dark:text-gray-400');
-    // gray-500 is the frame's light muted #6a7282 and gray-400 its dark muted #99a1af (Tailwind 4).
-    for (const [fg, theme] of [['#6a7282', 'light'], ['#99a1af', 'dark']] as const) {
-      expect(contrast(fg, token(theme, '--sf-page'))).toBeGreaterThanOrEqual(3);
-      expect(contrast(fg, token(theme, '--sf-hover'))).toBeGreaterThanOrEqual(3);
-    }
-  });
+  // v0.50.0 (W5): the signed-in-local lock's contrast case is retired with the chip it measured (no storage mode,
+  // SPEC §1); DELETED-TESTS.md, W5.
 });

@@ -220,10 +220,15 @@ async function startFor(kind: Kind): Promise<void> {
     await mount();
     return;
   }
+  // Ada settled by a restore with the hint, on her project page (W5: a settle with no hint is a late settle, which
+  // runs §4.6's in-place steps and would send the page to / before the ending under test).
   localStorage.setItem(TOS_KEY, TOS_VERSION);
+  localStorage.setItem('msb:acct:hint', '1');
+  h.noFirstReport = true; // Firebase's first report is Ada herself
   await mount();
   await report(ADA);
   expect(getSessionStore().getState().status, 'precondition: Ada is settled').toBe('signedIn');
+  expect(nav.replaces, 'precondition: a restore keeps the URL').toEqual([]);
 }
 async function end(kind: Kind): Promise<void> {
   if (kind === 'choice') await signOutByChoice();
