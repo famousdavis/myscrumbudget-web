@@ -115,6 +115,15 @@ describe('deliberately unchanged: a removal you did not ask for is still reporte
     expect(globalToasts).toContain(FALSE_TOAST);
   });
 
+  it('a loaded project, then a refused re-read: the page no longer shows it, and the refusal toast shows as before (D1)', async () => {
+    // v0.50.0 keeps a loaded project on a later failed read (§6.1), but not on a REFUSAL: the reader lost access, and a
+    // copy kept on screen would take edits that cannot land (Orch's D1 ruling on `useProject.readFailed`).
+    await mountLoaded();
+    await listenerFiresAndReadIsRefused();
+    expect(screen.getByTestId('name'), 'a refused re-read clears the open project').toHaveTextContent('none');
+    expect(globalToasts).toContain(FALSE_TOAST);
+  });
+
   it('[FALSIFY-AFTER] after a REFUSED Leave the marker is cleared, so a later refused read toasts as before', async () => {
     await mountLoaded();
     await clickLeaveAndConfirm();
