@@ -95,6 +95,33 @@ function laterLoad(s: Storage): string[] {
   return gone;
 }
 
+/** What the boot sets aside for the first report: the attribution whenever present; the log and origin when they may be an account's. */
+function collectSetAside(s: Storage, oldMode: OldMode): SetAside {
+  const aside: SetAside = { oldMode };
+  const attribution = get(s, LEGACY.attribution);
+  if (attribution !== null) aside.attribution = attribution;
+  const origin = get(s, ORIGIN_KEY);
+  const originMayBeAccount = origin !== null && origin !== get(s, WORKSPACE_KEY);
+  if (oldMode === 'cloud' || originMayBeAccount) {
+    aside.origin = origin;
+    aside.log = get(s, LOG_KEY);
+    aside.logReason = oldMode === 'cloud' ? 'cloud' : 'origin-not-workspace';
+  }
+  return aside;
+}
+
+/** Writes the record where absent and reads it back; only then do the set-aside log and origin leave their keys. */
+function storeSetAside(s: Storage, aside: SetAside): boolean {
+  const raw = JSON.stringify(aside);
+  setIfAbsent(s, ACCT.fromSession, raw);
+  const stored = get(s, ACCT.fromSession) === raw;
+  if (stored && aside.logReason) {
+    del(s, ORIGIN_KEY);
+    del(s, LOG_KEY);
+  }
+  return stored;
+}
+
 export function runBoot(s: Storage): BootResult {
   try {
     if (get(s, ACCT.boot) !== null) return { ran: false, laterLoad: laterLoad(s) };
@@ -107,35 +134,13 @@ export function runBoot(s: Storage): BootResult {
     const mode = get(s, LEGACY.mode);
     if (get(s, TOS_KEY) || mode === 'cloud') setIfAbsent(s, ACCT.hint, '1');
 
-    const aside: SetAside = { oldMode };
-    const attribution = get(s, LEGACY.attribution);
-    if (attribution !== null) aside.attribution = attribution;
-
-    const origin = get(s, ORIGIN_KEY);
-    const log = get(s, LOG_KEY);
-    const workspace = get(s, WORKSPACE_KEY);
-    const originMayBeAccount = origin !== null && origin !== workspace;
-    if (oldMode === 'cloud' || originMayBeAccount) {
-      aside.origin = origin;
-      aside.log = log;
-      aside.logReason = oldMode === 'cloud' ? 'cloud' : 'origin-not-workspace';
-    }
+    const aside = collectSetAside(s, oldMode);
 
     const rates = get(s, LEGACY.ratesReviewed);
     if (rates !== null) setIfAbsent(s, ACCT.ratesReviewed, rates);
 
     const needsRecord = aside.attribution !== undefined || aside.logReason !== undefined;
-    let stored = true;
-    if (needsRecord) {
-      const raw = JSON.stringify(aside);
-      setIfAbsent(s, ACCT.fromSession, raw);
-      stored = get(s, ACCT.fromSession) === raw;
-      // The set-aside log and origin leave their keys only once the record is known to be stored.
-      if (stored && aside.logReason) {
-        del(s, ORIGIN_KEY);
-        del(s, LOG_KEY);
-      }
-    }
+    const stored = needsRecord ? storeSetAside(s, aside) : true;
     // C9: a refused record leaves this load un-booted, so no later load deletes what it was to replace.
     if (stored) {
       try {
@@ -270,28 +275,35 @@ export function decideFirstReport(
     return none;
   }
   const out: FirstReportDecision = { ...none, decided: true };
-  if (!user) {
-    giveBack(s, aside, true);
-  } else {
-    const hint = get(s, ACCT.hint) === '1';
-    const acct = opts.accountAttribution;
-    const accountEmpty = !acct || (!acct.name && !acct.id);
-    if (opts.restore && hint && accountEmpty && aside.oldMode === 'cloud') {
-      out.fillAccountAttribution = parseAttribution(aside.attribution);
-    }
-    out.discardedAttribution = aside.attribution !== undefined && !out.fillAccountAttribution;
-    const sessionLog = aside.logReason === 'cloud' || (aside.logReason === 'origin-not-workspace' && aside.origin === user.uid);
-    if (sessionLog) {
-      if (aside.log !== null && aside.log !== undefined) {
-        setIfAbsent(s, sessionKey(user.uid), aside.log);
-        out.sessionLogFor = user.uid;
-      }
-    } else {
-      giveBack(s, aside, false);
-    }
-  }
+  if (!user) giveBack(s, aside, true);
+  else decideForUser(s, aside, user.uid, opts, out);
   del(s, ACCT.fromSession);
   return out;
+}
+
+function decideForUser(
+  s: Storage,
+  aside: SetAside,
+  uid: string,
+  opts: { restore: boolean; accountAttribution: Attribution | null },
+  out: FirstReportDecision,
+): void {
+  const hint = get(s, ACCT.hint) === '1';
+  const acct = opts.accountAttribution;
+  const accountEmpty = !acct || (!acct.name && !acct.id);
+  if (opts.restore && hint && accountEmpty && aside.oldMode === 'cloud') {
+    out.fillAccountAttribution = parseAttribution(aside.attribution);
+  }
+  out.discardedAttribution = aside.attribution !== undefined && !out.fillAccountAttribution;
+  const sessionLog = aside.logReason === 'cloud' || (aside.logReason === 'origin-not-workspace' && aside.origin === uid);
+  if (!sessionLog) {
+    giveBack(s, aside, false);
+    return;
+  }
+  if (aside.log !== null && aside.log !== undefined) {
+    setIfAbsent(s, sessionKey(uid), aside.log);
+    out.sessionLogFor = uid;
+  }
 }
 
 /** The old mode the boot recorded, for D10. */

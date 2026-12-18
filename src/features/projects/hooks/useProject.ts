@@ -142,7 +142,18 @@ export function useProject(id: string) {
       inFlightCopiesRef.current.delete(entry);
     }
   }, [repository]);
-  const { save: persistProject, flush, isPending } = useDebouncedSave<Project>(persistProjectFn, id);
+  // v0.50.0 (the SPEC's §5.3): a retry sends the page's current copy (C6). After the page is left, a retry is written
+  // only if the document is still as it was at the edit, checked in one transaction (E1); otherwise it is recorded lost
+  // and named at the next ending, never written over a collaborator's newer change.
+  const guardedSave = useCallback(
+    (p: Project, base: Project | null) => repository.saveProjectIfUnchanged(p, base),
+    [repository],
+  );
+  const { save: persistProject, flush, isPending, supersedeFailed } = useDebouncedSave<Project>(persistProjectFn, id, {
+    current: () => projectRef.current,
+    baseAtEdit: () => baseRef.current,
+    guardedSave,
+  });
 
   const hasUnsentEdit = useCallback(
     () => isPending() || inFlightRef.current > 0,
@@ -178,6 +189,9 @@ export function useProject(id: string) {
       }
       // v0.49.2 rule 4: nobody else changed it; keep the person's copy.
       if (hasUnsentEdit() && isOwnCopy(p)) return;
+      // C6: applying the account's value over an unsent edit (rule 5) drops a FAILED save waiting for its retry, and
+      // records it lost, rather than writing it over the change it was just replaced by.
+      if (hasUnsentEdit()) supersedeFailed();
       baseRef.current = p; // rules 3 and 5
       appliedSeqRef.current = seq;
       applyProject(p);
@@ -195,7 +209,7 @@ export function useProject(id: string) {
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, [id, applyProject, repository, hasUnsentEdit, isOwnCopy]);
+  }, [id, applyProject, repository, hasUnsentEdit, isOwnCopy, supersedeFailed]);
 
   useEffect(() => {
     reloadRef.current = reload;

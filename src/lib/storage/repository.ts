@@ -55,6 +55,12 @@ export interface Repository {
   getProjectsWithOwners(): Promise<{ projects: Project[]; ownership: ProjectOwnership }>;
   getProject(id: string): Promise<Project | null>;
   saveProject(project: Project): Promise<void>;
+  /**
+   * v0.50.0 (E1): saves `project` only if the stored document's written fields still equal `base`'s, checked and
+   * written in one transaction. `changed` (the document differs, or is gone): nothing was written. Used only by a retry
+   * from a page the person has left, so a retry never writes over another person's newer change.
+   */
+  saveProjectIfUnchanged(project: Project, base: Project | null): Promise<'written' | 'changed'>;
   createProject(project: Project): Promise<void>;
   deleteProject(id: string): Promise<void>;
   /**

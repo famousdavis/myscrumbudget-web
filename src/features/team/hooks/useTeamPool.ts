@@ -69,7 +69,11 @@ export function useTeamPool() {
       inFlightCopiesRef.current.delete(entry);
     }
   }, [repository]);
-  const { save: persist, flush, isPending } = useDebouncedSave<PoolMember[]>(persistFn);
+  // v0.50.0 (the SPEC's §5.3): a retry sends the current value (C6). A retry after the page is left writes nothing and
+  // is recorded lost (E1: no guarded write here), so it never lands over another device's newer change.
+  const { save: persist, flush, isPending, supersedeFailed } = useDebouncedSave<PoolMember[]>(persistFn, undefined, {
+    current: () => poolRef.current,
+  });
 
   /** v0.49.2 (F4): every edit goes through here, outside any updater. */
   const commit = useCallback((updated: PoolMember[]) => {
@@ -107,6 +111,7 @@ export function useTeamPool() {
       }
       // v0.49.2 rule 4: nobody else changed it; keep the person's copy.
       if (hasUnsentEdit() && isOwnCopy(p)) return;
+      if (hasUnsentEdit()) supersedeFailed(); // C6
       baseRef.current = p; // rules 3 and 5
       appliedSeqRef.current = seq;
       poolRef.current = p;
@@ -132,7 +137,7 @@ export function useTeamPool() {
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, [repository, hasUnsentEdit, isOwnCopy]);
+  }, [repository, hasUnsentEdit, isOwnCopy, supersedeFailed]);
 
   useEffect(() => {
     reloadRef.current = reload;

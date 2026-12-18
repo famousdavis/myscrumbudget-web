@@ -3,24 +3,33 @@
 // See LICENSE file in the project root for full license text.
 
 /**
- * Module-level registry of cancel/flush callbacks from every mounted
- * useDebouncedSave instance, and a keyed cancel registry for per-project
- * delete-race prevention.
+ * Module-level registry of cancel/flush callbacks from every useDebouncedSave instance, a keyed cancel registry for
+ * per-project delete-race prevention, and (v0.50.0, the SPEC's §5.3) the queue's bookkeeping:
  *
- * v0.31.0: register() signature changed from register(cancel) to
- * register(cancel, flush). Only call site is useDebouncedSave.ts.
+ * - each queue reports whether it still holds something unsent (`anyUnsent`), and stays registered after its hook
+ *   unmounts until its queue is empty;
+ * - a save refused for good (or out of retries) is recorded in a list that outlives the hook, so an ending can name it.
+ *   Each entry carries the generation in which its EDIT was made (C5); an entry of an ended generation is dropped and
+ *   never named;
+ * - other account writes that are not debounced (prefs, order, create, rename, delete) are tracked by `trackSave`, so
+ *   a flush waits for them too;
+ * - `boundedFlush` is the 5 s bound used by the sign-out, Leave and the Edit page (C7).
  */
+import { advanceGeneration, currentGeneration } from '@/features/account/lib/generation';
 
 // ── Global cancel + flush registry ──────────────────────────────────────────
 const cancels = new Set<() => void>();
 const flushes = new Set<() => Promise<void>>();
+const unsentProbes = new Set<() => boolean>();
 
-export function register(cancel: () => void, flush: () => Promise<void>): () => void {
+export function register(cancel: () => void, flush: () => Promise<void>, isUnsent?: () => boolean): () => void {
   cancels.add(cancel);
   flushes.add(flush);
+  if (isUnsent) unsentProbes.add(isUnsent);
   return () => {
     cancels.delete(cancel);
     flushes.delete(flush);
+    if (isUnsent) unsentProbes.delete(isUnsent);
   };
 }
 
@@ -28,6 +37,7 @@ export function cancelAll(): void {
   for (const cancel of cancels) cancel();
 }
 
+/** Flushes every registered queue. Never rejects. */
 export function flushAll(): Promise<void> {
   const settled: Promise<void>[] = [];
   for (const flush of flushes) {
@@ -36,13 +46,17 @@ export function flushAll(): Promise<void> {
   return Promise.all(settled).then(() => undefined);
 }
 
+/** True while any registered queue holds an edit storage has not answered, or a tracked write is out. */
+export function anyUnsent(): boolean {
+  if (started.size > 0) return true;
+  for (const probe of unsentProbes) if (probe()) return true;
+  return false;
+}
+
 // ── Saves already started ───────────────────────────────────────────────────
-// v0.49.3. `flushAll` starts the saves still waiting in a debounce and waits
-// for those; it knows nothing of a save whose timer has already fired and whose
-// write is on its way. `useDebouncedSave` hands every save it starts to
-// `trackSave`, so `flushAllAndWait` can wait for both kinds.
 const started = new Set<Promise<unknown>>();
 
+/** Tracks a write already handed to storage, until it settles. */
 export function trackSave<T>(save: Promise<T>): Promise<T> {
   started.add(save);
   const forget = () => { started.delete(save); };
@@ -50,13 +64,65 @@ export function trackSave<T>(save: Promise<T>): Promise<T> {
   return save;
 }
 
-/** Start every waiting save, then wait until it and every save already started has settled. Never rejects. */
+/** Flushes every queue, then waits for every tracked write. Never rejects. */
 export async function flushAllAndWait(): Promise<void> {
   await flushAll();
   await Promise.allSettled([...started]);
 }
 
-// ── Per-key cancel registry ──────────────────────────────────────────────────
+// ── Saves refused for good (C5) ─────────────────────────────────────────────
+export interface LostSave {
+  /** The queue's key (a project id), if it has one. */
+  key: string | undefined;
+  /** The code that ended it (`permission-denied`, `superseded-by-account`, `page-closed`, …). */
+  code: string;
+  at: number;
+  /** The generation in which the edit was made. */
+  generation: number;
+}
+
+const lost: LostSave[] = [];
+
+export function recordLost(entry: LostSave): void {
+  if (entry.generation !== currentGeneration()) return; // its session has ended
+  lost.push(entry);
+}
+
+export function lostSaves(): readonly LostSave[] {
+  return lost;
+}
+
+/**
+ * An ending's snapshot: returns this generation's entries, clears every entry and ends the generation, in one step, so
+ * nothing recorded between the snapshot and the advance survives into the next session.
+ */
+export function takeLostAtEnding(): LostSave[] {
+  const g = currentGeneration();
+  const mine = lost.filter((e) => e.generation === g);
+  lost.length = 0;
+  advanceGeneration();
+  return mine;
+}
+
+// ── A bounded flush (C7) ────────────────────────────────────────────────────
+/** The bound for the sign-out, Leave and the Edit page. */
+export const SAVE_WAIT_MS = 5000;
+
+/** Waits for `flush` at most `ms`. Never rejects. */
+export async function boundedFlush(
+  flush: () => Promise<void>,
+  ms: number = SAVE_WAIT_MS,
+): Promise<'settled' | 'timed-out'> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    flush().then(() => 'settled' as const, () => 'settled' as const),
+    new Promise<'timed-out'>((resolve) => { timer = setTimeout(() => resolve('timed-out'), ms); }),
+  ]);
+  clearTimeout(timer);
+  return outcome;
+}
+
+// ── Keyed cancel registry ───────────────────────────────────────────────────
 const keyedCancels = new Map<string, Set<() => void>>();
 
 export function registerKeyed(key: string, cancel: () => void): () => void {

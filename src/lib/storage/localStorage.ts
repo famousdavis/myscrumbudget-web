@@ -5,6 +5,7 @@
 import type { Repository } from './repository';
 import type { Settings, Project, AppState, ProjectPrefPatch } from '@/types/domain';
 import { STORAGE_KEYS } from '@/types/storage';
+import { sameProjectContent } from './sameContent';
 import { runMigrations, DATA_VERSION } from './migrations';
 import { isValidSettings, isValidProjectEntry, isValidPoolMemberEntry } from '@/lib/utils/validation';
 import {
@@ -508,6 +509,14 @@ export function createLocalStorageRepository(): Repository {
     async getProject(id) {
       const projects = await repo.getProjects();
       return projects.find((p) => p.id === id) ?? null;
+    },
+
+    async saveProjectIfUnchanged(project, base) {
+      const { entries } = readEntries(STORAGE_KEYS.projects, isValidProjectEntry);
+      const stored = entries.find((p) => p.id === project.id) ?? null;
+      if (stored === null || !sameProjectContent(stored, base)) return 'changed';
+      await repo.saveProject(project);
+      return 'written';
     },
 
     async saveProject(project) {

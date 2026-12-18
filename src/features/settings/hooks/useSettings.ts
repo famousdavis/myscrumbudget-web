@@ -67,7 +67,11 @@ export function useSettings() {
       inFlightCopiesRef.current.delete(entry);
     }
   }, [repository]);
-  const { save: persistSettings, flush, isPending } = useDebouncedSave<Settings>(persistSettingsFn);
+  // v0.50.0 (the SPEC's §5.3): a retry sends the current value (C6). A retry after the page is left writes nothing and
+  // is recorded lost (E1: no guarded write here), so it never lands over another device's newer change.
+  const { save: persistSettings, flush, isPending, supersedeFailed } = useDebouncedSave<Settings>(persistSettingsFn, undefined, {
+    current: () => settingsRef.current,
+  });
 
   const hasUnsentEdit = useCallback(
     () => isPending() || inFlightRef.current > 0,
@@ -98,6 +102,7 @@ export function useSettings() {
       }
       // v0.49.2 rule 4: nobody else changed them; keep the person's copy.
       if (hasUnsentEdit() && isOwnCopy(s)) return;
+      if (hasUnsentEdit()) supersedeFailed(); // C6
       baseRef.current = s; // rules 3 and 5
       appliedSeqRef.current = seq;
       settingsRef.current = s;
@@ -125,7 +130,7 @@ export function useSettings() {
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, [repository, hasUnsentEdit, isOwnCopy]);
+  }, [repository, hasUnsentEdit, isOwnCopy, supersedeFailed]);
 
   useEffect(() => {
     reloadRef.current = reload;

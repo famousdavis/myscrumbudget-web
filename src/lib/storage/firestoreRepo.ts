@@ -20,6 +20,7 @@ import {
   setOriginRef, setChangeLog,
 } from './fingerprint';
 import { buildProjectTeamSnapshot, stripUndefined, docToProject } from './firestoreUtils';
+import { sameProjectContent } from './sameContent';
 import { noteCloudLoadIssue } from './cloudLoadGuard';
 import { flushAllAndWait } from './pendingSaveRegistry';
 import { mergeUploadIntoAccount, type UploadMerge } from './uploadMerge';
@@ -536,6 +537,34 @@ function nextProjectOrder(base: string[], write: PrefsWrite): string[] {
   return order;
 }
 
+/**
+ * v0.50.0 (E1): what `saveProject` writes for `project`, for `saveProjectIfUnchanged`'s transaction: the written fields,
+ * the team snapshot from the account's pool, and the owner's cost card (v0.40.0), with the matching mask. ⚠️ It mirrors
+ * `saveProject`'s payload and mask exactly; a test pins the two equal, so a change to one that misses the other fails.
+ */
+export function guardedProjectWrite(
+  project: Project,
+  settingsData: Record<string, unknown> | undefined,
+): { data: Record<string, unknown>; mergeFields: string[] } {
+  const pool = ((settingsData?.teamPool as PoolMember[]) ?? []);
+  const ownerSnapshot = (project as ProjectWithOwnership)._isOwner === true
+    ? resolveOwnerCostSnapshot(settingsData)
+    : undefined;
+  return {
+    data: stripUndefined({
+      name: project.name,
+      startDate: project.startDate,
+      endDate: project.endDate,
+      reforecasts: project.reforecasts,
+      activeReforecastId: project.activeReforecastId,
+      _teamSnapshot: buildProjectTeamSnapshot(project, pool),
+      updatedAt: new Date().toISOString(),
+      ...(ownerSnapshot ? { _costSnapshot: ownerSnapshot } : {}),
+    }),
+    mergeFields: ownerSnapshot ? SAVE_PROJECT_OWNER_MERGE_FIELDS : SAVE_PROJECT_MERGE_FIELDS,
+  };
+}
+
 export function createFirestoreRepository(uid: string): Repository {
   if (!db) throw new Error('Firestore is not initialized');
 
@@ -956,6 +985,22 @@ export function createFirestoreRepository(uid: string): Repository {
         mergeFields: ownerSnapshot
           ? SAVE_PROJECT_OWNER_MERGE_FIELDS
           : SAVE_PROJECT_MERGE_FIELDS,
+      });
+    },
+
+    async saveProjectIfUnchanged(project: Project, base: Project | null): Promise<'written' | 'changed'> {
+      // v0.50.0 (E1): one transaction reads the document and writes only if its written fields still equal `base`.
+      // The write is `saveProject`'s exactly (`guardedProjectWrite`, pinned equal by a test). A missing document is
+      // refused by the rules (a `get` of it is denied), which rejects as permanent and records the edit lost.
+      const ref = doc(db!, PROJECTS_COL, project.id);
+      return runTransaction(db!, async (tx) => {
+        const settingsSnap = await tx.get(settingsRef);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return 'changed' as const;
+        if (!sameProjectContent(docToProject(snap.id, snap.data()), base)) return 'changed' as const;
+        const write = guardedProjectWrite(project, settingsSnap.exists() ? settingsSnap.data() : undefined);
+        tx.set(ref, write.data, { mergeFields: write.mergeFields });
+        return 'written' as const;
       });
     },
 

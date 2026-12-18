@@ -68,6 +68,23 @@ function loadFixtures(): { file: string; ls: Ls }[] {
 }
 const REF: Record<string, Record<string, string>> = JSON.parse(fs.readFileSync(nodePath.join(DIR, 'reference-218482c.json'), 'utf8')).exports;
 
+/** One captured state, one first report: boot, decide, export at this load and the next. */
+async function runOne(fx: { file: string; ls: Ls }, arm: 'ada' | 'bob' | null): Promise<{ filled: boolean; bad: string[] }> {
+  const bad: string[] = [];
+  seed(fx.ls);
+  const boot = runBoot(localStorage);
+  const dec = decideFirstReport(arm ? { uid: arm } : null, { restore: true, accountAttribution: null }, localStorage);
+  const filled = dec.fillAccountAttribution !== null;
+  if (filled && boot.setAside?.oldMode !== 'cloud') bad.push(`${fx.file}/${arm}: filled from ${boot.setAside?.oldMode}`);
+  const e1 = await exportHash();
+  const later = runBoot(localStorage);
+  const e2 = await exportHash();
+  const ref = REF[fx.file]?.[arm ?? 'none'];
+  const own = ['msb:projects', 'msb:settings', 'msb:teamPool'].every((k) => (localStorage.getItem(k) ?? null) === (fx.ls[k] ?? null));
+  if (ref === undefined || e1 !== ref || e2 !== ref || !own || later.ran) bad.push(`${fx.file}/${arm ?? 'none'}`);
+  return { filled, bad };
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
@@ -82,19 +99,9 @@ describe('T12: every captured state, every first report', () => {
     for (const fx of fxs) {
       for (const arm of [null, 'ada', 'bob'] as const) {
         runs++;
-        seed(fx.ls);
-        const boot = runBoot(localStorage);
-        const dec = decideFirstReport(arm ? { uid: arm } : null, { restore: true, accountAttribution: null }, localStorage);
-        if (dec.fillAccountAttribution) {
-          fills++;
-          if (boot.setAside?.oldMode !== 'cloud') bad.push(`${fx.file}/${arm}: filled from ${boot.setAside?.oldMode}`);
-        }
-        const e1 = await exportHash();
-        const later = runBoot(localStorage);
-        const e2 = await exportHash();
-        const ref = REF[fx.file]?.[arm ?? 'none'];
-        const own = ['msb:projects', 'msb:settings', 'msb:teamPool'].every((k) => (localStorage.getItem(k) ?? null) === (fx.ls[k] ?? null));
-        if (ref === undefined || e1 !== ref || e2 !== ref || !own || later.ran) bad.push(`${fx.file}/${arm ?? 'none'}`);
+        const r = await runOne(fx, arm);
+        if (r.filled) fills++;
+        bad.push(...r.bad);
       }
     }
     expect(fxs.length).toBe(105);
