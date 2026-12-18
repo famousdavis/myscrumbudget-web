@@ -8,7 +8,12 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createSessionStore, type SessionUser, type SessionStore } from '../lib/session';
-import { endByChoice, endWithoutChoice, changePerson, type EndingDeps, type EndingSnapshot } from '../lib/endings';
+import {
+  endByChoice, endWithoutChoice, changePerson, outcomeOf, endingNoticeLines,
+  type EndingDeps, type EndingSnapshot, type EndingOutcome, type HeldProject,
+} from '../lib/endings';
+import { UNSENT_KEPT_ADDENDUM, UNSENT_LOST_ADDENDUM, termsSignOutNotice, signedOutElsewhereNotice } from '@/lib/spert-account';
+import { APP_WORDS } from '../lib/words';
 import { resetFirstReportForTests } from '../lib/firstReport';
 
 const V = '10-26-2026';
@@ -18,8 +23,10 @@ const EMPTY: EndingSnapshot = { holds: [], unholdable: false, lost: [] };
 const HELD: EndingSnapshot = {
   holds: [{ sourceId: 'p1', name: 'Lantern', shared: false, project: { id: 'p1' } }], unholdable: false, lost: [],
 };
+const UNHOLDABLE: EndingSnapshot = { holds: [], unholdable: true, lost: [] };
 
 let log: string[];
+let outcomes: { kind: string; outcome: EndingOutcome }[];
 let store: SessionStore;
 
 function deps(over: Partial<EndingDeps> = {}): EndingDeps {
@@ -37,10 +44,16 @@ function deps(over: Partial<EndingDeps> = {}): EndingDeps {
     replaceFirestore: step('replaceFirestore'),
     navigateHome: step('navigateHome'),
     signOut: astep('signOut'),
-    keepHolds: vi.fn((_uid: string, holds: unknown[]) => { log.push(`keepHolds:${holds.length}`); }),
+    keepHolds: vi.fn((_uid: string, holds: HeldProject[]) => {
+      log.push(`keepHolds:${holds.length}`);
+      return { written: holds.map((h) => h.sourceId), refused: [] };
+    }),
     ask: vi.fn(async () => { log.push('ask'); return 'anyway' as const; }),
     clearInviteToken: step('clearInviteToken'),
-    notify: vi.fn((kind: string) => { log.push(`notify:${kind}`); }),
+    notify: vi.fn((kind: string, _snap: EndingSnapshot, outcome: EndingOutcome) => {
+      log.push(`notify:${kind}`);
+      outcomes.push({ kind, outcome });
+    }),
     ...over,
   };
 }
@@ -49,6 +62,7 @@ beforeEach(async () => {
   localStorage.clear();
   resetFirstReportForTests();
   log = [];
+  outcomes = [];
   localStorage.setItem('spert_tos_accepted_version', V);
   store = createSessionStore({ storage: localStorage, firebaseConfigured: true, tosVersion: V,
     readAcceptance: async () => V });
@@ -82,6 +96,36 @@ describe('§8.1 by choice', () => {
     expect(log).not.toContain('signOut');
     expect(log).not.toContain('clearInviteToken');
     expect(log.at(-1)).toBe('notify:elsewhere');
+    // D3: continuing as §8.3, the holds are kept (the person never answered "Sign out anyway"), before the gate
+    expect(log, 'the hold is kept').toContain('keepHolds:1');
+    expect(log.indexOf('keepHolds:1')).toBeLessThan(log.indexOf('closeWriteTarget'));
+  });
+  it('D3: a null during the flush: no question, continues as §8.3, and the hold is kept', async () => {
+    const d = deps({
+      flush: vi.fn(async () => { await store.report(null); log.push('flush'); }),
+      snapshot: vi.fn(() => HELD),
+    });
+    expect(await endByChoice(d, ADA)).toBe('ended');
+    expect(log, 'no question').not.toContain('ask');
+    expect(log, 'the hold is kept').toContain('keepHolds:1');
+    expect(log.indexOf('keepHolds:1')).toBeLessThan(log.indexOf('closeWriteTarget'));
+    expect(outcomes).toEqual([{ kind: 'elsewhere', outcome: { kept: 1, lost: false } }]);
+  });
+  it('D3: a null during the question closes it (\'closed\'): continues as §8.3, and the hold is kept', async () => {
+    const d = deps({
+      snapshot: vi.fn(() => HELD),
+      ask: vi.fn(async () => { await store.report(null); log.push('ask'); return 'closed' as const; }),
+    });
+    expect(await endByChoice(d, ADA)).toBe('ended');
+    expect(log, 'the hold is kept').toContain('keepHolds:1');
+    expect(log.indexOf('keepHolds:1')).toBeLessThan(log.indexOf('closeWriteTarget'));
+    expect(outcomes).toEqual([{ kind: 'elsewhere', outcome: { kept: 1, lost: false } }]);
+  });
+  it('D3: the person\'s own "Sign out anyway": no hold, and the outcome says it was not kept', async () => {
+    const d = deps({ snapshot: vi.fn(() => HELD), ask: vi.fn(async () => 'anyway' as const) });
+    expect(await endByChoice(d, ADA)).toBe('ended');
+    expect(log.some((l) => l.startsWith('keepHolds'))).toBe(false);
+    expect(outcomes).toEqual([{ kind: 'choice', outcome: { kept: 0, lost: true } }]);
   });
   it('the question: Stay keeps the session; Keep writes the holds', async () => {
     const stay = deps({ snapshot: vi.fn(() => HELD), ask: vi.fn(async () => 'stay' as const) });
@@ -107,8 +151,22 @@ describe('§8.2 Terms and §8.3 elsewhere', () => {
   it('Terms: signOut last; the invite token is kept', async () => {
     const d = deps();
     await endWithoutChoice(d, 'terms', ADA);
-    expect(log).toEqual(['blur', 'snapshot', 'closeWriteTarget', 'stopListeners', 'replaceFirestore', 'navigateHome',
-      'signOut', 'notify:terms']);
+    expect(log).toEqual(['blur', 'snapshot', 'keepHolds:0', 'closeWriteTarget', 'stopListeners', 'replaceFirestore',
+      'navigateHome', 'signOut', 'notify:terms']);
+  });
+  it('D2: Terms with one holdable project keeps the hold before the write target closes; no kept line', async () => {
+    const d = deps({ snapshot: vi.fn(() => { log.push('snapshot'); return HELD; }) });
+    await endWithoutChoice(d, 'terms', ADA);
+    expect(log.indexOf('keepHolds:1'), 'the hold is kept').toBeGreaterThan(-1);
+    expect(log.indexOf('keepHolds:1')).toBeLessThan(log.indexOf('closeWriteTarget'));
+    expect(outcomes).toEqual([{ kind: 'terms', outcome: { kept: 1, lost: false } }]);
+    expect(endingNoticeLines('terms', outcomes[0].outcome, APP_WORDS)).toEqual([termsSignOutNotice(APP_WORDS)]);
+  });
+  it('D2: Terms with an unholdable change: the notice carries the lost line', async () => {
+    const d = deps({ snapshot: vi.fn(() => UNHOLDABLE) });
+    await endWithoutChoice(d, 'terms', ADA);
+    expect(endingNoticeLines('terms', outcomes[0].outcome, APP_WORDS))
+      .toEqual([termsSignOutNotice(APP_WORDS), UNSENT_LOST_ADDENDUM]);
   });
   it('elsewhere: holds kept, no signOut', async () => {
     const d = deps({ snapshot: vi.fn(() => { log.push('snapshot'); return HELD; }) });
@@ -125,5 +183,44 @@ describe('§8.4 a change of person (E2)', () => {
     expect(log).toEqual(['blur', 'snapshot', 'keepHolds:0', 'closeWriteTarget', 'stopListeners', 'replaceFirestore',
       'clearInviteToken', 'navigateHome']);
     void BOB;
+  });
+});
+
+describe('D4: the notice says only what happened', () => {
+  const TWO: EndingSnapshot = {
+    holds: [
+      { sourceId: 'p1', name: 'Lantern', shared: false, project: { id: 'p1' } },
+      { sourceId: 'p2', name: 'Copper', shared: false, project: { id: 'p2' } },
+    ],
+    unholdable: false, lost: [],
+  };
+  it('elsewhere with its only hold refused by storage: the lost line, no kept line', async () => {
+    const d = deps({
+      snapshot: vi.fn(() => HELD),
+      keepHolds: vi.fn(() => ({ written: [], refused: ['p1'] })),
+    });
+    await endWithoutChoice(d, 'elsewhere', ADA);
+    expect(outcomes[0].outcome).toEqual({ kept: 0, lost: true });
+    expect(endingNoticeLines('elsewhere', outcomes[0].outcome, APP_WORDS))
+      .toEqual([signedOutElsewhereNotice(APP_WORDS), UNSENT_LOST_ADDENDUM]);
+  });
+  it('elsewhere with one hold written and one refused: both lines', async () => {
+    const d = deps({
+      snapshot: vi.fn(() => TWO),
+      keepHolds: vi.fn(() => ({ written: ['p1'], refused: ['p2'] })),
+    });
+    await endWithoutChoice(d, 'elsewhere', ADA);
+    expect(outcomes[0].outcome).toEqual({ kept: 1, lost: true });
+    expect(endingNoticeLines('elsewhere', outcomes[0].outcome, APP_WORDS))
+      .toEqual([signedOutElsewhereNotice(APP_WORDS), UNSENT_KEPT_ADDENDUM, UNSENT_LOST_ADDENDUM]);
+  });
+  it('elsewhere with every hold written and nothing else unsent: the kept line only', () => {
+    expect(endingNoticeLines('elsewhere', outcomeOf(TWO, { written: ['p1', 'p2'], refused: [] }), APP_WORDS))
+      .toEqual([signedOutElsewhereNotice(APP_WORDS), UNSENT_KEPT_ADDENDUM]);
+  });
+  it('nothing unsent: the bare notice; a change of person: none', () => {
+    expect(endingNoticeLines('elsewhere', outcomeOf(EMPTY, { written: [], refused: [] }), APP_WORDS))
+      .toEqual([signedOutElsewhereNotice(APP_WORDS)]);
+    expect(endingNoticeLines('person', { kept: 0, lost: true }, APP_WORDS)).toEqual([]);
   });
 });
