@@ -113,8 +113,6 @@ export function MoveDialog({ uid, email, repository, reason, onClose }: {
     onClose();
   };
 
-  const rowLabel = (c: Candidate) => (c.held ? unsentChangesTo(c.name) : c.name);
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 font-sans"
@@ -159,29 +157,7 @@ export function MoveDialog({ uid, email, repository, reason, onClose }: {
             </label>
             <ul className="mt-2 max-h-72 space-y-2 overflow-y-auto" data-msb="move-rows">
               {list.map((c) => (
-                <li key={c.key} data-msb="move-row">
-                  <label className="flex items-start gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      className="mt-1"
-                      checked={ticked.has(c.key)}
-                      disabled={busy}
-                      onChange={() => toggle(c.key)}
-                    />
-                    <span className="min-w-0">
-                      <span className="block font-medium">{rowLabel(c)}</span>
-                      {c.createdOn && (
-                        <span className="block text-xs text-zinc-500 dark:text-zinc-400">{createdOn(formatDateMedium(c.createdOn))}</span>
-                      )}
-                      {c.mayAlready && (
-                        <span className="block text-xs text-zinc-500 dark:text-zinc-400">{MAY_ALREADY_BE_IN_ACCOUNT}</span>
-                      )}
-                      {c.held && c.shared && (
-                        <span className="block text-xs text-zinc-500 dark:text-zinc-400">{fromSharedItem(APP_WORDS)}</span>
-                      )}
-                    </span>
-                  </label>
-                </li>
+                <MoveRow key={c.key} candidate={c} ticked={ticked.has(c.key)} disabled={busy} onToggle={() => toggle(c.key)} />
               ))}
             </ul>
             <div className="mt-5 flex justify-end gap-2">
@@ -253,5 +229,31 @@ export function MoveDialog({ uid, email, repository, reason, onClose }: {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * One row of the list. A held row reads "Unsent changes to ‹name›" and adds "From a project shared with you" only when
+ * someone else owns the project (`shared`; AMEND2: an owner's own project held with `shared: false` has no such line).
+ */
+export function MoveRow({ candidate: c, ticked, disabled, onToggle }: {
+  candidate: Candidate; ticked: boolean; disabled: boolean; onToggle: () => void;
+}) {
+  return (
+    <li data-msb="move-row">
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" checked={ticked} disabled={disabled} onChange={onToggle} />
+        <span className="min-w-0">
+          <span className="block font-medium">{c.held ? unsentChangesTo(c.name) : c.name}</span>
+          {c.createdOn && (
+            <span className="block text-xs text-zinc-500 dark:text-zinc-400">{createdOn(formatDateMedium(c.createdOn))}</span>
+          )}
+          {c.mayAlready && <span className="block text-xs text-zinc-500 dark:text-zinc-400">{MAY_ALREADY_BE_IN_ACCOUNT}</span>}
+          {c.held && c.shared && (
+            <span className="block text-xs text-zinc-500 dark:text-zinc-400">{fromSharedItem(APP_WORDS)}</span>
+          )}
+        </span>
+      </label>
+    </li>
   );
 }

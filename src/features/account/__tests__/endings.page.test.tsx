@@ -112,6 +112,10 @@ vi.mock('@/lib/storage/firestoreRepo', () => ({
       if (prop === 'then') return undefined;
       if (prop === 'getProjects') return () => { h.account.reads++; return Promise.resolve([]); };
       if (String(prop).startsWith('get')) return () => Promise.resolve(null);
+      // The move's two server reads (item 3): reads, not writes. `readMoveRows` is the candidates' read, which runs
+      // once a session is settled and the gate is open (MoveCandidatesSource).
+      if (prop === 'readMoveRows') return () => Promise.resolve([]);
+      if (prop === 'existsOnServer') return () => Promise.resolve('unknown');
       return () => { h.account.writes.push(String(prop)); return Promise.resolve(); };
     },
   }),

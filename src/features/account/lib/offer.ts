@@ -53,11 +53,14 @@ export function decideOffer(c: Candidates, ctx: OfferContext): OfferReason {
   return null;
 }
 
-// ── The request the surfaces read (M6 opens the dialog on it) ───────────────────────────────────────────────────────
-let request: { uid: string; reason: Exclude<OfferReason, null> } | null = null;
+// ── The request the surfaces read (`MoveOfferHost` opens the dialog on it) ───────────────────────────────────────────────────────
+/** Why the dialog opens: by itself (`interactive`, `d10`), or by "Review…" in the Account dialog or the candidates line. */
+export type OfferOpenReason = Exclude<OfferReason, null> | 'review';
+
+let request: { uid: string; reason: OfferOpenReason } | null = null;
 const listeners = new Set<() => void>();
 
-export function requestOffer(uid: string, reason: Exclude<OfferReason, null>): void {
+export function requestOffer(uid: string, reason: OfferOpenReason): void {
   request = { uid, reason };
   for (const l of listeners) l();
 }

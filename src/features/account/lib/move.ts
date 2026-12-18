@@ -38,6 +38,7 @@ import { buildCandidates, isReadableForMove, type CandidateInput, type Candidate
 import { readHolds, readUploadRecord, removeHold, removeUploadRecord, writeUploadRecord, type UploadRecord } from './holds';
 import { ACCT, ACCT_PREFIX, WORKSPACE_KEY, dismissedKey, uploadKey } from './keys';
 import { raceSession, withAccountLock, SessionEndedError, WaitTimeoutError } from './locks';
+import { isMoveRunning, resetMoveStateForTests, setMoveRunning, subscribeMoveRunning } from './moveState';
 
 /** A ticked item: a project of this browser, or a hold for this account (moved as a new item, D12). */
 export type MoveItem =
@@ -71,23 +72,13 @@ export const itemKey = (item: MoveItem): string => (item.kind === 'browser' ? it
 const BOUND_B5_MS = 10_000;
 
 // ── Module state: whether a run is in progress (Sign out is refused meanwhile), and this page's unsettled creates. ──
-let running = false;
-const runningListeners = new Set<() => void>();
 const unsettledCreates = new Map<string, Promise<unknown>>();
 
-export function isMoveRunning(): boolean { return running; }
-export function subscribeMoveRunning(l: () => void): () => void {
-  runningListeners.add(l);
-  return () => { runningListeners.delete(l); };
-}
-function setRunning(v: boolean): void {
-  running = v;
-  for (const l of runningListeners) l();
-}
+export { isMoveRunning, subscribeMoveRunning };
+const setRunning = setMoveRunning;
 /** Test-only. */
 export function resetMoveForTests(): void {
-  running = false;
-  runningListeners.clear();
+  resetMoveStateForTests();
   unsettledCreates.clear();
 }
 

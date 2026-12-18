@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
   fire: null as null | import('@/test/fakeFirestore').FakeFirestore,
   listeners: new Set<() => void>(),
   session: { status: 'signedIn', user: { uid: 'ada' } as { uid: string } | null, ending: null as string | null },
+  signOut: null as unknown as () => Promise<void>,
 }));
 vi.mock('firebase/firestore', async () => {
   const { createFakeFirestore } = await import('@/test/fakeFirestore');
@@ -36,6 +37,12 @@ vi.mock('@/features/account/lib/sessionRuntime', () => ({
     subscribe: (l: () => void) => { h.listeners.add(l); return () => { h.listeners.delete(l); }; },
   }),
   isCurrentSessionUid: (uid: string) => h.session.status === 'signedIn' && h.session.user?.uid === uid,
+  // For the Account dialog (Sign out refused while a move runs): Ada, signed in and settled.
+  useSession: () => ({ ...h.session, user: { uid: 'ada', displayName: 'Ada Lovelace', email: 'ada@example.com' }, generation: 1, restoreTimedOut: false, nullDuringEnding: false }),
+}));
+vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ firebaseAvailable: true, signOut: h.signOut }) }));
+vi.mock('@/hooks/useSignInWithTosGate', () => ({
+  useSignInWithTosGate: () => ({ handleSignIn: () => {}, showTosModal: false, handleTosAccepted: () => {}, handleTosCancel: () => {}, signInError: null, signingIn: null }),
 }));
 
 import { createFirestoreRepository } from '@/lib/storage/firestoreRepo';
@@ -45,6 +52,7 @@ import { REASON_FAILED, REASON_UNREACHABLE, REASON_UNREADABLE } from '@/lib/sper
 import { render, screen, fireEvent } from '@testing-library/react';
 import { isMoveRunning, resetMoveForTests, runMove, type MoveItem } from '@/features/account/lib/move';
 import { MoveDialog } from '@/features/account/components/MoveDialog';
+import { AccountDialog } from '@/features/account/components/AccountDialog';
 import { createElement } from 'react';
 import { readUploadRecord, writeUploadRecord } from '@/features/account/lib/holds';
 import { projectFingerprint } from '@/features/account/lib/fingerprint';
@@ -403,5 +411,30 @@ describe('the move\'s dialog (§7.3, §7.4)', () => {
     release();
     await screen.findByText('Moved 1 project into ada@example.com.');
     expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+  });
+
+  it('Sign out is refused while the move runs, and usable when it ends', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    const signOuts: string[] = [];
+    h.signOut = async () => { signOuts.push('signOut'); };
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const real = createFirestoreRepository('ada');
+    const run = runMove([item(p1)], {
+      uid: 'ada', flush: async () => {}, newId,
+      repository: wrapped([], { createMovedProject: async (...a) => { await gate; return real.createMovedProject(...a); } }),
+    });
+    await vi.waitFor(() => expect(isMoveRunning()).toBe(true));
+    render(createElement(AccountDialog, { onClose: () => {} }));
+    const signOut = screen.getByRole('button', { name: 'Sign out' });
+    expect(signOut, 'refused while the move runs').toBeDisabled();
+    fireEvent.click(signOut);
+    expect(signOuts).toEqual([]);
+    release();
+    await run;
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Sign out' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await vi.waitFor(() => expect(signOuts).toEqual(['signOut']));
   });
 });

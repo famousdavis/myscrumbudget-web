@@ -9,11 +9,12 @@
  * project is held with `shared: true`. Do not "fix" the owner's case: `firestoreRepo.getProject` attaches `_isOwner`
  * for the owner on every read, and `saveProject` keeps it.
  *
- * ⚠️ This pins the hold; the offer's line (no `fromSharedItem` for the owner's case, the line for the editor's) is
- * pinned with the offer itself (item 3, the move's candidates and holds).
+ * The offer's half (AMEND2's required pin, item 3 M6b): each case then writes the hold as an ending does, builds this
+ * account's candidates from it, and renders the offer's row: no "From a project shared with you" for the owner's case
+ * (after a local edit, and after a listener reload), the line for the editor's.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { renderHook, act, waitFor, render, screen, cleanup } from '@testing-library/react';
 import type { Project } from '@/types/domain';
 
 const H = vi.hoisted(() => ({ isOwner: true }));
@@ -39,6 +40,23 @@ vi.mock('@/components/Toast', () => ({ addToastGlobal: () => {}, useToast: () =>
 const { useProject } = await import('@/features/projects/hooks/useProject');
 const { takeHolds, cancelAll } = await import('@/lib/storage/pendingSaveRegistry');
 const { cloudSyncBus } = await import('@/lib/firebase/cloudSyncBus');
+const { writeHolds, readHolds } = await import('@/features/account/lib/holds');
+const { buildCandidates } = await import('@/features/account/lib/candidates');
+const { MoveRow } = await import('@/features/account/components/MoveDialog');
+
+const SHARED_LINE = 'From a project shared with you';
+/** The offer's row for the held project: written as an ending writes it, listed as this account's candidate. */
+function offerRow(held: ReturnType<typeof takeHolds>) {
+  localStorage.clear();
+  expect(writeHolds(localStorage, 'ada', held), 'the hold is written').toEqual([]);
+  const { candidates } = buildCandidates({
+    uid: 'ada', browserProjects: [], holds: readHolds(localStorage, 'ada'), records: [], rows: [],
+    me: { originRef: null, workspaceId: null }, dismissed: new Set(),
+  });
+  expect(candidates.list).toHaveLength(1);
+  render(<ul><MoveRow candidate={candidates.list[0]} ticked={false} disabled={false} onToggle={() => {}} /></ul>);
+  expect(screen.getByText('Unsent changes to ' + candidates.list[0].name)).toBeInTheDocument();
+}
 
 async function openAndEdit() {
   const hk = renderHook(() => useProject('p1'));
@@ -47,14 +65,17 @@ async function openAndEdit() {
   return hk;
 }
 
-beforeEach(() => { cancelAll(); });
+beforeEach(() => { cancelAll(); cleanup(); localStorage.clear(); });
 
 describe('the hold\'s shared flag', () => {
   it('an owner\'s project with a second member is held with shared: false, after a local edit', async () => {
     H.isOwner = true;
     const hk = await openAndEdit();
-    expect(takeHolds()).toEqual([expect.objectContaining({ sourceId: 'p1', name: 'Lantern Renamed', shared: false })]);
+    const held = takeHolds();
+    expect(held).toEqual([expect.objectContaining({ sourceId: 'p1', name: 'Lantern Renamed', shared: false })]);
     hk.unmount();
+    offerRow(held);
+    expect(screen.queryByText(SHARED_LINE), 'the offer: the owner\'s own project is not "shared with you"').toBeNull();
   });
 
   it('an owner\'s project is still held with shared: false after a listener reload', async () => {
@@ -62,14 +83,20 @@ describe('the hold\'s shared flag', () => {
     const hk = await openAndEdit();
     await act(async () => { cloudSyncBus.emit('projects'); });
     await act(async () => { await Promise.resolve(); });
-    expect(takeHolds()).toEqual([expect.objectContaining({ sourceId: 'p1', shared: false })]);
+    const held = takeHolds();
+    expect(held).toEqual([expect.objectContaining({ sourceId: 'p1', shared: false })]);
     hk.unmount();
+    offerRow(held);
+    expect(screen.queryByText(SHARED_LINE), 'the offer, after a listener reload: still no line').toBeNull();
   });
 
   it('an editor\'s project (someone else owns it) is held with shared: true', async () => {
     H.isOwner = false;
     const hk = await openAndEdit();
-    expect(takeHolds()).toEqual([expect.objectContaining({ sourceId: 'p1', shared: true })]);
+    const held = takeHolds();
+    expect(held).toEqual([expect.objectContaining({ sourceId: 'p1', shared: true })]);
     hk.unmount();
+    offerRow(held);
+    expect(screen.getByText(SHARED_LINE), 'the offer: an editor\'s project is shared with them').toBeInTheDocument();
   });
 });

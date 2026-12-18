@@ -20,6 +20,9 @@ import { bodyCapped } from '@/lib/nav/activeNav';
 import { registerRouterReplace } from '@/features/account/lib/routerBridge';
 import { getSwitchGate, useGate } from '@/features/account/lib/sessionRuntime';
 import { EndingNotices, EndingOverlay } from '@/features/account/components/EndingSurface';
+import {
+  CandidatesLineNotice, MoveCandidatesSource, MovedLineNotice, MoveOfferHost,
+} from '@/features/account/components/MoveSurfaces';
 
 /**
  * The SPERT® Suite app frame around every MyScrumBudget screen (FRAME26, v0.45.0). It replaced the sidebar, `TopBar`
@@ -77,6 +80,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             before the caution. Outside PageGate, so it lives through the gate and the page's remount. */}
         <EndingNotices />
         <LocalStorageWarningBanner />
+        {/* §11.1's places 6 and 7: the moved line (signed out) and the candidates line (signed in, Projects only). */}
+        <MovedLineNotice />
+        <CandidatesLineNotice />
       </div>
       <main
         id="main-content"
@@ -93,6 +99,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     </div>
     {/* The ending's question and live region (§8), after .sf-app as the toast container is: not part of the frame. */}
     <EndingOverlay />
+    {/* The move's dialog, opened by the offer request (after a sign-in, D10, or "Review…"); outside every gate. */}
+    <MoveOfferHost />
+    <MoveCandidatesSource />
     </>
   );
 }
