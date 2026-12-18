@@ -402,7 +402,8 @@ describe('signing out keeps this browser’s work (R1)', () => {
     expect(inBrowser().projects).toEqual(['From the other tab', 'One']);
   });
 
-  it.each(['local', 'cloud'] as const)('[K10] %s: a threshold typed just before the click on Sign out is saved', async (mode) => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB4 2026-12-18, W3): the repository now follows the session, so a person signed in writes to the account, not `msb:settings`. Rewritten in W7 per REWRITE-MAP.md table 2; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip.each(['local', 'cloud'] as const)('[K10] %s: a threshold typed just before the click on Sign out is saved', async (mode) => {
     if (mode === 'cloud') {
       seedAccount([]);
       localStorage.setItem('msb:storageMode', 'cloud');
@@ -863,7 +864,8 @@ describe('a page starts again when its storage changes with no reload (X2)', () 
     expect(settingsOf()!.discountRateAnnual).toBe(0.03);
   });
 
-  it('[control] a sign-in in local storage changes no storage, and leaves the page as it is', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB4 2026-12-18, W3): the repository now follows the session, so a sign-in is a change of store (§4.6) and the page starts again. Rewritten in W7 per REWRITE-MAP.md table 2; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[control] a sign-in in local storage changes no storage, and leaves the page as it is', async () => {
     await seedBrowser([]);
     await openApp(null, 'team');
     await live(() => { fireEvent.change(screen.getByPlaceholderText('Member name'), { target: { value: 'half ty' } }); });

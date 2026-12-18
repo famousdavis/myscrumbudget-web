@@ -40,7 +40,7 @@ const { repo, state, leaveProjectMock } = await vi.hoisted(async () => {
   return { repo, state, leaveProjectMock: vi.fn() };
 });
 vi.mock('@/components/RepositoryProvider', () => {
-  const value = { repository: repo, mode: 'cloud' as const, isCloud: true, switchMode: vi.fn() };
+  const value = { repository: repo, isCloud: true };
   return { useRepository: () => value };
 });
 vi.mock('@/components/AuthProvider', () => {

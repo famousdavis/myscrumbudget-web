@@ -91,7 +91,7 @@ const h = vi.hoisted(() => {
       if (ack) await ack;
     },
   };
-  const repoValue = { repository: repo, mode: 'cloud' as const, isCloud: true, switchMode: () => {} };
+  const repoValue = { repository: repo, isCloud: true };
   const user = { uid: 'u1' };
   return { state, repo, repoValue, user, clone };
 });
@@ -117,6 +117,14 @@ vi.mock('@/lib/firebase/config', () => ({ db: {} as unknown }));
 // re-subscribes the listeners on every render.
 vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ user: h.user }) }));
 vi.mock('@/components/RepositoryProvider', () => ({ useRepository: () => h.repoValue }));
+// v0.50.0 (G37): useCloudSync is keyed by the session. ONE session object across renders, signed in as `h.user`.
+vi.mock('@/features/account/lib/sessionRuntime', () => {
+  const session = {
+    status: 'signedIn', user: { uid: h.user.uid, displayName: null, email: null },
+    generation: 0, restoreTimedOut: false, ending: null, nullDuringEnding: false,
+  };
+  return { useSession: () => session, useListenerKey: () => 0, isCurrentSessionUid: () => true };
+});
 vi.mock('@/components/Toast', () => ({ addToastGlobal: vi.fn() }));
 vi.mock('next/link', () => ({
   default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a>,

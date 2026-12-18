@@ -15,7 +15,7 @@ const { repo } = await vi.hoisted(async () => {
   return { repo: createLocalStorageRepository() };
 });
 vi.mock('@/components/RepositoryProvider', () => {
-  const value = { repository: repo, mode: 'local' as const, isCloud: false, switchMode: vi.fn() };
+  const value = { repository: repo, isCloud: false };
   return { useRepository: () => value };
 });
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';

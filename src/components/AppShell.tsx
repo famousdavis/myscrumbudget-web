@@ -4,7 +4,8 @@
 
 'use client';
 
-import { usePathname } from 'next/navigation';
+import { useEffect } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { AppHeader } from '@/components/AppHeader';
 import { AppNav } from '@/components/AppNav';
 import { Footer } from '@/components/Footer';
@@ -16,6 +17,8 @@ import { PageGate, RepositoryGate } from '@/components/RepositoryProvider';
 import { CloudSyncProvider } from '@/components/CloudSyncProvider';
 import { INVITATIONS_ENABLED } from '@/lib/featureFlags';
 import { bodyCapped } from '@/lib/nav/activeNav';
+import { registerRouterReplace } from '@/features/account/lib/routerBridge';
+import { getSwitchGate, useGate } from '@/features/account/lib/sessionRuntime';
 
 /**
  * The SPERT® Suite app frame around every MyScrumBudget screen (FRAME26, v0.45.0). It replaced the sidebar, `TopBar`
@@ -38,7 +41,20 @@ import { bodyCapped } from '@/lib/nav/activeNav';
  * a direct child of `main`, which the stylesheet leaves full width.
  */
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const capped = bodyCapped(usePathname());
+  const pathname = usePathname();
+  const capped = bodyCapped(pathname);
+  const router = useRouter();
+  const { closed } = useGate();
+
+  // The store and the endings move the page with the app router's `replace`, never a reload (§4.6 step 3, T9).
+  useEffect(() => registerRouterReplace((href) => router.replace(href)), [router]);
+
+  // C2: while the switch gate is closed, every committed path is reported; any but `/` is sent back to `/`. It runs on
+  // the close too, so a gate closed on `/` itself sees `/` without waiting for a navigation that will not come.
+  useEffect(() => {
+    if (closed) getSwitchGate().pathCommitted(pathname);
+  }, [closed, pathname]);
+
   return (
     <div className="sf-app" data-sf="app">
       <a href="#main-content" className="sf-skip" data-sf="skip">

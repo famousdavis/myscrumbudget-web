@@ -30,7 +30,7 @@ import { createLocalStorageRepository } from '@/lib/storage/localStorage';
 import { STORAGE_KEYS } from '@/types/storage';
 
 const { shared, toasts } = vi.hoisted(() => ({
-  shared: { ctx: null as unknown as { repository: Repository; mode: string; isCloud: boolean; switchMode: () => void } },
+  shared: { ctx: null as unknown as { repository: Repository; isCloud: boolean } },
   toasts: [] as { message: string; variant?: string }[],
 }));
 
@@ -72,7 +72,7 @@ async function seed(settings: Settings = baseSettings, pool: PoolMember[] = POOL
   localStorage.clear();
   toasts.length = 0;
   repo = createLocalStorageRepository();
-  shared.ctx = { repository: repo, mode: 'local', isCloud: false, switchMode: () => {} };
+  shared.ctx = { repository: repo, isCloud: false };
   await repo.saveSettings(settings);
   await repo.saveTeamPool(pool);
 }

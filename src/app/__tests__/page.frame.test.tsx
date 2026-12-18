@@ -25,7 +25,7 @@ vi.mock('@/components/AuthProvider', () => {
   return { useAuth: () => value };
 });
 vi.mock('@/components/RepositoryProvider', () => {
-  const value = { repository: repo, mode: 'local' as const, isCloud: false, switchMode: vi.fn() };
+  const value = { repository: repo, isCloud: false };
   return { useRepository: () => value };
 });
 vi.mock('next/link', () => ({

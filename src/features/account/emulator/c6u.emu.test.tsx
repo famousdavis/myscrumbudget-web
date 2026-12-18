@@ -23,7 +23,7 @@ import {
 
 const H = vi.hoisted(() => ({ current: null as unknown, repo: null as unknown, toasts: [] as string[] }));
 vi.mock('@/lib/firebase/config', () => ({ get db() { return H.current; }, auth: null, functions: null, app: null, isFirebaseAvailable: true }));
-vi.mock('@/components/RepositoryProvider', () => ({ useRepository: () => ({ repository: H.repo, mode: 'cloud', isCloud: true, switchMode: () => {} }) }));
+vi.mock('@/components/RepositoryProvider', () => ({ useRepository: () => ({ repository: H.repo, isCloud: true }) }));
 vi.mock('@/components/Toast', () => ({ addToastGlobal: (m: string) => { H.toasts.push(m); } }));
 
 import { createFirestoreRepository } from '@/lib/storage/firestoreRepo';

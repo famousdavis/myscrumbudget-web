@@ -60,7 +60,8 @@ export interface UseImportStateReturn {
 export function useImportState(
   fileInputRef: React.RefObject<HTMLInputElement | null>,
 ): UseImportStateReturn {
-  const { repository, mode } = useRepository();
+  const { repository, isCloud } = useRepository();
+  const mode = isCloud ? 'cloud' : 'local'; // the preview's place: signed in = the account (SPEC §1)
   const [phase, setPhase] = useState<ImportPhase>({ phase: 'idle' });
   const [fileError, setFileError] = useState<string | null>(null);
 

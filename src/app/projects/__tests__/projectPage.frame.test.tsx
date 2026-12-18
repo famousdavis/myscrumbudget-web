@@ -21,7 +21,7 @@ const { repo } = await vi.hoisted(async () => {
   return { repo: createLocalStorageRepository() };
 });
 vi.mock('@/components/RepositoryProvider', () => {
-  const value = { repository: repo, mode: 'local' as const, isCloud: false, switchMode: vi.fn() };
+  const value = { repository: repo, isCloud: false };
   return { useRepository: () => value };
 });
 vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ user: null, loading: false }) }));

@@ -25,7 +25,7 @@ import { createLocalStorageRepository } from '@/lib/storage/localStorage';
 import { STORAGE_KEYS } from '@/types/storage';
 
 const { shared } = vi.hoisted(() => ({
-  shared: { ctx: null as unknown as { repository: Repository; mode: string; isCloud: boolean; switchMode: () => void } },
+  shared: { ctx: null as unknown as { repository: Repository; isCloud: boolean } },
 }));
 
 vi.mock('@/components/RepositoryProvider', () => ({ useRepository: () => shared.ctx }));
@@ -41,7 +41,7 @@ import SettingsPage from '../page';
 
 beforeEach(() => {
   localStorage.clear();
-  shared.ctx = { repository: createLocalStorageRepository(), mode: 'local', isCloud: false, switchMode: () => {} };
+  shared.ctx = { repository: createLocalStorageRepository(), isCloud: false };
 });
 
 describe('Settings page — stored settings that cannot be read', () => {

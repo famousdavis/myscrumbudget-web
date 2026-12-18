@@ -27,6 +27,19 @@ import { hydrateRoot, type Root } from 'react-dom/client';
 const server = vi.hoisted(() => ({ phase: false }));
 const auth = vi.hoisted(() => ({ state: { user: null, loading: true } }));
 vi.mock('@/components/AuthProvider', () => ({ useAuth: () => auth.state }));
+// v0.50.0: the gate follows the SESSION (a restore with the hint is `restoring`), derived here from the same state.
+vi.mock('@/features/account/lib/sessionRuntime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/account/lib/sessionRuntime')>();
+  const session = () => {
+    const s = auth.state as { user: { uid: string } | null; loading: boolean };
+    return {
+      status: s.loading ? 'restoring' : s.user ? 'signedIn' : 'signedOut',
+      user: s.user ? { uid: s.user.uid, displayName: null, email: null } : null,
+      generation: 0, restoreTimedOut: false, ending: null, nullDuringEnding: false,
+    };
+  };
+  return { ...actual, useSession: session, useGate: () => ({ closed: false }) };
+});
 vi.mock('next/navigation', () => ({ usePathname: () => '/', useRouter: () => ({ push: () => {}, replace: () => {} }) }));
 vi.mock('next/link', () => ({
   default: ({ children, ...rest }: { children: React.ReactNode }) => <a {...rest}>{children}</a>,

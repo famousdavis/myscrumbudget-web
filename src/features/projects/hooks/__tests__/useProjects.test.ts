@@ -58,12 +58,10 @@ vi.mock('@/components/RepositoryProvider', () => {
       writeProjectPrefs: mocks.writeProjectPrefs,
       ensureProjectPrefsSeeded: mocks.ensureProjectPrefsSeeded,
     },
-    mode: 'local' as const,
     // ⚠️ MUTATED PER TEST by the cloud cases below (the seed trigger is gated on
     // it), and reset in beforeEach. The object itself must stay the SAME
     // reference — see the stability note above.
     isCloud: false,
-    switchMode: vi.fn(),
   };
   return { useRepository: () => repositoryContext.value };
 });

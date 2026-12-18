@@ -29,7 +29,7 @@ const { repo, toast } = vi.hoisted(() => ({
   toast: vi.fn(),
 }));
 vi.mock('@/components/RepositoryProvider', () => {
-  const value = { repository: repo, mode: 'cloud' as const, isCloud: true, switchMode: vi.fn() };
+  const value = { repository: repo, isCloud: true };
   return { useRepository: () => value };
 });
 vi.mock('@/components/AuthProvider', () => {

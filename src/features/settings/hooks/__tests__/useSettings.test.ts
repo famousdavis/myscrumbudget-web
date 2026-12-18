@@ -24,7 +24,7 @@ const { repo } = vi.hoisted(() => ({
 // ⚠️ Returned value must be REFERENTIALLY STABLE — `reload` is memoised on
 // `repository`, so a fresh object per call re-fetches without bound.
 vi.mock('@/components/RepositoryProvider', () => {
-  const value = { repository: repo, mode: 'local' as const, isCloud: false, switchMode: vi.fn() };
+  const value = { repository: repo, isCloud: false };
   return { useRepository: () => value };
 });
 vi.mock('@/components/Toast', () => ({ addToastGlobal: vi.fn() }));

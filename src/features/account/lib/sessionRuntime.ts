@@ -25,7 +25,12 @@ import { fillAccountAttributionIfEmpty } from '@/lib/firebase/accountAttribution
 import { writeSpertsuiteProfile, writeMyscrumbudgetProfile } from '@/lib/firebase/profileWrites';
 import { claimPendingInvitationsAndNotify } from '@/lib/firebase/claimPendingInvitations';
 import { TOS_VERSION, PRIVACY_VERSION, APP_ID } from '@/lib/tos/tosConstants';
+import { createFirestoreRepository } from '@/lib/storage/firestoreRepo';
+import { createLocalStorageRepository } from '@/lib/storage/localStorage';
+import type { Repository } from '@/lib/storage/repository';
 import { createSessionStore, type SessionDeps, type SessionState, type SessionStore, type SessionUser } from './session';
+import { createSwitchGate, type GateState, type SwitchGate } from './switchGate';
+import { navigateHome } from './routerBridge';
 import { ACCT, TOS_KEY } from './keys';
 
 const INVITE_SESSION_KEY = 'msb:invite-session';
@@ -149,6 +154,95 @@ export function reportAuth(user: User | null): Promise<void> {
   return getSessionStore().report(user ? toSessionUser(user) : null, { interactive });
 }
 
+/**
+ * Which store the session names: `cloud:{uid}` signed in, `local` signed out, `restoring` while a restore with the hint
+ * is unsettled. `PageGate`'s key and the gate's first-load read both use it.
+ */
+export function sessionStorageKey(s: SessionState): string {
+  if (s.status === 'restoring') return 'restoring';
+  return s.status === 'signedIn' && s.user ? `cloud:${s.user.uid}` : 'local';
+}
+
+/** True while `uid` is still this page's settled person (G37: a listener's error path checks it first). */
+export function isCurrentSessionUid(uid: string): boolean {
+  const s = getSessionStore().getState();
+  return s.status === 'signedIn' && s.user?.uid === uid;
+}
+
+// ── The switch gate (§4.6 steps 2 and 5; C1, C2) ─────────────────────────────────────────────────────────────────
+//
+// ⚠️ The gate's first-load read is started HERE, outside React, and only once the session has CHANGED since the gate
+// closed. The gate closes before the store changes (§4.6: steps 0–3, then the settle; §8: close, then the ending's
+// completion), so a read started at the close would read the store being LEFT and could open the gate on its answer.
+// What was true at the close is captured synchronously in `close()`: React could render the close and the change
+// together, and a capture taken from a render would see the new store as the old one and never read at all.
+let gate: SwitchGate | null = null;
+let atClose: { key: string; ending: SessionState['ending'] } | null = null;
+let gateRead = 0;
+
+function targetRepository(s: SessionState): Repository {
+  return s.status === 'signedIn' && s.user ? createFirestoreRepository(s.user.uid) : createLocalStorageRepository();
+}
+
+function maybeReadFirstLoad(): void {
+  if (!gate?.getState().closed || !atClose) return;
+  const s = getSessionStore().getState();
+  if (s.status === 'restoring' || s.ending !== null) return;
+  if (sessionStorageKey(s) === atClose.key && atClose.ending === null) return; // the store has not changed yet
+  atClose = null;
+  const n = ++gateRead;
+  const settle = (): void => { if (n === gateRead) gate?.firstLoadSettled(); };
+  let read: Promise<unknown>;
+  try {
+    read = targetRepository(s).getProjects();
+  } catch (e) {
+    read = Promise.reject(e);
+  }
+  read.then(settle, settle); // applied, or unreachable (§6.2's body follows): never "Loading…" without end (C1)
+}
+
+export function getSwitchGate(): SwitchGate {
+  if (gate) return gate;
+  const inner = createSwitchGate(() => { navigateHome(); });
+  gate = {
+    ...inner,
+    close() {
+      const s = getSessionStore().getState();
+      atClose = { key: sessionStorageKey(s), ending: s.ending };
+      gateRead++; // a read begun for an earlier close settles nothing now
+      inner.close();
+    },
+  };
+  getSessionStore().subscribe(maybeReadFirstLoad);
+  return gate;
+}
+
+const subscribeGate = (l: () => void) => getSwitchGate().subscribe(l);
+const gateSnapshot = (): GateState => getSwitchGate().getState();
+
+/** The gate's state, for the body (`PageGate`) and the repository (the sentinel while closed). */
+export function useGate(): GateState {
+  return useSyncExternalStore(subscribeGate, gateSnapshot, gateSnapshot);
+}
+
+// ── The listener key (G37): `stopListeners` at an ending bumps it, and `useCloudSync` re-subscribes on it. ──────────
+let listenerKey = 0;
+const listenerKeyListeners = new Set<() => void>();
+
+export function bumpListenerKey(): void {
+  listenerKey++;
+  for (const l of listenerKeyListeners) l();
+}
+
+const subscribeListenerKey = (l: () => void) => {
+  listenerKeyListeners.add(l);
+  return () => { listenerKeyListeners.delete(l); };
+};
+
+export function useListenerKey(): number {
+  return useSyncExternalStore(subscribeListenerKey, () => listenerKey, () => 0);
+}
+
 const subscribe = (l: () => void) => getSessionStore().subscribe(l);
 const snapshot = () => getSessionStore().getState();
 let serverState: SessionState | null = null;
@@ -169,4 +263,9 @@ export function resetSessionRuntimeForTests(): void {
   lastFirebaseUser = null;
   interactiveNext = false;
   setupFailedListeners.clear();
+  gate = null;
+  atClose = null;
+  gateRead = 0;
+  listenerKey = 0;
+  listenerKeyListeners.clear();
 }
