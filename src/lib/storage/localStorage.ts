@@ -158,6 +158,8 @@ export function describeStorageError(err: unknown, fallback: string): string {
  * any helper is reached.
  */
 export function describeWriteError(err: unknown, fallback: string): string {
+  // v0.50.0: a save refused by the sentinel repository is silent (the SPEC's §8 step 2, B2): no toast.
+  if ((err as { code?: string })?.code === 'spert/write-target-closed') return '';
   if ((err as { code?: string })?.code === 'permission-denied') {
     return 'You do not have permission to make this change. ' +
       'If this is a shared project, ask its owner for edit access.';

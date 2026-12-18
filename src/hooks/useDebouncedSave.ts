@@ -25,6 +25,8 @@ export function retryDelayMs(attempt: number): number {
 const PERMANENT_CODES = new Set([
   'permission-denied', 'unauthenticated', 'invalid-argument', 'not-found',
   'failed-precondition', 'out-of-range', 'data-loss',
+  // v0.50.0: the sentinel repository's refusal (sentinelRepo.ts): the write target is closed for good.
+  'spert/write-target-closed',
 ]);
 const PERMANENT_NAMES = new Set(['StorageQuotaError', 'StorageIntegrityError']);
 

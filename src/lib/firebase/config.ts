@@ -3,7 +3,7 @@
 // See LICENSE file in the project root for full license text.
 
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { initializeFirestore, getFirestore, memoryLocalCache, type Firestore } from 'firebase/firestore';
+import { initializeFirestore, getFirestore, memoryLocalCache, terminate, type Firestore } from 'firebase/firestore';
 import { getAuth, type Auth } from 'firebase/auth';
 import { getFunctions, type Functions } from 'firebase/functions';
 
@@ -51,4 +51,17 @@ const functions: Functions | null = app ? getFunctions(app, 'us-central1') : nul
 /** True when Firebase SDK is initialized and available. */
 const isFirebaseAvailable = isFirebaseConfigured && app !== null;
 
-export { app, db, auth, functions, isFirebaseAvailable };
+/**
+ * v0.50.0 (the SPEC's §4.7, B6): ends the current instance and installs a fresh one on the same app, in the same task
+ * (measured to work after `terminate`). `db` is a live binding: every importer sees the new instance. A repository made
+ * before this call keeps the old instance (§5.4), so every call it makes rejects `failed-precondition`.
+ */
+function replaceFirestore(): Firestore | null {
+  if (!app || !db) return db;
+  const old = db;
+  void terminate(old).catch(() => { /* already terminated */ });
+  db = initializeFirestore(app, { localCache: memoryLocalCache() });
+  return db;
+}
+
+export { app, db, auth, functions, isFirebaseAvailable, replaceFirestore };

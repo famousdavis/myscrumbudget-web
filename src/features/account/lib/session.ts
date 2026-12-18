@@ -35,6 +35,8 @@ export interface SessionState {
   restoreTimedOut: boolean;
   /** Set while this page ends its own session. */
   ending: EndingReason | null;
+  /** B7: a null report arrived during this page's own ending by choice (the question then closes; §8.3 follows). */
+  nullDuringEnding: boolean;
 }
 
 export const RESTORE_BOUND_MS = 8000;
@@ -129,6 +131,8 @@ export interface SessionStore {
   beginEnding(reason: EndingReason): void;
   /** The shared steps' key removal and the status change (§8 step 3). */
   completeEnding(): void;
+  /** "Stay signed in" at the question: the ending by choice is withdrawn. */
+  cancelEnding(): void;
   tryAgain(): void;
   continueWithoutSigningIn(): Promise<void>;
   dispose(): void;
@@ -143,6 +147,7 @@ export function createSessionStore(deps: SessionDeps): SessionStore {
     generation: currentGeneration(),
     restoreTimedOut: false,
     ending: null,
+    nullDuringEnding: false,
   };
   const listeners = new Set<() => void>();
   let chain: Promise<void> = Promise.resolve();
@@ -216,7 +221,10 @@ export function createSessionStore(deps: SessionDeps): SessionStore {
   };
 
   const onNull = async (): Promise<void> => {
-    if (state.ending) return; // this page's own ending
+    if (state.ending) { // this page's own ending
+      if (state.ending === 'choice' && state.status === 'signedIn') set({ nullDuringEnding: true });
+      return;
+    }
     const settled = state.status === 'signedIn' ? state.user : null;
     if (settled) {
       bump();
@@ -251,7 +259,10 @@ export function createSessionStore(deps: SessionDeps): SessionStore {
       del(s, ACCT.tosPending);
       if (uid) del(s, sessionKey(uid));
       if (timer) { clearTimeout(timer); timer = null; }
-      set({ status: 'signedOut', user: null, ending: null, restoreTimedOut: false });
+      set({ status: 'signedOut', user: null, ending: null, restoreTimedOut: false, nullDuringEnding: false });
+    },
+    cancelEnding() {
+      set({ ending: null, nullDuringEnding: false });
     },
     tryAgain() {
       if (state.status !== 'restoring') return;
