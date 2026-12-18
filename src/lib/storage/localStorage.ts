@@ -2,7 +2,7 @@
 // Licensed under the GNU General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
-import { MoveNotAvailableError, type Repository } from './repository';
+import { MoveNotAvailableError, type LocalRepository } from './repository';
 import type { Settings, Project, AppState, ProjectPrefPatch } from '@/types/domain';
 import { STORAGE_KEYS } from '@/types/storage';
 import { sameProjectContent } from './sameContent';
@@ -415,8 +415,8 @@ function applyPatchToProject(project: Project, patch: ProjectPrefPatch): boolean
   return changed;
 }
 
-export function createLocalStorageRepository(): Repository {
-  const repo: Repository = {
+export function createLocalStorageRepository(): LocalRepository {
+  const repo: LocalRepository = {
     /**
      * ⚠️ Settings is an OBJECT, so unlike the two array keys there is no
      * readable subset to salvage — every failure here is total, and this throws.

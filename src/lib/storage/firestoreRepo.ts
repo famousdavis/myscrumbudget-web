@@ -15,14 +15,10 @@ import type {
 import { DEFAULT_SETTINGS } from './localStorage';
 import { DATA_VERSION } from './migrations';
 import type { ChangeLogEntry } from './fingerprint';
-import {
-  getChangeLog, getExportAttribution,
-  setOriginRef, setChangeLog,
-} from './fingerprint';
+import { getChangeLog, getExportAttribution } from './fingerprint';
 import { buildProjectTeamSnapshot, stripUndefined, docToProject } from './firestoreUtils';
 import { sameProjectContent } from './sameContent';
 import { noteCloudLoadIssue } from './cloudLoadGuard';
-import { flushAllAndWait } from './pendingSaveRegistry';
 import { mergeUploadIntoAccount, type UploadMerge } from './uploadMerge';
 import { projectFingerprint } from '@/features/account/lib/fingerprint';
 import {
@@ -422,8 +418,6 @@ interface PrefsWrite {
   patches?: ProjectPrefPatch[];
   /** These ids take the front of the order; everything else keeps its relative order. */
   reorder?: string[];
-  /** These ids move to the END, in this order (the upload). */
-  appendLast?: string[];
   /** These ids join the END only if absent from the order (the move, §7.4 step 5: a re-run never moves one). */
   appendIfAbsent?: string[];
   /** Ids the seed's view must EXCLUDE — the upload's own, which it places itself. */
@@ -525,17 +519,6 @@ function nextProjectOrder(base: string[], write: PrefsWrite): string[] {
     // The Repository contract: handled ids take that order, and ids the caller
     // did not name follow in their existing relative order.
     order = [...write.reorder, ...order.filter((id) => !handled.has(id))];
-  }
-  if (write.appendLast) {
-    // ⚠️ REMOVE-THEN-APPEND, NOT "SKIP THE ONES ALREADY THERE". While an upload
-    // runs, another tab or device on the same account can seed from a PARTLY
-    // uploaded cloud: those ids are already in the order, in document-id order,
-    // because uploaded documents share one `createdAt`.
-    // Skipping them would freeze that accidental order and the uploader's local
-    // order would be lost for the first few projects. Removing them first makes
-    // both interleavings produce the same array.
-    const appended = new Set(write.appendLast);
-    order = [...order.filter((id) => !appended.has(id)), ...write.appendLast];
   }
   if (write.appendIfAbsent) {
     const present = new Set(order);
@@ -695,7 +678,7 @@ export function createFirestoreRepository(uid: string): Repository {
       let order: string[] | null;
       if (seeded) {
         fields = new Map();
-        const reordering = write.reorder !== undefined || write.appendLast !== undefined || write.appendIfAbsent !== undefined;
+        const reordering = write.reorder !== undefined || write.appendIfAbsent !== undefined;
         order = reordering ? nextProjectOrder(readReaderPrefs(data).order, write) : null;
       } else {
         // The seed's input is the view this reader would see UNSEEDED — the same
@@ -1136,94 +1119,8 @@ export function createFirestoreRepository(uid: string): Repository {
       return data;
     },
 
-    async importAll(state: AppState): Promise<void> {
-      // ⚠️ EVERY UPLOADED PROJECT IS A NEW PROJECT (v0.49.3). Its id is made here,
-      // and no existing project in the account is looked up, written or replaced.
-      // Until v0.49.2 an id the uploader was already a member of was KEPT and the
-      // document replaced whole: uploading a backup imported from the account put
-      // the old copy over the live project and left its uploader as the only
-      // member. The callers are the three uploads and nothing else.
-      //
-      // ⚠️ FLUSH BEFORE EACH PASS. "Upload local data to cloud" runs in cloud mode
-      // beside this tab's own Settings and Team Pool edits, and each saves its
-      // whole list. One still unsaved would put the old list over what the pass
-      // added. The second pass, after the last project, restores what a save made
-      // during the upload took away; it adds only what is missing.
-      await flushAllAndWait();
-      const { pool, putIn } = await takeIntoAccount(state);
-      const now = new Date().toISOString();
-
-      // The new document ids, in local order — what the preference write below
-      // keys off.
-      const uploaded: { id: string; project: Project }[] = [];
-
-      for (const project of state.projects) {
-        const targetId = crypto.randomUUID();
-        const docData: FirestoreProjectDoc = {
-          name: project.name,
-          startDate: project.startDate,
-          endDate: project.endDate,
-          reforecasts: project.reforecasts,
-          activeReforecastId: project.activeReforecastId,
-          owner: uid,
-          members: { [uid]: 'owner' },
-          _teamSnapshot: buildProjectTeamSnapshot(project, pool),
-          // v0.39.0: written as an explicit null, never invented here. This
-          // path has no business deciding what a project was costed with —
-          // the writer is v0.40.0, an owner-only refresh at saveProject.
-          // The null is not ceremonial: it makes the key PRESENT in the
-          // payload, which is what exercises the spert-landing v2.5.38
-          // allowlist entry with a real write.
-          _costSnapshot: null,
-          _originRef: state._originRef ?? uid,
-          _changeLog: state._changeLog ?? [],
-          createdAt: now,
-          updatedAt: now,
-          schemaVersion: 2,
-        };
-
-        await setDoc(doc(fdb, PROJECTS_COL, targetId), stripUndefined(docData));
-        uploaded.push({ id: targetId, project });
-      }
-
-      await flushAllAndWait();
-      await takeIntoAccount(state, putIn);
-
-      // v0.42.0: the uploader's own colour, archive state and local order move
-      // into THEIR preferences — the documents no longer carry any of it.
-      //
-      // ⚠️ THIS IS ALSO THE SEED for a first-time cloud user, in the same
-      // transaction — and its view EXCLUDES the ids just uploaded, so they are
-      // placed by `appendLast` in local order rather than by the accident of
-      // document id that a shared `createdAt` would give them.
-      if (uploaded.length > 0) {
-        await runPrefsTransaction({
-          patches: uploaded.map(({ id, project }) => ({
-            id,
-            color: project.color ?? null,
-            archived: project.archived === true ? true : null,
-          })),
-          appendLast: uploaded.map(({ id }) => id),
-          excludeFromSeed: uploaded.map(({ id }) => id),
-        });
-      }
-
-      // Preserve origin ref from imported file; use UID as fallback
-      const importedOrigin = state._originRef;
-      const originRef = typeof importedOrigin === 'string' && importedOrigin
-        ? importedOrigin
-        : uid;
-      setOriginRef(originRef);
-
-      // Preserve imported changelog, append import event
-      const importedLog: ChangeLogEntry[] = Array.isArray(state._changeLog) ? state._changeLog : [];
-      setChangeLog([...importedLog, {
-        t: Math.floor(Date.now() / 1000),
-        op: 'import',
-        entity: 'dataset',
-        source: 'file',
-      }]);
-    },
+    // v0.50.0 item 3 (G2): `importAll` is deleted. It had no caller since W6 deleted the upload; the move is per ticked
+    // item with a record each (§7.4), and its merge is `mergeIntoAccount`, below.
 
     // ── The move (v0.50.0, item 3; §7.4–§7.6) ──
     async existsOnServer(id: string): Promise<'exists' | 'absent' | 'unknown'> {

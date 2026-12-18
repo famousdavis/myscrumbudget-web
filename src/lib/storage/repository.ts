@@ -173,7 +173,8 @@ export interface Repository {
   ensureProjectPrefsSeeded(): Promise<void>;
 
   exportAll(): Promise<AppState>;
-  importAll(state: AppState): Promise<void>;
+  // v0.50.0 item 3 (G2): `importAll` is no longer a Repository method. The account's was deleted (its merge is
+  // `mergeIntoAccount`); this browser's keeps its own, as the migration's recovery path (`LocalRepository`).
 
   // ── The move (v0.50.0, item 3; the SPEC's §7.4–§7.6). The ACCOUNT repository answers; this browser's refuses
   // (`MoveNotAvailableError`): signed out there is nothing to move into.
@@ -202,4 +203,9 @@ export interface Repository {
   // stores wholesale; an ending removes only the session's keys (I4).
   getVersion(): Promise<string>;
   migrateIfNeeded(): Promise<void>;
+}
+
+/** This browser's repository: also `importAll`, the way out of damaged storage (SPEC §10) and the migration's write. */
+export interface LocalRepository extends Repository {
+  importAll(state: AppState): Promise<void>;
 }
