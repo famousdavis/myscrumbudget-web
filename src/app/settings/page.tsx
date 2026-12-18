@@ -24,6 +24,7 @@ import { CloudStorageSection } from '@/features/settings/components/CloudStorage
 import { LocalStorageWarningToggle } from '@/features/settings/components/LocalStorageWarningToggle';
 import { Skeleton } from '@/components/Skeleton';
 import { HeadingRow } from '@/components/HeadingRow';
+import { trackSave } from '@/lib/storage/pendingSaveRegistry';
 import { UnreachableBody } from '@/features/account/components/UnreachableBody';
 
 export default function SettingsPage() {
@@ -93,7 +94,7 @@ export default function SettingsPage() {
         const { pool: nextPool, renamed, archivedRenamed } =
           cascadeRoleRename(storedPool, oldRole, newRole);
 
-        await repository.saveSettingsAndTeamPool(nextSettings, nextPool);
+        await trackSave(repository.saveSettingsAndTeamPool(nextSettings, nextPool));
 
         // Only after BOTH halves are durable. The hook's state is now stale because this
         // write bypassed `updateSettings`; the settings emit is what refreshes the table.

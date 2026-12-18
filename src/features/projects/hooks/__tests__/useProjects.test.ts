@@ -32,6 +32,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/storage/pendingSaveRegistry', () => ({
   cancelByKey: mocks.cancelByKey,
   register: vi.fn(() => () => {}),
+  // v0.50.0 (§5.3): the hook tracks every write; tracking passes the promise through.
+  trackSave: <T,>(p: Promise<T>) => p,
 }));
 // ⚠️ The returned value must be REFERENTIALLY STABLE across renders. `reload`
 // is memoised on `repository`, and the mount effect is memoised on `reload`, so

@@ -5,6 +5,8 @@
 'use client';
 
 import { use, useEffect, useRef, useState } from 'react';
+import { boundedFlush } from '@/lib/storage/pendingSaveRegistry';
+import { addToastGlobal } from '@/components/Toast';
 import Link from 'next/link';
 import { useProject } from '@/features/projects/hooks/useProject';
 import { useReforecast } from '@/features/reforecast/hooks/useReforecast';
@@ -144,7 +146,11 @@ export default function EditProjectPage({
               if (startChanged) commitReforecastStartDate(startDate, today);
               if (endChanged) commitReforecastEndDate(endDate);
 
-              await flush();
+              // v0.50.0 (the SPEC's §5.3, C7): bounded at 5 s. At the bound the page behaves as on a failed save (its
+              // existing toast, then it navigates); the save stays queued and may still land (R-MSB-17).
+              if ((await boundedFlush(flush)) === 'timed-out') {
+                addToastGlobal('Failed to save project. Please check your connection.', 'error');
+              }
             };
 
             // If date changes have material effects (allocations trimmed,

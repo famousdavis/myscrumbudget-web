@@ -2,9 +2,9 @@
 // Licensed under the GNU General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
-import { leaveProject } from '@/lib/firebase/invitations';
+import { leaveProject, LEAVE_REASONS } from '@/lib/firebase/invitations';
 import { markLeaving, unmarkLeaving } from '@/lib/firebase/leftProjects';
-import { cancelByKey } from '@/lib/storage/pendingSaveRegistry';
+import { anyUnsent, boundedFlush, cancelByKey } from '@/lib/storage/pendingSaveRegistry';
 
 /**
  * Leaving a shared project (A-01): ONE sequence and ONE set of words, used by
@@ -68,7 +68,10 @@ export async function runLeave(
   uid: string,
   flushPendingSave: () => Promise<void>,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  await flushPendingSave();
+  // v0.50.0 (the SPEC's §5.3, C7, B13): the flush is bounded at 5 s, and Leave refuses, with its existing reason and
+  // nothing changed, when anything is still unsent after it: leaving would drop an edit the person has not seen land.
+  const flushed = await boundedFlush(flushPendingSave);
+  if (flushed === 'timed-out' || anyUnsent()) return { ok: false, reason: LEAVE_REASONS.unavailable };
   cancelByKey(projectId);
   markLeaving(projectId);
   const result = await leaveProject(projectId, uid);
