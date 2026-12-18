@@ -275,6 +275,9 @@ export function useDebouncedSave<T>(
     queuedRef.current = null;
     if (retryRef.current) { clearTimeout(retryRef.current.timer); retryRef.current = null; }
     attemptsRef.current = 0;
+    // A save in flight is forgotten too: at an ending it may never settle (an ended instance's write), and it belongs
+    // to the session that made it (ACCOUNT-CONTRACT §8.1).
+    inFlightRef.current = null;
     releaseIfDone();
   }, [releaseIfDone]);
 

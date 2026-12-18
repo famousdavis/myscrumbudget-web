@@ -33,8 +33,14 @@ export function register(cancel: () => void, flush: () => Promise<void>, isUnsen
   };
 }
 
+/**
+ * Cancels every queue, at an ending or the switch gate. A write already handed to storage that never settles (an ended
+ * Firestore instance's, ACCOUNT-CONTRACT §8 step 2) belongs to the session that made it and is forgotten here (§8.1),
+ * so it never holds up `anyUnsent` (Leave, the next person's sign-out) for good.
+ */
 export function cancelAll(): void {
   for (const cancel of cancels) cancel();
+  started.clear();
 }
 
 /** Flushes every registered queue. Never rejects. */
