@@ -4,6 +4,9 @@
 
 'use client';
 
+// v0.50.0: the boot phase runs at this module's evaluation, before any store is read (SPEC §4.1).
+import '@/features/account/lib/bootEntry';
+
 import {
   createContext, Fragment, useCallback, useContext, useMemo, useState, type ReactNode,
 } from 'react';

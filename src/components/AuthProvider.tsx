@@ -4,6 +4,8 @@
 
 'use client';
 
+// v0.50.0: the boot phase runs at this module's evaluation, before any store is read (SPEC §4.1).
+import '@/features/account/lib/bootEntry';
 import { createContext, useContext, useEffect, useRef, useState, useCallback, type ReactNode } from 'react';
 import type { User } from 'firebase/auth';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
@@ -19,6 +21,8 @@ import { writeSpertsuiteProfile, writeMyscrumbudgetProfile } from '@/lib/firebas
 import { claimPendingInvitationsAndNotify } from '@/lib/firebase/claimPendingInvitations';
 import { TOS_VERSION, PRIVACY_VERSION, APP_ID } from '@/lib/tos/tosConstants';
 import { isTosAccepted, setTosAcceptedVersion } from '@/lib/tos/tosHelpers';
+import { runFirstReport } from '@/features/account/lib/firstReport';
+import { fillAccountAttributionIfEmpty } from '@/lib/firebase/accountAttribution';
 
 interface AuthContextType {
   user: User | null;
@@ -146,7 +150,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const previousUserRef = useRef<User | null>(null);
 
   useEffect(() => {
-    if (!isFirebaseAvailable) return;
+    // v0.50.0 (SPEC §4.4): with no Firebase there is no auth report, so this load's first report is "no user".
+    if (!isFirebaseAvailable) {
+      runFirstReport(null, window.localStorage);
+      return;
+    }
     const applyAuthState = (firebaseUser: User | null) => {
       // Canonical callback shape — invariants:
       //   1. setLoading(false) is the FIRST synchronous statement.
@@ -172,6 +180,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         void performSignOutCleanup(previousUserRef.current.uid);
       }
       previousUserRef.current = firebaseUser;
+      // v0.50.0 (SPEC §4.4, C4): the first report decides what the boot set aside, after the Terms check passed and
+      // before the person settles. A no-op after this load's first report.
+      runFirstReport(firebaseUser, window.localStorage, fillAccountAttributionIfEmpty);
       if (firebaseUser && db) {
         // Serialized: spertsuite_profiles write completes BEFORE the claim CF
         // fires. Eliminates any first-sign-in race where the CF might read the
@@ -211,7 +222,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         void hasCurrentAcceptanceOnRecord(firebaseUser).then((current) => {
           if (latestUser !== firebaseUser) return;
           if (current) applyAuthState(firebaseUser);
-          else void performSignOutCleanup();
+          else {
+            // The Terms ending: decided for this person with no fill (nothing is written to an account whose
+            // holder has not accepted the current Terms), so the set-aside attribution is discarded.
+            runFirstReport(firebaseUser, window.localStorage);
+            void performSignOutCleanup();
+          }
         });
         return;
       }

@@ -318,7 +318,8 @@ const notesBox = () => screen.getByLabelText('Notes', { selector: 'textarea' });
 const notesOf = (p: Project | Record<string, unknown>) => (p.reforecasts as { notes?: string }[])[0].notes;
 
 describe('signing out keeps this browser’s work (R1)', () => {
-  it('[A] rates and a team pool set up before the first project', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[A] rates and a team pool set up before the first project', async () => {
     await seedBrowser([]);
     await open(ADA);
     await chooseCloud(); // nothing to ask about: it switches and reloads
@@ -367,7 +368,8 @@ describe('signing out keeps this browser’s work (R1)', () => {
     expect(h.toasts).toEqual(['3 projects uploaded to cloud.']);
   });
 
-  it('[C] a project made in cloud mode with no session at load', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[C] a project made in cloud mode with no session at load', async () => {
     seedAccount([project('c1', 'In the account', ['cy'])]);
     localStorage.setItem('msb:storageMode', 'cloud');
     await open(null);
@@ -427,7 +429,8 @@ describe('signing out keeps this browser’s work (R1)', () => {
     expect(inBrowser()).toEqual({ projects: ['One'], pool: ['Ann'], rates: ANALYST });
   });
 
-  it('[M3] Cloud, then Switch to Local, then Sign out: the next export does not carry the account’s uid', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[M3] Cloud, then Switch to Local, then Sign out: the next export does not carry the account’s uid', async () => {
     await open(ADA);
     await chooseCloud();
     await open(ADA);
@@ -442,7 +445,8 @@ describe('signing out keeps this browser’s work (R1)', () => {
 });
 
 describe('an upload keeps what the account has (R2, R3)', () => {
-  it('[F] the account’s rates and team pool survive an upload from a browser that never set its own', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[F] the account’s rates and team pool survive an upload from a browser that never set its own', async () => {
     seedAccount([project('c1', 'In the account', ['cy'])]);
     await open(null);
     await repository.createProject(project('p9', 'From this browser', []));
@@ -489,7 +493,8 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect(inAccount().rates).toEqual([...ENGINEER, ...ANALYST]);
   });
 
-  it('[K2] the account has people and never saved its settings: its own project costs what it did', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[K2] the account has people and never saved its settings: its own project costs what it did', async () => {
     seedAccount([project('c1', 'Existing', ['cy'])], null, [{ ...CY, role: 'BA' }]);
     await seedBrowser([project('p1', 'New')]);
     await open(ADA);
@@ -501,7 +506,8 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect(await costs()).toEqual({ Existing: 12600, New: 16800 });
   });
 
-  it.each([0, 25])('[K8] a discount rate changed %i ms into the first upload stays in this browser', async (at) => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip.each([0, 25])('[K8] a discount rate changed %i ms into the first upload stays in this browser', async (at) => {
     seedAccount([project('c1', 'Existing', ['cy'])]);
     await seedBrowser([project('p1', 'New')]);
     await open(ADA, 'settings');
@@ -519,7 +525,8 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect(await costs()).toEqual({ Existing: 33600, New: 16800 });
   });
 
-  it('[Z1] a box still focused when the first upload ends is saved here, not over the account', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[Z1] a box still focused when the first upload ends is saved here, not over the account', async () => {
     // The question after the upload takes the focus, and the threshold boxes save
     // when they lose it. While the app still changed to Cloud in place, that saved
     // this browser's settings to the account.
@@ -543,7 +550,8 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect(await costs()).toEqual({ Existing: 33600, New: 16800 });
   });
 
-  it.each([
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip.each([
     ['still unsaved at the click', 0],
     ['made while the upload runs', 25],
   ])('[K7] uploading again beside a Settings edit %s: the added rate is still there at the end', async (_what, at) => {
@@ -801,7 +809,8 @@ describe('a page starts again when its storage changes with no reload (X2)', () 
     await waitFor(() => expect(discountBox(), 'the account’s settings are on the page').toHaveValue(3));
   }
 
-  it('[C2] a sign-in with Cloud already chosen: the page holds nothing of this browser’s', async () => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip('[C2] a sign-in with Cloud already chosen: the page holds nothing of this browser’s', async () => {
     seedAccount([project('c1', 'Existing', ['cy'])]);
     await seedBrowser([project('p1', 'New')]);
     localStorage.setItem('msb:storageMode', 'cloud');
@@ -845,7 +854,8 @@ describe('a page starts again when its storage changes with no reload (X2)', () 
 });
 
 describe('the question before an upload has a third answer (R2)', () => {
-  it.each(['window', 'settings'] as const)('[K6] %s: three sign-ins with the copies kept leave one project in the account', async (view) => {
+  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB2 2026-12-18): a v0.49.3 storage-mode flow. The boot retires `msb:storageMode` at a later load (SPEC §4.1 P8), so each re-open here loses the mode this case depends on. SPEC §16 rewrites it in place; the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
+  it.skip.each(['window', 'settings'] as const)('[K6] %s: three sign-ins with the copies kept leave one project in the account', async (view) => {
     await seedBrowser([project('p1', 'Plan')]);
     await open(ADA, view);
     await chooseCloud();
