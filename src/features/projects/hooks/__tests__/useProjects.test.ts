@@ -182,10 +182,14 @@ describe('useProjects', () => {
       expect(result.current.loading).toBe(false);
     });
 
-    it('[REGRESSION] any other load failure keeps the connection toast, character for character', async () => {
-      mocks.getProjects.mockRejectedValueOnce(new Error('Network unavailable'));
-      renderHook(() => useProjects());
+    // v0.50.0 (§6.2), REWRITTEN IN PLACE: the kept toast is a LATER reload's; a first load that fails is unreachable.
+    it('[REGRESSION, rewritten v0.50.0] a later load failure keeps the connection toast, character for character', async () => {
+      mocks.getProjects.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('Network unavailable'));
+      const { result } = renderHook(() => useProjects());
       await act(async () => {});
+      expect(mocks.addToastGlobal).not.toHaveBeenCalled();
+      await act(async () => { await result.current.reload(); });
+      expect(result.current.loadState, 'what loaded is kept').toBe('loaded');
 
       expect(mocks.addToastGlobal).toHaveBeenCalledTimes(1);
       expect(mocks.addToastGlobal).toHaveBeenCalledWith(

@@ -86,11 +86,18 @@ describe('useSettings', () => {
   });
 
   describe('reload error handling', () => {
-    it('toasts and sets loading=false when getSettings rejects with network error', async () => {
+    // v0.50.0 (§6.2), REWRITTEN IN PLACE: a first load that fails is unreachable with no toast; a later one toasts.
+    it('a first-load network failure is unreachable with no toast; a later one toasts (loading=false)', async () => {
       vi.mocked(repo.getSettings).mockRejectedValueOnce(new Error('network failure'));
       const { result } = renderHook(() => useSettings());
       await act(async () => {});
       expect(result.current.loading).toBe(false);
+      expect(result.current.loadState).toBe('unreachable');
+      expect(vi.mocked(addToastGlobal)).not.toHaveBeenCalled();
+      await act(async () => { await result.current.retryLoad(); });
+      expect(result.current.loadState).toBe('loaded');
+      vi.mocked(repo.getSettings).mockRejectedValueOnce(new Error('network failure'));
+      await act(async () => { await result.current.retryLoad(); });
       expect(vi.mocked(addToastGlobal)).toHaveBeenCalledWith(
         expect.stringContaining('Failed to load'),
         'error',

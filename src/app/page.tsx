@@ -33,6 +33,7 @@ import { useImportState } from '@/features/projects/hooks/useImportState';
 import { getDashboardEmptyState } from '@/features/projects/lib/dashboardCard';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { HeadingRow } from '@/components/HeadingRow';
+import { UnreachableBody } from '@/features/account/components/UnreachableBody';
 import { WelcomePanel } from '@/features/projects/components/WelcomePanel';
 import { ToolbarIcon } from '@/components/icons/ToolbarIcon';
 import { TOOLBAR_ICON_PATHS } from '@/components/icons/toolbarIconPaths';
@@ -66,6 +67,7 @@ export default function DashboardPage() {
     archiveProject,
     unarchiveProject,
     unreadable,
+    loadState,
   } = useProjects();
   const { settings } = useSettings();
   const { pool } = useTeamPool();
@@ -251,6 +253,17 @@ export default function DashboardPage() {
     // Shown until dismissed, never swallowed: a toast leaves after 4 s.
     setLeaveRefusal({ id, message: leaveRefusalMessage(name, result.reason) });
   };
+
+  // v0.50.0 (§6.2): the first load failed. No toolbar (Create and Import are not reachable), no candidates line, never the
+  // Welcome panel or an empty list; the hook keeps trying by itself.
+  if (loadState === 'unreachable') {
+    return (
+      <div>
+        <HeadingRow>Projects</HeadingRow>
+        <UnreachableBody onRetry={() => { void reload(); }} />
+      </div>
+    );
+  }
 
   return (
     <div>

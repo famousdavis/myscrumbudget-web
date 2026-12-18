@@ -24,9 +24,10 @@ import { CloudStorageSection } from '@/features/settings/components/CloudStorage
 import { LocalStorageWarningToggle } from '@/features/settings/components/LocalStorageWarningToggle';
 import { Skeleton } from '@/components/Skeleton';
 import { HeadingRow } from '@/components/HeadingRow';
+import { UnreachableBody } from '@/features/account/components/UnreachableBody';
 
 export default function SettingsPage() {
-  const { settings, loading, updateSettings, flush } = useSettings();
+  const { settings, loading, loadState, retryLoad, updateSettings, flush } = useSettings();
   const { repository } = useRepository();
   const { addToast } = useToast();
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -177,6 +178,16 @@ export default function SettingsPage() {
             Projects page and choose “Replace with imported” for Settings.
           </p>
         </div>
+      </>
+    );
+  }
+
+  // v0.50.0 (§6.2): the first load failed; nothing that writes settings is shown, and the hook keeps trying.
+  if (loadState === 'unreachable') {
+    return (
+      <>
+        <HeadingRow>Settings</HeadingRow>
+        <UnreachableBody onRetry={() => { void retryLoad(); }} />
       </>
     );
   }

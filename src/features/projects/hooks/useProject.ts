@@ -12,6 +12,7 @@ import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { UNDO_STACK_LIMIT } from '@/lib/constants';
 import { addToastGlobal } from '@/components/Toast';
 import { describeStorageError, describeWriteError } from '@/lib/storage/localStorage';
+import { useUnreachableRetry, isFirstLoadUnreachable, type LoadState } from '@/features/account/hooks/useUnreachableRetry';
 import { isLeaving } from '@/lib/firebase/leftProjects';
 import { sameProjectContent } from '@/lib/storage/sameContent';
 
@@ -26,6 +27,9 @@ export function useProject(id: string) {
   const { repository } = useRepository();
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
+  // v0.50.0 (§6.1–§6.2): a first load that failed is unreachable; a later failed read keeps what loaded.
+  const [loadState, setLoadState] = useState<LoadState>('loading');
+  const loadedRef = useRef(false);
 
   // The live project is mirrored into a ref so mutators can read the latest
   // value and persist SYNCHRONOUSLY (see updateProject). This is load-bearing:
@@ -169,6 +173,25 @@ export function useProject(id: string) {
     return false;
   }, []);
 
+  /** A read failed: a first load is unreachable (§6.2); a later one keeps what loaded (§6.1) and toasts. */
+  const readFailed = useCallback((err: unknown) => {
+    // v0.47.6 (A-01): the reader is leaving this project, so a refused read is
+    // the expected result, not a fault. Stay quiet and keep what is on screen
+    // until the page navigates away. See `leftProjects.ts`.
+    if ((err as { code?: string })?.code === 'permission-denied' && isLeaving(id)) return;
+    if (isFirstLoadUnreachable(err, loadedRef.current ? true : null)) {
+      setLoadState('unreachable'); // §6.2: the body says so and the hook keeps trying; no toast
+      return;
+    }
+    addToastGlobal(
+      describeStorageError(err, 'Failed to load project. Please check your connection.'),
+      'error',
+    );
+    // §6.1: a later failed read keeps the project that loaded (v0.49.3 blanked it here). A refusal still clears it:
+    // the reader lost access (v0.47.6's owner removal), and a copy kept on screen would take edits that cannot land.
+    if (!loadedRef.current || (err as { code?: string })?.code === 'permission-denied') applyProject(null);
+  }, [id, applyProject]);
+
   const reload = useCallback(async () => {
     const seq = ++readSeqRef.current;
     const saveVersion = saveVersionRef.current;
@@ -195,21 +218,15 @@ export function useProject(id: string) {
       baseRef.current = p; // rules 3 and 5
       appliedSeqRef.current = seq;
       applyProject(p);
+      loadedRef.current = true;
+      setLoadState('loaded');
     } catch (err) {
       if (!mountedRef.current) return; // v0.49.2 rule 1
-      // v0.47.6 (A-01): the reader is leaving this project, so a refused read is
-      // the expected result, not a fault. Stay quiet and keep what is on screen
-      // until the page navigates away. See `leftProjects.ts`.
-      if ((err as { code?: string })?.code === 'permission-denied' && isLeaving(id)) return;
-      addToastGlobal(
-        describeStorageError(err, 'Failed to load project. Please check your connection.'),
-        'error',
-      );
-      applyProject(null);
+      readFailed(err);
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, [id, applyProject, repository, hasUnsentEdit, isOwnCopy, supersedeFailed]);
+  }, [id, applyProject, repository, hasUnsentEdit, isOwnCopy, supersedeFailed, readFailed]);
 
   useEffect(() => {
     reloadRef.current = reload;
@@ -320,9 +337,13 @@ export function useProject(id: string) {
     syncStackFlags();
   }, [persistProject, flush, syncStackFlags]);
 
+  useUnreachableRetry(loadState === 'unreachable', reload);
+
   return {
     project,
     loading,
+    loadState,
+    retryLoad: reload,
     updateProject,
     flush,
     undo,

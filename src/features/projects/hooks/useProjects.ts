@@ -15,6 +15,7 @@ import { ensureOriginRef, appendToChangeLog } from '@/lib/storage/fingerprint';
 import { cancelByKey } from '@/lib/storage/pendingSaveRegistry';
 import { nextCopyName, cloneProjectData } from '@/features/projects/lib/dashboardCard';
 import { addToastGlobal } from '@/components/Toast';
+import { useUnreachableRetry, type LoadState } from '@/features/account/hooks/useUnreachableRetry';
 import { describeStorageError, describeWriteError, StorageIntegrityError } from '@/lib/storage/localStorage';
 
 export function useProjects() {
@@ -27,6 +28,9 @@ export function useProjects() {
   // v0.49.1: the stored project list exists but cannot be read at all. The
   // Projects page shows its own line for this state instead of the Welcome panel.
   const [unreadable, setUnreadable] = useState(false);
+  // v0.50.0 (§6.2): a first load that failed is unreachable: never the Welcome panel, never an empty list.
+  const [loadState, setLoadState] = useState<LoadState>('loading');
+  const loadedRef = useRef(false);
 
   /**
    * One preference seed per repository instance (v0.42.0).
@@ -83,6 +87,8 @@ export function useProjects() {
       setProjects(all);
       setOwnership(owners);
       setUnreadable(false);
+      loadedRef.current = true;
+      setLoadState('loaded');
       if (isCloud) seedProjectPrefs();
     } catch (err) {
       const code = (err as { code?: string })?.code;
@@ -112,13 +118,18 @@ export function useProjects() {
         setProjects([]);
         setOwnership({});
         setUnreadable(true);
+      } else if (!loadedRef.current) {
+        setLoadState('unreachable'); // §6.2: the body says so and the hook keeps trying; no toast
       } else {
+        // A later reload: the list keeps what loaded (§6.1) and the kept toast says why.
         addToastGlobal('Failed to load projects. Please check your connection.', 'error');
       }
     } finally {
       setLoading(false);
     }
   }, [repository, isCloud, seedProjectPrefs]);
+
+  useUnreachableRetry(loadState === 'unreachable', reload);
 
   // Fetch-on-mount + cloudSyncBus subscription — externally driven, not cascading.
   useEffect(() => {
@@ -388,6 +399,7 @@ export function useProjects() {
     ownership,
     loading,
     unreadable,
+    loadState,
     reload,
     createProject,
     deleteProject,

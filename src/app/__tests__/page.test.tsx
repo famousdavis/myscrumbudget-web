@@ -648,15 +648,20 @@ describe('DashboardPage — an unreadable project list (v0.49.1)', () => {
     expect(said?.classList.contains('sr-only'), 'the new-tab words are for screen readers').toBe(true);
   });
 
-  it('[REGRESSION] any other load failure keeps the connection toast and the Welcome panel, as before', async () => {
+  // v0.50.0 (§6.2), REWRITTEN IN PLACE: at v0.49.x a failed first load toasted over the Welcome panel. Now it is the
+  // unreachable body, with no toast and never the Welcome panel; the kept toast is for a later reload only
+  // (useProjects.test.ts pins its words). Try again reads again.
+  it('[REGRESSION, rewritten v0.50.0] any other first-load failure: the unreachable body, no toast, no Welcome panel', async () => {
     const spy = vi.spyOn(repo, 'getProjectsWithOwners').mockRejectedValueOnce(new Error('Network unavailable'));
     renderDashboard();
 
-    await waitFor(() =>
-      expect(toastTexts().some((t) => t.includes('Failed to load projects. Please check your connection.'))).toBe(true),
-    );
-    expect(screen.getByRole('heading', { level: 2, name: 'Welcome to MyScrumBudget™' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain("Couldn't reach your account."));
+    expect(toastTexts().some((t) => t.includes('Failed to load projects'))).toBe(false);
+    expect(screen.queryByRole('heading', { level: 2, name: 'Welcome to MyScrumBudget™' })).toBeNull();
     expect(screen.queryByText(/Your saved projects could not be read/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 2, name: 'Welcome to MyScrumBudget™' })).toBeInTheDocument());
     spy.mockRestore();
   });
 });

@@ -45,6 +45,7 @@ import { SkeletonProjectDetail } from '@/components/Skeleton';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useCloudLoadNotice } from '@/features/projects/hooks/useCloudLoadNotice';
 import { ForecastWindowNotice } from '@/features/projects/components/ForecastWindowNotice';
+import { UnreachableBody } from '@/features/account/components/UnreachableBody';
 import { ICON_REST } from '@/components/icons/iconRest';
 
 /**
@@ -98,6 +99,8 @@ function ProjectDetail({ id }: { id: string }) {
     canRedo,
     beginUndoGroup,
     endUndoGroup,
+    loadState,
+    retryLoad,
   } = useProject(id);
 
   useEffect(() => () => { flush(); }, [flush]);
@@ -219,6 +222,16 @@ function ProjectDetail({ id }: { id: string }) {
 
   // FRAME26 (v0.45.0): every state keeps the frame's heading row; only the body shows loading (contract §7). With no
   // project to name, the `h1` reads "Project".
+  // v0.50.0 (§6.2): the first load failed. Never "Project not found."; the hook keeps trying.
+  if (loadState === 'unreachable') {
+    return (
+      <div>
+        <UnnamedProjectHeading />
+        <UnreachableBody onRetry={() => { void retryLoad(); }} />
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div>
