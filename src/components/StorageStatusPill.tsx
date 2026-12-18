@@ -4,8 +4,10 @@
 
 'use client';
 
-import { useAuth } from '@/components/AuthProvider';
-import { getFirstName } from '@/lib/utils/getFirstName';
+import { useSession } from '@/features/account/lib/sessionRuntime';
+import {
+  CHIP_LOCAL_ONLY, CHIP_RESTORING_TEXT, CHIP_SIGN_IN, chipAccessibleName, chipFirstName,
+} from '@/lib/spert-account';
 
 /** The avatar's fill: the white initial on it measures 4.55 : 1. Used only as the avatar's background. */
 const AVATAR_FILL = '#0070f3';
@@ -41,40 +43,58 @@ function LockIcon() {
 }
 
 interface StorageStatusPillProps {
-  /** Called when the user clicks the chip. The header opens the Cloud Storage modal in response. Every state does. */
+  /** Called when the person clicks the chip, signed out or signed in: the header opens the Account dialog. */
   onOpen: () => void;
 }
 
 /**
- * The account chip, on the frame's `.sf-chip` (FRAME26, contract §3 and §7, v0.45.0): 30 px tall in every state,
+ * The account chip (ACCOUNT-CONTRACT §4, v0.50.0), on the frame's `.sf-chip` (FRAME26): 30 px tall in every state,
  * min-width 163, max-width 240, its right edge at the column's. Its colours are the frame's, never this file's:
  *   - the state segment (`.sf-chip-state`) is the muted text colour: 4.84 : 1 on white, 6.82 on #101828;
  *   - the action segment (`.sf-chip-act`) is the link colour: 5.25 / 6.73;
  *   - on hover the whole chip takes `--sf-hover` (#f9fafb / #1e2939), where the same two measure 4.63 / 5.64 and
  *     5.02 / 5.56.
- * The segment border between them is the divider. No colour is set inline or by a utility on the chip or its segments,
- * except the avatar's fill and the signed-in name: the stylesheet is unlayered and would win anyway. Stage 0's
- * "Local only" and "Sign in" classes (v0.44.14) gave way to these tokens. `StorageStatusPill.frame.test.tsx` holds this.
+ * No colour is set inline or by a utility on the chip or its segments, except the avatar's fill and the signed-in name.
+ * `StorageStatusPill.frame.test.tsx` holds this.
  *
- * Every state opens the Cloud Storage modal, and their names are unchanged from before the frame.
+ * Three states, from the SESSION, every word from the module:
+ *   - **Restoring** (§9.1; also the server's render): the box, muted "Account", no icon, no action segment, named
+ *     "Account, checking sign-in"; `aria-disabled` and nothing on click, never hidden;
+ *   - **Signed out** (and at once in a build with no Firebase): lock · "Local only" │ "Sign in", named "Sign in";
+ *   - **Signed in:** 22 px avatar · first name │ cloud, named "Signed in as ‹first name›. Open account."
+ * The chip never navigates; signed out and signed in it opens the Account dialog (`aria-haspopup="dialog"`). The
+ * lock-icon signed-in state is retired.
  */
 export function StorageStatusPill({ onOpen }: StorageStatusPillProps) {
-  const { user } = useAuth();
-  // v0.50.0: there is no storage mode (SPEC §1). A settled person IS on the account, so the signed-in chip shows the
-  // cloud; `msb:storageMode` is read by the boot alone. Item 2 replaces this chip with the Account chip.
-  const isCloudSignedIn = !!user;
-  const firstName = getFirstName(user?.displayName, user?.email);
-  const initial = firstName.charAt(0).toUpperCase();
+  const session = useSession();
 
-  if (isCloudSignedIn) {
+  if (session.status === 'restoring') {
+    return (
+      <button
+        type="button"
+        aria-disabled="true"
+        aria-label={chipAccessibleName('restoring', '')}
+        className="sf-chip"
+        data-sf="chip"
+        data-sf-account="1"
+      >
+        <span className="sf-chip-state">{CHIP_RESTORING_TEXT}</span>
+      </button>
+    );
+  }
+
+  const user = session.status === 'signedIn' ? session.user : null;
+  if (user) {
+    const firstName = chipFirstName(user.displayName, user.email);
     return (
       <button
         type="button"
         onClick={onOpen}
         aria-haspopup="dialog"
-        aria-label={`Signed in as ${firstName}. Open cloud storage settings.`}
+        aria-label={chipAccessibleName('signedIn', firstName)}
         className="sf-chip"
         data-sf="chip"
+        data-sf-account="1"
       >
         {/* State segment: avatar + first name. The avatar is 22 px, to fit the 30 px chip inside its 1 px border. */}
         <span className="sf-chip-state">
@@ -82,7 +102,7 @@ export function StorageStatusPill({ onOpen }: StorageStatusPillProps) {
             className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full text-[11px] font-medium text-white"
             style={{ backgroundColor: AVATAR_FILL }}
           >
-            {initial}
+            {firstName.charAt(0).toUpperCase()}
           </span>
           <span className="font-medium text-gray-900 dark:text-gray-100">{firstName}</span>
         </span>
@@ -99,17 +119,18 @@ export function StorageStatusPill({ onOpen }: StorageStatusPillProps) {
       type="button"
       onClick={onOpen}
       aria-haspopup="dialog"
-      aria-label="Open cloud storage settings"
+      aria-label={chipAccessibleName('signedOut', '')}
       className="sf-chip"
       data-sf="chip"
+      data-sf-account="1"
     >
       {/* State segment: lock icon + "Local only" */}
       <span className="sf-chip-state">
         <LockIcon />
-        <span>Local only</span>
+        <span>{CHIP_LOCAL_ONLY}</span>
       </span>
       {/* Action segment: "Sign in" (visual only; the button's name says what it does) */}
-      <span className="sf-chip-act">Sign in</span>
+      <span className="sf-chip-act">{CHIP_SIGN_IN}</span>
     </button>
   );
 }

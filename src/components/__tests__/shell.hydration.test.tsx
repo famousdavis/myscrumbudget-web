@@ -121,7 +121,7 @@ describe('the frame on the server, and hydrating', () => {
   it('the server HTML holds the frame (brand, chip, navigation, footer) and an empty main', async () => {
     const { html } = await serverThenHydrate(<Shell><p>page</p></Shell>);
     for (const hook of ['skip', 'brand', 'theme', 'chip', 'nav', 'notices', 'footer']) expect(html, hook).toContain(`data-sf="${hook}"`);
-    expect(html).toContain('Local only');
+    expect(html, 'the server renders the restoring chip (ACCOUNT-CONTRACT §4), never "Local only"').toContain('aria-label="Account, checking sign-in"');
     expect(html).toMatch(/<main[^>]*><\/main>/);
   });
 

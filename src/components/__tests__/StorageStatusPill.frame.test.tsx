@@ -6,8 +6,9 @@
  * The account chip on the frame's `.sf-chip` (FRAME26, v0.45.0). REWRITTEN from `StorageStatusPill.contrast.test.tsx`,
  * which pinned stage 0's classes (`text-gray-500 dark:text-gray-400` on "Local only", `text-[#0070f3]
  * dark:text-[#51a2ff]` on "Sign in", v0.44.14) — exactly what the frame's tokens replace. This pins:
- *   - the states on `.sf-chip > .sf-chip-state + .sf-chip-act`, their names unchanged (v0.50.0: two; with no storage
- *     mode, SPEC §1, a signed-in chip is the account's whatever the retired `msb:storageMode` says);
+ *   - the states on `.sf-chip > .sf-chip-state + .sf-chip-act`, from the SESSION (v0.50.0, ACCOUNT-CONTRACT §4: three,
+ *     restoring / signed out / signed in, named by the module; with no storage mode, SPEC §1, a signed-in chip is the
+ *     account's whatever the retired `msb:storageMode` says);
  *   - no colour set inline or by a utility on the chip or its segments, except the avatar's fill and the signed-in
  *     name (the stylesheet is unlayered and would win anyway);
  *   - the stylesheet's mapping (state → muted, act → link, hover → --sf-hover) and the contrast of each pair, at rest
@@ -16,11 +17,16 @@
  * 5.56). jsdom applies no CSS, so the tokens are read from the vendored stylesheet.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { contrast, rule, token, trunc, type Theme } from '@/styles/__tests__/frameTokens.testkit';
 
 let mockUser: { displayName: string; email: string } | null = null;
-vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ user: mockUser }) }));
+let restoring = false;
+vi.mock('@/features/account/lib/sessionRuntime', () => ({
+  useSession: () => (restoring
+    ? { status: 'restoring', user: null }
+    : { status: mockUser ? 'signedIn' : 'signedOut', user: mockUser && { uid: 'ada', ...mockUser } }),
+}));
 
 import { StorageStatusPill } from '../StorageStatusPill';
 
@@ -37,16 +43,39 @@ const seg = (b: HTMLElement, cls: string) => {
 
 beforeEach(() => {
   mockUser = null;
+  restoring = false;
   localStorage.clear();
 });
 
 describe('StorageStatusPill: the states on .sf-chip', () => {
-  it('signed out: "Local only" + "Sign in", named "Open cloud storage settings"', () => {
-    render(<StorageStatusPill onOpen={() => {}} />);
+  it('restoring: the box, muted "Account", no icon and no action segment; named, aria-disabled, and a click does nothing', () => {
+    restoring = true;
+    const onOpen = vi.fn();
+    render(<StorageStatusPill onOpen={onOpen} />);
+    const b = chip();
+    expect(b.className).toBe('sf-chip');
+    expect(b.getAttribute('aria-label')).toBe('Account, checking sign-in');
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect(b.hasAttribute('aria-haspopup')).toBe(false);
+    expect(b.getAttribute('data-sf-account')).toBe('1');
+    expect(seg(b, 'sf-chip-state').textContent).toBe('Account');
+    expect(b.querySelector('svg'), 'no icon').toBeNull();
+    expect(b.querySelector('.sf-chip-act'), 'no action segment').toBeNull();
+    fireEvent.click(b);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('signed out: "Local only" + "Sign in", named "Sign in", opening a dialog', () => {
+    const onOpen = vi.fn();
+    render(<StorageStatusPill onOpen={onOpen} />);
     const b = chip();
     expect(b.className).toBe('sf-chip');
     expect(b.getAttribute('data-sf')).toBe('chip');
-    expect(b.getAttribute('aria-label')).toBe('Open cloud storage settings');
+    expect(b.getAttribute('data-sf-account')).toBe('1');
+    expect(b.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(b.getAttribute('aria-label')).toBe('Sign in');
+    fireEvent.click(b);
+    expect(onOpen).toHaveBeenCalledTimes(1);
     expect(seg(b, 'sf-chip-state').textContent).toBe('Local only');
     expect(seg(b, 'sf-chip-act').textContent).toBe('Sign in');
   });
@@ -57,7 +86,7 @@ describe('StorageStatusPill: the states on .sf-chip', () => {
     localStorage.setItem('msb:storageMode', 'local');
     render(<StorageStatusPill onOpen={() => {}} />);
     const b = chip();
-    expect(b.getAttribute('aria-label')).toBe('Signed in as Ada. Open cloud storage settings.');
+    expect(b.getAttribute('aria-label')).toBe('Signed in as Ada. Open account.');
     expect(seg(b, 'sf-chip-state').textContent).toBe('AAda');
     const avatar = seg(b, 'sf-chip-state').firstElementChild as HTMLElement;
     expect(avatar.className.split(/\s+/)).toEqual(expect.arrayContaining(['h-[22px]', 'w-[22px]']));
@@ -65,11 +94,11 @@ describe('StorageStatusPill: the states on .sf-chip', () => {
     expect(seg(b, 'sf-chip-act').querySelector('svg path')!.getAttribute('fill')).toBe('currentColor');
   });
 
-  it('signed in: the cloud in the act segment, the old name kept', () => {
+  it('signed in: the cloud in the act segment, named by the module', () => {
     mockUser = { displayName: 'Ada Lovelace', email: 'ada@example.com' };
     render(<StorageStatusPill onOpen={() => {}} />);
     const b = chip();
-    expect(b.getAttribute('aria-label')).toBe('Signed in as Ada. Open cloud storage settings.');
+    expect(b.getAttribute('aria-label')).toBe('Signed in as Ada. Open account.');
     const icon = seg(b, 'sf-chip-act').querySelector('svg path')!;
     expect(icon.getAttribute('fill')).toBe('currentColor');
   });

@@ -143,7 +143,7 @@ async function open(user: SessionUser | null, view: 'window' | 'settings' = 'win
   }
   const { AuthProvider } = await import('@/components/AuthProvider');
   const { RepositoryProvider, RepositoryGate, useRepository } = await import('@/components/RepositoryProvider');
-  const { CloudStorageModal } = await import('@/components/CloudStorageModal');
+  const { AccountDialog } = await import('@/features/account/components/AccountDialog');
   const { default: SettingsPage } = await import('@/app/settings/page');
   function Grab() {
     const value = useRepository();
@@ -153,10 +153,10 @@ async function open(user: SessionUser | null, view: 'window' | 'settings' = 'win
   }
   await live(() => {
     render(
-      <AuthProvider><RepositoryProvider><RepositoryGate>
-        <Grab />
-        {view === 'settings' ? <SettingsPage /> : <CloudStorageModal onClose={() => {}} />}
-      </RepositoryGate></RepositoryProvider></AuthProvider>,
+      <AuthProvider><RepositoryProvider>
+        <RepositoryGate><Grab />{view === 'settings' && <SettingsPage />}</RepositoryGate>
+        {view === 'window' && <AccountDialog onClose={() => {}} />}
+      </RepositoryProvider></AuthProvider>,
     );
   });
   if (view === 'settings') {

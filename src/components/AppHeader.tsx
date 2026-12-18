@@ -9,9 +9,7 @@ import Link from 'next/link';
 import { APP_TAGLINE } from '@/lib/constants';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { StorageStatusPill } from '@/components/StorageStatusPill';
-import { CloudStorageModal } from '@/components/CloudStorageModal';
-import { MigrationGuard } from '@/components/MigrationGuard';
-import { RepositoryGate } from '@/components/RepositoryProvider';
+import { AccountDialog } from '@/features/account/components/AccountDialog';
 
 /*
  * The frame's brand row (FRAME26, contract §3, v0.45.0): a 56 px band on the page ground, in the shared 1600 px column.
@@ -36,14 +34,13 @@ import { RepositoryGate } from '@/components/RepositoryProvider';
  * heading colour (`#333333` / `#e2e8f0`), and in print it is solid black (`spert-frame.css`, `.sf-grad`). The ™ is the
  * frame's muted `.sf-mark--tm`, outside the gradient span.
  *
- * The Cloud Storage modal opens from the chip. It sits behind `MigrationGuard` and `RepositoryGate`, as it did when it
- * lived inside the page's provider stack (`TopBar`, before v0.45.0): it reads the repository, so it must never open
- * before migration or while a cloud session's auth is resolving. Its `font-sans` wrapper keeps the body's font (Geist)
- * for the dialog: `.sf-app` sets the frame's own font stack, and there are no portals here, so a dialog inherits from
- * where it is rendered.
+ * The Account dialog (ACCOUNT-CONTRACT §5, v0.50.0) opens from the chip. It sits outside `MigrationGuard` and
+ * `RepositoryGate` on purpose: it reads no repository and writes nothing but the session, and it must stay open through a
+ * sign-in, which closes the switch gate (§6.2). Its wrapper carries `font-sans` to keep the body's font (Geist):
+ * `.sf-app` sets the frame's own font stack, and there are no portals here.
  */
 export function AppHeader() {
-  const [cloudModalOpen, setCloudModalOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
 
   return (
     <>
@@ -71,20 +68,13 @@ export function AppHeader() {
           <p className="sf-tagline" data-sf="tagline">{APP_TAGLINE}</p>
           <div className="sf-utils" data-sf="utils">
             <ThemeToggle />
-            <StorageStatusPill onOpen={() => setCloudModalOpen(true)} />
+            <StorageStatusPill onOpen={() => setAccountOpen(true)} />
           </div>
         </div>
       </header>
-      {/* After the header, not inside it: a dialog does not belong to the banner landmark. */}
-      {cloudModalOpen && (
-        <MigrationGuard>
-          <RepositoryGate>
-            <div className="font-sans">
-              <CloudStorageModal onClose={() => setCloudModalOpen(false)} />
-            </div>
-          </RepositoryGate>
-        </MigrationGuard>
-      )}
+      {/* After the header, not inside it: a dialog does not belong to the banner landmark. Outside every gate: it writes
+          nothing but the session, and it stays open through a sign-in, which closes the switch gate (§6.2). */}
+      {accountOpen && <AccountDialog onClose={() => setAccountOpen(false)} />}
     </>
   );
 }
