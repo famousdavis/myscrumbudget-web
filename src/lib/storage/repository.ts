@@ -25,6 +25,12 @@ export interface MoveRow {
   isMember: boolean;
 }
 
+/** This browser's provenance, carried by a moved project's document (A.3). */
+export interface MoveProvenance {
+  originRef: string;
+  changeLog: AppState['_changeLog'];
+}
+
 /** What the settings merge returns: the account's pool after it, and who it put in (for the second pass). */
 export interface MoveMerge {
   pool: PoolMember[];
@@ -184,6 +190,13 @@ export interface Repository {
    * people the moved projects use and a rate for each role with none; the account's settings are never replaced.
    */
   mergeIntoAccount(state: AppState, putInBefore?: string[]): Promise<MoveMerge>;
+  /**
+   * §7.4 step 4: create the moved project under `accountId` (a new id, D9): owner, `members`, `_teamSnapshot` from the
+   * merged pool, `_costSnapshot: null`, the dates, `schemaVersion: 2`, and this browser's provenance (A.3).
+   */
+  createMovedProject(accountId: string, project: Project, pool: PoolMember[], provenance: MoveProvenance): Promise<void>;
+  /** §7.4 step 5: the moved project's prefs entry; it joins the order at the end only if absent from it. */
+  writeMovedPrefs(accountId: string, prefs: { color?: Project['color']; archived?: boolean }): Promise<void>;
 
   // v0.50.0 (W4, SPEC §10): `clear()` is deleted. Nothing in the app may remove this browser's or the account's
   // stores wholesale; an ending removes only the session's keys (I4).

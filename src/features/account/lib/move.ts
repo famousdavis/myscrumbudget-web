@@ -1,0 +1,301 @@
+// Copyright (C) 2026 William W. Davis, MSPM, PMP. All rights reserved.
+// Licensed under the GNU General Public License v3.0.
+// See LICENSE file in the project root for full license text.
+
+/**
+ * The move: one run, under the account's Web Lock (the SPEC's §7.4; ACCOUNT-CONTRACT §7.1, §7.3, §7.4).
+ *
+ * 0. Wait for this tab's saves; read the account's settings from the server.
+ * 1. Each ticked item is read again with its record, and skipped if it has a `pending` or `moved` record for this
+ *    account, an unchanged `kept` one, or is gone. Its record is written `pending` and read back BEFORE the first
+ *    account write (§7.1): a page that dies from here on leaves a record the settle resolves (§7.5).
+ * 2. A retried `pending` record asks the server whether its recorded id exists: exists → never created again;
+ *    `absent` → created, but first, if THIS page issued a create for it that has not settled, that create is awaited
+ *    for up to 10 s (B5: a refused read of a document whose create is still on its way is not "absent"); any other
+ *    answer → it stays `pending`, "couldn't reach your account".
+ * 3. The settings merge (`mergeIntoAccount`, R3): the account's settings are never replaced.
+ * 4. The create, under a new id (D9), with this browser's provenance (A.3).
+ * 5. The prefs entry (colour, archive); the order gains the id only if absent.
+ * 6. After the last item, the merge's second pass, after a flush.
+ * 7. Records `moved`; one list reload.
+ *
+ * ⚠️ THE RUN REMOVES NOTHING FROM THIS BROWSER. A moved copy goes only at the result screen's Close, on a fingerprint
+ * match (§7.5, R1), and this browser's settings and pool never go (I4, §7.7). Nor does the run write this browser's
+ * change log or origin (A.3: a move adds no "import" entry).
+ */
+import type { AppState, Project, PoolMember, Settings } from '@/types/domain';
+import type { MoveProvenance, Repository } from '@/lib/storage/repository';
+import { STORAGE_KEYS } from '@/types/storage';
+import { DATA_VERSION } from '@/lib/storage/migrations';
+import { flushAllAndWait } from '@/lib/storage/pendingSaveRegistry';
+import { getChangeLog, getOriginRef, getWorkspaceId } from '@/lib/storage/fingerprint';
+import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
+import { REASON_FAILED, REASON_UNREACHABLE, REASON_UNREADABLE } from '@/lib/spert-account';
+import { projectFingerprint } from './fingerprint';
+import { isReadableForMove } from './candidates';
+import { readHolds, readUploadRecord, writeUploadRecord, type UploadRecord } from './holds';
+import { raceSession, withAccountLock, SessionEndedError, WaitTimeoutError } from './locks';
+
+/** A ticked item: a project of this browser, or a hold for this account (moved as a new item, D12). */
+export type MoveItem =
+  | { kind: 'browser'; browserId: string; name: string }
+  | { kind: 'hold'; heldId: string; name: string };
+
+export type MoveReason = typeof REASON_UNREACHABLE | typeof REASON_UNREADABLE | typeof REASON_FAILED;
+
+export interface MovedItem { key: string; accountId: string; name: string; fp: string }
+export interface MoveResult {
+  moved: MovedItem[];
+  failed: { key: string; name: string; reason: MoveReason }[];
+  /** §7.7's meaning line: moved projects for which the account prices a role, or counts holidays, differently. */
+  settingChanged: number;
+}
+
+export interface MoveDeps {
+  uid: string;
+  repository: Repository;
+  storage?: Storage;
+  /** Test seam: `flushAllAndWait` by default. */
+  flush?: () => Promise<void>;
+  /** Test seam for a new account id. */
+  newId?: () => string;
+  now?: () => Date;
+}
+
+/** The record key of an item: a hold's is `hold:{heldId}`, so it never collides with a project id. */
+export const itemKey = (item: MoveItem): string => (item.kind === 'browser' ? item.browserId : `hold:${item.heldId}`);
+
+const BOUND_B5_MS = 10_000;
+
+// ── Module state: whether a run is in progress (Sign out is refused meanwhile), and this page's unsettled creates. ──
+let running = false;
+const runningListeners = new Set<() => void>();
+const unsettledCreates = new Map<string, Promise<unknown>>();
+
+export function isMoveRunning(): boolean { return running; }
+export function subscribeMoveRunning(l: () => void): () => void {
+  runningListeners.add(l);
+  return () => { runningListeners.delete(l); };
+}
+function setRunning(v: boolean): void {
+  running = v;
+  for (const l of runningListeners) l();
+}
+/** Test-only. */
+export function resetMoveForTests(): void {
+  running = false;
+  runningListeners.clear();
+  unsettledCreates.clear();
+}
+
+/** This browser's raw project list, or null when it cannot be read (an unreadable list is never moved, P6). */
+export function readBrowserProjects(s: Storage): unknown[] | null {
+  try {
+    const raw = s.getItem(STORAGE_KEYS.projects);
+    if (raw === null) return [];
+    const v: unknown = JSON.parse(raw);
+    return Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The item as it is NOW in this browser (step 1), or null if it is gone. */
+function readItem(s: Storage, uid: string, item: MoveItem): { project: unknown } | null {
+  if (item.kind === 'browser') {
+    const list = readBrowserProjects(s);
+    const found = list?.find((p) => !!p && typeof p === 'object' && (p as { id?: unknown }).id === item.browserId);
+    return found ? { project: found } : null;
+  }
+  const hold = readHolds(s, uid).find((h) => h.heldId === item.heldId);
+  return hold ? { project: hold.project } : null;
+}
+
+function readJson<T>(s: Storage, key: string, fallback: T): T {
+  try {
+    const raw = s.getItem(key);
+    return raw === null ? fallback : (JSON.parse(raw) as T);
+  } catch {
+    return fallback;
+  }
+}
+
+/** §7.7: does the account price a role this project uses, or count holidays, differently from this browser? */
+function settingDiffers(project: Project, browser: { pool: PoolMember[]; settings: Settings }, account: Settings): boolean {
+  const byId = new Map(browser.pool.map((m) => [m.id, m]));
+  const roles = new Set<string>();
+  for (const rf of project.reforecasts ?? []) {
+    for (const a of rf.assignments ?? []) {
+      const m = byId.get(a.poolMemberId);
+      if (m) roles.add(m.role);
+    }
+  }
+  const rate = (rates: Settings['laborRates'], role: string) => rates.find((r) => r.role === role)?.hourlyRate;
+  for (const role of roles) {
+    if (rate(browser.settings.laborRates, role) !== rate(account.laborRates, role)) return true;
+  }
+  const days = (h: Settings['holidays']) => JSON.stringify([...h].map((d) => `${d.startDate}|${d.endDate}`).sort());
+  return days(browser.settings.holidays ?? []) !== days(account.holidays ?? []);
+}
+
+function reasonOf(err: unknown): MoveReason {
+  if (err instanceof WaitTimeoutError || err instanceof SessionEndedError) return REASON_UNREACHABLE;
+  const code = (err as { code?: string })?.code;
+  return code === 'unavailable' || code === 'deadline-exceeded' ? REASON_UNREACHABLE : REASON_FAILED;
+}
+
+interface Work { item: MoveItem; key: string; project: Project; record: UploadRecord; retried: boolean }
+
+/** The run's context, shared by its steps. */
+interface Run {
+  uid: string;
+  repository: Repository;
+  s: Storage;
+  flush: () => Promise<void>;
+  newId: () => string;
+  now: () => Date;
+  result: MoveResult;
+  /** The items whose record was written `pending`: what a failure of the whole run names. */
+  started: { key: string; name: string }[];
+}
+
+const fail = (r: Run, key: string, name: string, reason: MoveReason) => { r.result.failed.push({ key, name, reason }); };
+
+/** Step 1 for one item: null when it is skipped (gone, already moved, kept unchanged) or failed. */
+function prepare(r: Run, item: MoveItem): Work | null {
+  const key = itemKey(item);
+  const found = readItem(r.s, r.uid, item);
+  if (!found) return null; // gone
+  if (!isReadableForMove(found.project)) { fail(r, key, item.name, REASON_UNREADABLE); return null; }
+  const project = found.project as Project;
+  const fp = projectFingerprint(project);
+  const prior = readUploadRecord(r.s, r.uid, key);
+  if (prior && (prior.state === 'moved' || (prior.state === 'kept' && prior.fp === fp))) return null;
+  const retried = prior?.state === 'pending';
+  const record: UploadRecord = {
+    accountId: retried ? prior.accountId : r.newId(),
+    at: r.now().toISOString(),
+    fp,
+    state: 'pending',
+    name: project.name,
+  };
+  if (!writeUploadRecord(r.s, r.uid, key, record)) { fail(r, key, project.name, REASON_FAILED); return null; }
+  r.started.push({ key, name: project.name });
+  return { item, key, project, record, retried };
+}
+
+/** Step 2 for one item: does its account id exist? null when the account could not say (it stays `pending`). */
+async function existence(r: Run, w: Work): Promise<boolean | null> {
+  if (!w.retried) return false; // a new id: minted this run
+  let answer = await raceSession(r.uid, r.repository.existsOnServer(w.record.accountId));
+  const inFlight = unsettledCreates.get(w.record.accountId);
+  if (answer === 'absent' && inFlight) {
+    // B5: a refused read of a document whose create from this page has not settled is not "absent".
+    await raceSession(r.uid, inFlight.catch(() => undefined), BOUND_B5_MS).catch(() => undefined);
+    answer = await raceSession(r.uid, r.repository.existsOnServer(w.record.accountId));
+  }
+  if (answer === 'unknown') { fail(r, w.key, w.project.name, REASON_UNREACHABLE); return null; }
+  return answer === 'exists';
+}
+
+/** Steps 4–5 for one item. False when it failed (its record stays `pending`). A session end stops the run. */
+async function createAndPrefs(r: Run, w: Work, exists: boolean, pool: PoolMember[], provenance: MoveProvenance): Promise<boolean> {
+  try {
+    if (!exists) {
+      const create = r.repository.createMovedProject(w.record.accountId, w.project, pool, provenance);
+      unsettledCreates.set(w.record.accountId, create);
+      const settled = () => { unsettledCreates.delete(w.record.accountId); };
+      void create.then(settled, settled);
+      await raceSession(r.uid, create);
+    }
+    await raceSession(r.uid, r.repository.writeMovedPrefs(w.record.accountId, { color: w.project.color, archived: w.project.archived }));
+    return true;
+  } catch (err) {
+    if (err instanceof SessionEndedError) throw err;
+    fail(r, w.key, w.project.name, reasonOf(err));
+    return false;
+  }
+}
+
+/** Step 7: records `moved`, the meaning line, one list reload. */
+async function finish(r: Run, landed: Work[], browser: { pool: PoolMember[]; settings: Settings }): Promise<void> {
+  for (const w of landed) {
+    writeUploadRecord(r.s, r.uid, w.key, { ...w.record, state: 'moved', at: r.now().toISOString() });
+    r.result.moved.push({ key: w.key, accountId: w.record.accountId, name: w.project.name, fp: w.record.fp });
+  }
+  if (landed.length === 0) return;
+  const account = await raceSession(r.uid, r.repository.getSettings()).catch(() => null);
+  if (account) r.result.settingChanged = landed.filter((w) => settingDiffers(w.project, browser, account)).length;
+  cloudSyncBus.emit('projects');
+}
+
+async function steps(r: Run, items: MoveItem[]): Promise<void> {
+  // 0.
+  await raceSession(r.uid, r.flush());
+  await raceSession(r.uid, r.repository.getSettings());
+  // 1.
+  const prepared = items.map((item) => prepare(r, item)).filter((w): w is Work => w !== null);
+  // 2.
+  const work: { w: Work; exists: boolean }[] = [];
+  for (const w of prepared) {
+    const exists = await existence(r, w);
+    if (exists !== null) work.push({ w, exists });
+  }
+  if (work.length === 0) return;
+  // 3. The settings merge, over this browser's settings and pool and the projects being moved.
+  const browser = {
+    settings: readJson<Settings>(r.s, STORAGE_KEYS.settings, {} as Settings),
+    pool: readJson<PoolMember[]>(r.s, STORAGE_KEYS.teamPool, []),
+  };
+  const state = {
+    version: DATA_VERSION, msbExportKind: 'dataset', projects: work.map(({ w }) => w.project),
+    settings: browser.settings, teamPool: browser.pool,
+  } as unknown as AppState;
+  const { pool, putIn } = await raceSession(r.uid, r.repository.mergeIntoAccount(state));
+  // 4–5. This browser's provenance, read and never written (A.3, B21).
+  const provenance: MoveProvenance = { originRef: getOriginRef() || getWorkspaceId(), changeLog: getChangeLog() };
+  const landed: Work[] = [];
+  for (const { w, exists } of work) {
+    if (await createAndPrefs(r, w, exists, pool, provenance)) landed.push(w);
+  }
+  // 6. The second pass, after a flush: restores what a save during the move took away; it adds only what is missing.
+  if (landed.length > 0) {
+    await raceSession(r.uid, r.flush());
+    await raceSession(r.uid, r.repository.mergeIntoAccount(state, putIn));
+  }
+  // 7.
+  await finish(r, landed, browser);
+}
+
+/**
+ * Runs the move for the ticked items. Resolves with what moved and what did not; it never removes anything from this
+ * browser. A session that ends mid-run stops it (rejects with `SessionEndedError`): the records stay as they are, for
+ * the settle (§7.5, B23).
+ */
+export function runMove(items: MoveItem[], deps: MoveDeps): Promise<MoveResult> {
+  const r: Run = {
+    uid: deps.uid,
+    repository: deps.repository,
+    s: deps.storage ?? localStorage,
+    flush: deps.flush ?? flushAllAndWait,
+    newId: deps.newId ?? (() => crypto.randomUUID()),
+    now: deps.now ?? (() => new Date()),
+    result: { moved: [], failed: [], settingChanged: 0 },
+    started: [],
+  };
+  return withAccountLock(r.uid, async () => {
+    setRunning(true);
+    try {
+      await steps(r, items);
+    } catch (err) {
+      if (err instanceof SessionEndedError) throw err;
+      // A step shared by every item failed (the flush, a server read, the merge): nothing changed in this browser, and
+      // each started item's record stays `pending` for the settle.
+      const done = new Set([...r.result.moved.map((m) => m.key), ...r.result.failed.map((f) => f.key)]);
+      for (const it of r.started) if (!done.has(it.key)) fail(r, it.key, it.name, reasonOf(err));
+    } finally {
+      setRunning(false);
+    }
+    return r.result;
+  });
+}

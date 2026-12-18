@@ -701,6 +701,8 @@ export function createLocalStorageRepository(): Repository {
     async existsOnServer() { throw new MoveNotAvailableError(); },
     async readMoveRows() { throw new MoveNotAvailableError(); },
     async mergeIntoAccount() { throw new MoveNotAvailableError(); },
+    async createMovedProject() { throw new MoveNotAvailableError(); },
+    async writeMovedPrefs() { throw new MoveNotAvailableError(); },
 
     async getVersion() {
       return get<string>(STORAGE_KEYS.version, DATA_VERSION);

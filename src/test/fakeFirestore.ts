@@ -142,7 +142,8 @@ export function createFakeFirestore() {
       await state.readTrip();
       const rows = [...docs].filter(([k, d]) => k.startsWith(`${from.col}/`)
         && state.uid !== null && (d.members as Record<string, string> | undefined)?.[state.uid])
-        .map(([k, d]) => ({ id: k.slice(from.col.length + 1), data: () => clone(d) }))
+        // Every stored row is server-confirmed: a held write is never stored (v0.50.0 item 3: the move's recogniser).
+        .map(([k, d]) => ({ id: k.slice(from.col.length + 1), data: () => clone(d), metadata: { hasPendingWrites: false } }))
         .sort((a, b) => (a.id < b.id ? -1 : 1));
       return { docs: rows, forEach: (fn: (row: (typeof rows)[number]) => void) => rows.forEach(fn) };
     },

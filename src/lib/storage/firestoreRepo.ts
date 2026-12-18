@@ -8,7 +8,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/config';
 import { PROJECTS_COL, SETTINGS_COL } from '@/lib/firebase/collections';
-import type { Repository, ProjectOwnership, MoveRow } from './repository';
+import type { Repository, ProjectOwnership, MoveRow, MoveProvenance } from './repository';
 import type {
   Settings, PoolMember, Project, AppState, CostSnapshot, ProjectPrefsEntry, ProjectPrefPatch,
 } from '@/types/domain';
@@ -424,6 +424,8 @@ interface PrefsWrite {
   reorder?: string[];
   /** These ids move to the END, in this order (the upload). */
   appendLast?: string[];
+  /** These ids join the END only if absent from the order (the move, §7.4 step 5: a re-run never moves one). */
+  appendIfAbsent?: string[];
   /** Ids the seed's view must EXCLUDE — the upload's own, which it places itself. */
   excludeFromSeed?: string[];
   /** Seed only. The ONE write that may legitimately do nothing. */
@@ -534,6 +536,10 @@ function nextProjectOrder(base: string[], write: PrefsWrite): string[] {
     // both interleavings produce the same array.
     const appended = new Set(write.appendLast);
     order = [...order.filter((id) => !appended.has(id)), ...write.appendLast];
+  }
+  if (write.appendIfAbsent) {
+    const present = new Set(order);
+    order = [...order, ...write.appendIfAbsent.filter((id) => !present.has(id))];
   }
   return order;
 }
@@ -689,7 +695,7 @@ export function createFirestoreRepository(uid: string): Repository {
       let order: string[] | null;
       if (seeded) {
         fields = new Map();
-        const reordering = write.reorder !== undefined || write.appendLast !== undefined;
+        const reordering = write.reorder !== undefined || write.appendLast !== undefined || write.appendIfAbsent !== undefined;
         order = reordering ? nextProjectOrder(readReaderPrefs(data).order, write) : null;
       } else {
         // The seed's input is the view this reader would see UNSEEDED — the same
@@ -1246,6 +1252,36 @@ export function createFirestoreRepository(uid: string): Repository {
     async mergeIntoAccount(state: AppState, putInBefore: string[] = []) {
       const { pool, putIn } = await takeIntoAccount(state, putInBefore);
       return { pool, putIn };
+    },
+
+    async createMovedProject(accountId: string, project: Project, pool: PoolMember[], provenance: MoveProvenance) {
+      const now = new Date().toISOString();
+      const docData: FirestoreProjectDoc = {
+        name: project.name,
+        startDate: project.startDate,
+        endDate: project.endDate,
+        reforecasts: project.reforecasts,
+        activeReforecastId: project.activeReforecastId,
+        owner: uid,
+        members: { [uid]: 'owner' },
+        _teamSnapshot: buildProjectTeamSnapshot(project, pool),
+        _costSnapshot: null, // never invented here (v0.39.0); the owner's next save publishes the card
+        _originRef: provenance.originRef,
+        _changeLog: provenance.changeLog ?? [],
+        createdAt: now,
+        updatedAt: now,
+        schemaVersion: 2,
+      };
+      // A create, unmasked and unmerged: the id is new (D9), so nothing in the account is replaced.
+      await setDoc(doc(fdb, PROJECTS_COL, accountId), stripUndefined(docData));
+    },
+
+    async writeMovedPrefs(accountId: string, prefs: { color?: Project['color']; archived?: boolean }) {
+      await runPrefsTransaction({
+        patches: [{ id: accountId, color: prefs.color ?? null, archived: prefs.archived === true ? true : null }],
+        appendIfAbsent: [accountId],
+        excludeFromSeed: [accountId],
+      });
     },
 
     async getVersion(): Promise<string> {

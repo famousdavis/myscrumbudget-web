@@ -1,0 +1,361 @@
+// Copyright (C) 2026 William W. Davis, MSPM, PMP. All rights reserved.
+// Licensed under the GNU General Public License v3.0.
+// See LICENSE file in the project root for full license text.
+
+/**
+ * The move's run (v0.50.0 item 3, M2; the SPEC's §7.4, §7.7; DELETED-TESTS' `M-R`). The REAL account repository over
+ * the storing Firestore fake (`src/test/fakeFirestore.ts`: a `get` of a missing project is refused, `mergeFields`
+ * changes only what it names, transactions rerun), a `navigator.locks` fake and a fake session store. A wrapper around
+ * the repository records the order of the account steps and can hold a create.
+ *
+ * DELETED-TESTS' M-R names written here: "the move flushes first, sends only readable projects (B9), and records exactly
+ * what it sent (§7.1)"; "the move never changes storage under the open page"; "a failed move changes nothing in this
+ * browser; the account keeps what it had"; and item 3's §0 rows: "the create writes exactly the §7.4 step 4 document",
+ * "the created project carries this browser's origin and log (A.3)", "the settings merge runs before the first create
+ * and again after the last, each after a flush", "the prefs entry is written per item, appendLast only when the id is
+ * absent from the order", "a move leaves msb:changeLog and msb:originRef byte-equal". The dialog's names ("a move closed
+ * before any tick…", "Close is disabled while the move runs", "Sign out is refused while the move runs…") are M6's.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type { PoolMember, Project, Settings } from '@/types/domain';
+
+const h = vi.hoisted(() => ({
+  fire: null as null | import('@/test/fakeFirestore').FakeFirestore,
+  listeners: new Set<() => void>(),
+  session: { status: 'signedIn', user: { uid: 'ada' } as { uid: string } | null, ending: null as string | null },
+}));
+vi.mock('firebase/firestore', async () => {
+  const { createFakeFirestore } = await import('@/test/fakeFirestore');
+  h.fire ??= createFakeFirestore();
+  return h.fire.sdk;
+});
+vi.mock('@/lib/firebase/config', () => ({ db: {} }));
+vi.mock('@/features/account/lib/sessionRuntime', () => ({
+  getSessionStore: () => ({
+    getState: () => h.session,
+    subscribe: (l: () => void) => { h.listeners.add(l); return () => { h.listeners.delete(l); }; },
+  }),
+  isCurrentSessionUid: (uid: string) => h.session.status === 'signedIn' && h.session.user?.uid === uid,
+}));
+
+import { createFirestoreRepository } from '@/lib/storage/firestoreRepo';
+import type { Repository } from '@/lib/storage/repository';
+import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
+import { REASON_FAILED, REASON_UNREACHABLE, REASON_UNREADABLE } from '@/lib/spert-account';
+import { isMoveRunning, resetMoveForTests, runMove, type MoveItem } from '@/features/account/lib/move';
+import { readUploadRecord, writeUploadRecord } from '@/features/account/lib/holds';
+import { projectFingerprint } from '@/features/account/lib/fingerprint';
+
+const fire = () => h.fire!;
+const ANN: PoolMember = { id: 'pm-ann', name: 'Ann', role: 'Analyst' };
+const ANALYST = { role: 'Analyst', hourlyRate: 80 };
+const ENGINEER = { role: 'Engineer', hourlyRate: 100 };
+const BROWSER_SETTINGS: Settings = {
+  discountRateAnnual: 0.03, laborRates: [ANALYST], holidays: [],
+  trafficLightThresholds: { amberPercent: 5, redPercent: 15, violetPercent: 20 },
+};
+const LOG = [{ t: 1, op: 'add', entity: 'project', count: 1 }];
+
+function project(id: string, name: string, over: Partial<Project> = {}): Project {
+  return {
+    id, name, startDate: '2026-01-01', endDate: '2026-06-30', activeReforecastId: 'rf1',
+    reforecasts: [{
+      id: 'rf1', name: 'Baseline', createdAt: '2026-01-02T00:00:00Z', reforecastDate: '2026-01-02',
+      startDate: '2026-01-01', endDate: '2026-06-30', assignments: [{ id: 'as1', poolMemberId: ANN.id }],
+      allocations: [{ memberId: 'as1', month: '2026-01', allocation: 0.5 }], productivityWindows: [],
+      actualCost: 0, baselineBudget: 50000,
+    }],
+    ...over,
+  } as Project;
+}
+const UNREADABLE = { id: 'u1', name: 'Old', assignments: [], reforecasts: [] };
+
+function seedBrowser(projects: unknown[]) {
+  localStorage.setItem('msb:projects', JSON.stringify(projects));
+  localStorage.setItem('msb:teamPool', JSON.stringify([ANN]));
+  localStorage.setItem('msb:settings', JSON.stringify(BROWSER_SETTINGS));
+  localStorage.setItem('msb:originRef', 'ws-1');
+  localStorage.setItem('msb-workspace-id', 'ws-1');
+  localStorage.setItem('msb:changeLog', JSON.stringify(LOG));
+}
+const BROWSER_KEYS = ['msb:projects', 'msb:teamPool', 'msb:settings', 'msb:originRef', 'msb-workspace-id', 'msb:changeLog'];
+const browserSnapshot = () => Object.fromEntries(BROWSER_KEYS.map((k) => [k, localStorage.getItem(k)]));
+const accountProjects = () => fire().list('myscrumbudget_projects');
+const accountSettings = () => fire().get('myscrumbudget_settings/ada') as Record<string, unknown> | undefined;
+
+/** The real repository, with every account step logged; `hold` keeps a create from settling until released. */
+function wrapped(log: string[], over: Partial<Repository> = {}): Repository {
+  const real = createFirestoreRepository('ada');
+  return {
+    ...real,
+    getSettings: () => { log.push('read-settings'); return real.getSettings(); },
+    existsOnServer: (id) => { log.push(`exists:${id}`); return real.existsOnServer(id); },
+    mergeIntoAccount: (s, p) => { log.push('merge'); return real.mergeIntoAccount(s, p); },
+    createMovedProject: (...a) => { log.push(`create:${a[0]}`); return real.createMovedProject(...a); },
+    writeMovedPrefs: (...a) => { log.push(`prefs:${a[0]}`); return real.writeMovedPrefs(...a); },
+    ...over,
+  };
+}
+
+function locksFake() {
+  const tails = new Map<string, Promise<unknown>>();
+  return {
+    request(name: string, _o: unknown, cb: () => Promise<unknown>) {
+      const run = (tails.get(name) ?? Promise.resolve()).then(() => cb(), () => cb());
+      tails.set(name, run.catch(() => undefined));
+      return run;
+    },
+  };
+}
+
+const item = (p: { id: string; name: string }): MoveItem => ({ kind: 'browser', browserId: p.id, name: p.name });
+let ids: string[];
+const newId = () => ids.shift()!;
+
+beforeEach(() => {
+  localStorage.clear();
+  fire().reset();
+  fire().state.uid = 'ada';
+  fire().set('myscrumbudget_settings/ada', { discountRateAnnual: 0.05, laborRates: [ENGINEER], holidays: [], teamPool: [] });
+  h.listeners.clear();
+  Object.assign(h.session, { status: 'signedIn', user: { uid: 'ada' }, ending: null });
+  resetMoveForTests();
+  Object.defineProperty(navigator, 'locks', { value: locksFake(), configurable: true });
+  ids = ['acc-1', 'acc-2', 'acc-3'];
+});
+afterEach(() => { vi.useRealTimers(); });
+
+describe('the move\'s run (§7.4)', () => {
+  it('the move flushes first, sends only readable projects (B9), and records exactly what it sent (§7.1)', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1, UNREADABLE]);
+    const log: string[] = [];
+    const flush = vi.fn(async () => { log.push('flush'); });
+    const result = await runMove([item(p1), item(UNREADABLE)], { uid: 'ada', repository: wrapped(log), flush, newId });
+    expect(log[0], 'the first step is the flush').toBe('flush');
+    expect(Object.keys(accountProjects()), 'only the readable project reached the account, under a new id').toEqual(['acc-1']);
+    expect(result.failed).toEqual([{ key: 'u1', name: 'Old', reason: REASON_UNREADABLE }]);
+    expect(result.moved).toEqual([{ key: 'p1', accountId: 'acc-1', name: 'Plan', fp: projectFingerprint(p1) }]);
+    expect(readUploadRecord(localStorage, 'ada', 'p1')).toMatchObject({ accountId: 'acc-1', fp: projectFingerprint(p1), state: 'moved', name: 'Plan' });
+    expect(readUploadRecord(localStorage, 'ada', 'u1'), 'an unreadable project gets no record').toBeNull();
+  });
+
+  it('the record is written `pending`, and read back, before the first account write', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    let atMerge: unknown = 'not reached';
+    const real = createFirestoreRepository('ada');
+    const repository = wrapped([], {
+      mergeIntoAccount: (s, p) => { atMerge = readUploadRecord(localStorage, 'ada', 'p1'); return real.mergeIntoAccount(s, p); },
+    });
+    await runMove([item(p1)], { uid: 'ada', repository, flush: async () => {}, newId });
+    expect(atMerge).toMatchObject({ accountId: 'acc-1', state: 'pending' });
+  });
+
+  it('storage refuses the record: nothing of that item reaches the account', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    const refusing = new Proxy(localStorage, {
+      get(target, prop) {
+        if (prop === 'setItem') return (k: string, v: string) => { if (k.startsWith('msb:acct:upload:')) throw new Error('quota'); target.setItem(k, v); };
+        const v = Reflect.get(target, prop);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    const log: string[] = [];
+    const result = await runMove([item(p1)], { uid: 'ada', repository: wrapped(log), storage: refusing, flush: async () => {}, newId });
+    expect(result.failed).toEqual([{ key: 'p1', name: 'Plan', reason: REASON_FAILED }]);
+    expect(log.filter((l) => l !== 'read-settings'), 'no merge, no create').toEqual([]);
+    expect(accountProjects()).toEqual({});
+  });
+
+  it('the create writes exactly the §7.4 step 4 document', async () => {
+    const p1 = project('p1', 'Plan', { color: 'teal', archived: true });
+    seedBrowser([p1]);
+    await runMove([item(p1)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    const doc = accountProjects()['acc-1'];
+    expect(Object.keys(doc).sort()).toEqual([
+      '_changeLog', '_costSnapshot', '_originRef', '_teamSnapshot', 'activeReforecastId', 'createdAt', 'endDate',
+      'members', 'name', 'owner', 'reforecasts', 'schemaVersion', 'startDate', 'updatedAt',
+    ]);
+    expect(doc).toMatchObject({
+      name: 'Plan', owner: 'ada', members: { ada: 'owner' }, _costSnapshot: null, schemaVersion: 2,
+      startDate: '2026-01-01', endDate: '2026-06-30', activeReforecastId: 'rf1', reforecasts: p1.reforecasts,
+    });
+    expect(doc._teamSnapshot, 'from the merged pool').toEqual({ [ANN.id]: { name: 'Ann', role: 'Analyst' } });
+    expect('color' in doc || 'archived' in doc || 'order' in doc, 'colour, archive and order are prefs (v0.42.0)').toBe(false);
+  });
+
+  it('the created project carries this browser\'s origin and log (A.3)', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    await runMove([item(p1)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    expect(accountProjects()['acc-1']).toMatchObject({ _originRef: 'ws-1', _changeLog: LOG });
+  });
+
+  it('a move leaves msb:changeLog and msb:originRef byte-equal; the move never changes storage under the open page', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    const before = browserSnapshot();
+    const keysBefore = Object.keys(localStorage).sort();
+    await runMove([item(p1)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    expect(browserSnapshot(), 'projects, settings, pool, origin, log and workspace id are byte-equal').toEqual(before);
+    expect(Object.keys(localStorage).sort(), 'the only key added is the record').toEqual([...keysBefore, 'msb:acct:upload:ada:p1'].sort());
+  });
+
+  it('the settings merge runs before the first create and again after the last, each after a flush', async () => {
+    const [a, b] = [project('pa', 'A'), project('pb', 'B')];
+    seedBrowser([a, b]);
+    const log: string[] = [];
+    await runMove([item(a), item(b)], { uid: 'ada', repository: wrapped(log), flush: async () => { log.push('flush'); }, newId });
+    expect(log).toEqual(['flush', 'read-settings', 'merge', 'create:acc-1', 'prefs:acc-1', 'create:acc-2', 'prefs:acc-2', 'flush', 'merge', 'read-settings']);
+  });
+
+  it('the prefs entry is written per item, and the order gains the id only when it is absent', async () => {
+    const p1 = project('p1', 'Plan', { color: 'teal' });
+    const p2 = project('p2', 'Later');
+    seedBrowser([p1, p2]);
+    // p2 was moved before, by a page that died after its create: its record is `pending`, and its id is already ordered.
+    fire().set('myscrumbudget_projects/acc-9', { name: 'Later', owner: 'ada', members: { ada: 'owner' }, reforecasts: [] });
+    fire().set('myscrumbudget_settings/ada', {
+      discountRateAnnual: 0.05, laborRates: [ENGINEER], holidays: [], teamPool: [],
+      projectPrefsSeed: 1, projectPrefs: {}, projectOrder: ['acc-9', 'other'],
+    });
+    writeUploadRecord(localStorage, 'ada', 'p2', { accountId: 'acc-9', at: 'x', fp: projectFingerprint(p2), state: 'pending', name: 'Later' });
+    const log: string[] = [];
+    await runMove([item(p1), item(p2)], { uid: 'ada', repository: wrapped(log), flush: async () => {}, newId });
+    const settings = accountSettings()!;
+    const prefs = settings.projectPrefs as Record<string, Record<string, unknown>>;
+    expect(prefs['acc-1']).toEqual({ color: 'teal' });
+    expect(prefs['acc-9']?.color ?? null, 'p2 has no colour: nothing set').toBeNull();
+    expect(settings.projectOrder, 'acc-9 keeps its place; acc-1 joins the end').toEqual(['acc-9', 'other', 'acc-1']);
+    expect(log, 'the existing document is never created again').not.toContain('create:acc-9');
+    expect(log).toContain('prefs:acc-9');
+  });
+
+  it('a retried `pending` record whose project exists is completed, not created again (I7)', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    fire().set('myscrumbudget_projects/acc-7', { name: 'Plan', owner: 'ada', members: { ada: 'owner' }, createdAt: 'first' });
+    writeUploadRecord(localStorage, 'ada', 'p1', { accountId: 'acc-7', at: 'x', fp: projectFingerprint(p1), state: 'pending', name: 'Plan' });
+    const result = await runMove([item(p1)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    expect(Object.keys(accountProjects())).toEqual(['acc-7']);
+    expect(accountProjects()['acc-7'].createdAt, 'untouched').toBe('first');
+    expect(result.moved.map((m) => m.accountId)).toEqual(['acc-7']);
+  });
+
+  it('a retried `pending` record the account cannot answer for stays `pending`: "couldn\'t reach your account"', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    writeUploadRecord(localStorage, 'ada', 'p1', { accountId: 'acc-7', at: 'x', fp: projectFingerprint(p1), state: 'pending', name: 'Plan' });
+    const log: string[] = [];
+    const result = await runMove([item(p1)], {
+      uid: 'ada', repository: wrapped(log, { existsOnServer: async () => 'unknown' }), flush: async () => {}, newId,
+    });
+    expect(result.failed).toEqual([{ key: 'p1', name: 'Plan', reason: REASON_UNREACHABLE }]);
+    expect(readUploadRecord(localStorage, 'ada', 'p1')?.state).toBe('pending');
+    expect(log, 'nothing written').not.toContain('merge');
+  });
+
+  it('B5: a re-tick while this page\'s create is unsettled awaits it, and creates ONE project', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const real = createFirestoreRepository('ada');
+    let creates = 0;
+    const slow = wrapped([], { createMovedProject: async (...a) => { creates += 1; await gate; return real.createMovedProject(...a); } });
+    const first = runMove([item(p1)], { uid: 'ada', repository: slow, flush: async () => {}, newId });
+    await vi.advanceTimersByTimeAsync(30_001);
+    const r1 = await first;
+    expect(r1.failed, 'the create did not answer in 30 s').toEqual([{ key: 'p1', name: 'Plan', reason: REASON_UNREACHABLE }]);
+    expect(readUploadRecord(localStorage, 'ada', 'p1')).toMatchObject({ accountId: 'acc-1', state: 'pending' });
+    const second = runMove([item(p1)], { uid: 'ada', repository: slow, flush: async () => {}, newId });
+    await vi.advanceTimersByTimeAsync(100);
+    release(); // the first create lands while the re-run waits for it
+    await vi.advanceTimersByTimeAsync(100);
+    const r2 = await second;
+    expect(Object.keys(accountProjects()), 'one project, under the recorded id').toEqual(['acc-1']);
+    expect(creates, 'the re-run waited for the first create and sent none of its own').toBe(1);
+    expect(r2.moved.map((m) => m.accountId)).toEqual(['acc-1']);
+  });
+
+  it('a failed move changes nothing in this browser; the account keeps what it had', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    const before = browserSnapshot();
+    const accountBefore = structuredClone(accountSettings());
+    const refused = Object.assign(new Error('refused'), { code: 'permission-denied' });
+    const result = await runMove([item(p1)], {
+      uid: 'ada', repository: wrapped([], { mergeIntoAccount: async () => { throw refused; } }), flush: async () => {}, newId,
+    });
+    expect(result.failed).toEqual([{ key: 'p1', name: 'Plan', reason: REASON_FAILED }]);
+    expect(result.moved).toEqual([]);
+    expect(browserSnapshot()).toEqual(before);
+    expect(accountSettings()).toEqual(accountBefore);
+    expect(accountProjects()).toEqual({});
+    expect(readUploadRecord(localStorage, 'ada', 'p1')?.state, 'stays pending, for the settle').toBe('pending');
+  });
+
+  it('a session that ends mid-run stops it; the record stays `pending` and nothing is removed (B23)', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    const before = browserSnapshot();
+    const run = runMove([item(p1)], {
+      uid: 'ada', repository: wrapped([], { createMovedProject: () => new Promise(() => {}) }), flush: async () => {}, newId,
+    });
+    await vi.waitFor(() => expect(isMoveRunning()).toBe(true));
+    await new Promise((r) => setTimeout(r, 0));
+    Object.assign(h.session, { status: 'signedOut', user: null });
+    for (const l of [...h.listeners]) l();
+    await expect(run).rejects.toMatchObject({ name: 'SessionEndedError' });
+    expect(isMoveRunning()).toBe(false);
+    expect(readUploadRecord(localStorage, 'ada', 'p1')?.state).toBe('pending');
+    expect(browserSnapshot()).toEqual(before);
+  });
+
+  it('§7.7: the meaning line counts a moved project the account prices differently; one list reload', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    fire().set('myscrumbudget_settings/ada', { discountRateAnnual: 0.05, laborRates: [{ role: 'Analyst', hourlyRate: 95 }], holidays: [], teamPool: [ANN] });
+    const emitted: string[] = [];
+    const off = cloudSyncBus.subscribe((e) => { emitted.push(e); });
+    const result = await runMove([item(p1)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    off();
+    expect(result.settingChanged).toBe(1);
+    expect(emitted).toEqual(['projects']);
+  });
+
+  it('§7.7: none when the account takes this browser\'s rate (it had none for the role)', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    const result = await runMove([item(p1)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    expect(result.settingChanged).toBe(0);
+    expect((accountSettings()!.laborRates as unknown[])).toEqual([ENGINEER, ANALYST]);
+  });
+
+  it('a project already moved, or kept unchanged, is skipped; a kept copy edited since moves again as a new item', async () => {
+    const [m, k, e] = [project('pm', 'Moved'), project('pk', 'Kept'), project('pe', 'Edited')];
+    seedBrowser([m, k, e]);
+    writeUploadRecord(localStorage, 'ada', 'pm', { accountId: 'x1', at: 'x', fp: projectFingerprint(m), state: 'moved', name: 'Moved' });
+    writeUploadRecord(localStorage, 'ada', 'pk', { accountId: 'x2', at: 'x', fp: projectFingerprint(k), state: 'kept', name: 'Kept' });
+    writeUploadRecord(localStorage, 'ada', 'pe', { accountId: 'x3', at: 'x', fp: 'sent-before-the-edit', state: 'kept', name: 'Edited' });
+    const result = await runMove([item(m), item(k), item(e)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    expect(result.moved.map((x) => [x.key, x.accountId])).toEqual([['pe', 'acc-1']]);
+    expect(Object.keys(accountProjects())).toEqual(['acc-1']);
+  });
+
+  it('isMoveRunning is true while the run holds the lock, and false after', async () => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    let during = false;
+    const real = createFirestoreRepository('ada');
+    await runMove([item(p1)], {
+      uid: 'ada', repository: wrapped([], { mergeIntoAccount: (s, p) => { during = isMoveRunning(); return real.mergeIntoAccount(s, p); } }),
+      flush: async () => {}, newId,
+    });
+    expect(during).toBe(true);
+    expect(isMoveRunning()).toBe(false);
+  });
+});
