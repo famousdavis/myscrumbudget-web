@@ -10,7 +10,9 @@ export const STORAGE_KEYS = {
   theme: 'msb:theme',
   originRef: 'msb:originRef',
   changeLog: 'msb:changeLog',
-  exportAttribution: 'msb:exportAttribution',
-  ratesReviewed: 'msb:ratesReviewed',
+  // v0.50.0: renamed from the retired `msb:exportAttribution` and `msb:ratesReviewed`, which only the boot phase reads
+  // (features/account/lib/boot.ts). A v0.49.3 tab can still write the old keys; nothing here reads them.
+  exportAttribution: 'msb:acct:attribution',
+  ratesReviewed: 'msb:acct:ratesReviewed',
   suppressLocalStorageWarning: 'msb:suppressLocalStorageWarning',
 } as const;

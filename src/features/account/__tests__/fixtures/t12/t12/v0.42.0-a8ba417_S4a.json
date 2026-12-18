@@ -1,0 +1,16 @@
+{
+  "release": "v0.42.0-a8ba417",
+  "scenario": "S4a",
+  "notes": [
+    "msb:storageMode cloud stored (with msb:originRef \"ada\" as a cloud session leaves it), local projects present from before; boot with subscribeToAuth held: RepositoryGate renders nothing; storage as the browser holds it during the wait"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:originRef": "ada",
+    "msb:projects": "[{\"id\":\"p1\",\"name\":\"Browser Plan\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-01-31\",\"activeReforecastId\":\"rf\",\"reforecasts\":[{\"id\":\"rf\",\"name\":\"Baseline\",\"createdAt\":\"2026-12-01T00:00:00.000Z\",\"reforecastDate\":\"2026-12-01\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-01-31\",\"productivityWindows\":[],\"actualCost\":0,\"baselineBudget\":1000,\"assignments\":[{\"id\":\"a-ann\",\"poolMemberId\":\"ann\"}],\"allocations\":[{\"memberId\":\"a-ann\",\"month\":\"2027-01\",\"allocation\":1}]}]}]",
+    "msb:settings": "{\"discountRateAnnual\":0.03,\"laborRates\":[{\"role\":\"Analyst\",\"hourlyRate\":100}],\"holidays\":[],\"trafficLightThresholds\":{\"amberPercent\":5,\"redPercent\":15,\"violetPercent\":20}}",
+    "msb:storageMode": "cloud",
+    "msb:teamPool": "[{\"id\":\"ann\",\"name\":\"Ann\",\"role\":\"Analyst\"}]"
+  },
+  "sessionStorage": {}
+}

@@ -1,0 +1,16 @@
+{
+  "release": "v0.28.2-4592ac8",
+  "scenario": "S1",
+  "notes": [
+    "captured by Probe-ACCT-MSB-MIG with v0.28.2 own hooks; msb-workspace-id pre-seeded"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:originRef": "11111111-2222-4333-8444-555555555555",
+    "msb:settings": "{\"discountRateAnnual\":0.03,\"laborRates\":[{\"role\":\"Orbit Planner\",\"hourlyRate\":110},{\"role\":\"Quill Analyst\",\"hourlyRate\":95}],\"holidays\":[],\"trafficLightThresholds\":{\"amberPercent\":5,\"redPercent\":15,\"violetPercent\":20}}",
+    "msb:changeLog": "[{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"949dc469-5750-4912-af51-a3c0f164d45c\",\"t\":1797551128},{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"6567ecc4-b6ee-43ba-af1a-8697f2f0757c\",\"t\":1797551128},{\"op\":\"add\",\"entity\":\"project\",\"id\":\"25d98d24-77af-4e84-9cb6-505db9e09fb5\",\"t\":1797551129}]",
+    "msb:teamPool": "[{\"id\":\"949dc469-5750-4912-af51-a3c0f164d45c\",\"name\":\"Wren Example\",\"role\":\"Orbit Planner\"},{\"id\":\"6567ecc4-b6ee-43ba-af1a-8697f2f0757c\",\"name\":\"Ash Sample\",\"role\":\"Quill Analyst\"}]",
+    "msb:projects": "[{\"name\":\"Lantern S1\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-03-31\",\"id\":\"25d98d24-77af-4e84-9cb6-505db9e09fb5\",\"reforecasts\":[{\"id\":\"be67cd16-f44e-47b4-afb1-76eaaf646e16\",\"name\":\"Baseline\",\"createdAt\":\"2026-12-17T23:45:29.622Z\",\"startDate\":\"2027-01\",\"reforecastDate\":\"2026-12-17\",\"assignments\":[{\"id\":\"b3050a46-a494-439a-befc-e61e733c2820\",\"poolMemberId\":\"949dc469-5750-4912-af51-a3c0f164d45c\"}],\"allocations\":[{\"memberId\":\"b3050a46-a494-439a-befc-e61e733c2820\",\"month\":\"2027-01\",\"allocation\":0.5}],\"productivityWindows\":[],\"actualCost\":0,\"baselineBudget\":50000}],\"activeReforecastId\":\"be67cd16-f44e-47b4-afb1-76eaaf646e16\"}]"
+  },
+  "sessionStorage": {}
+}

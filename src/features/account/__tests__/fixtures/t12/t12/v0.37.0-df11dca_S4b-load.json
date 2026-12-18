@@ -1,0 +1,12 @@
+{
+  "release": "v0.37.0-df11dca",
+  "scenario": "S4b-load",
+  "notes": [
+    "msb:storageMode cloud, no Firebase session at load (signed out); RepositoryProvider derives the local repository; state right after load"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:storageMode": "cloud"
+  },
+  "sessionStorage": {}
+}

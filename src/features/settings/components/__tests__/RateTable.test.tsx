@@ -559,7 +559,7 @@ describe('RateTable — rename vs rate-only, and the two double-click properties
  * ⚠️ THIS BLOCK CARRIES ITS OWN `beforeEach` AND THAT IS LOAD-BEARING, NOT
  * TIDINESS. This file has NO file-scoped setup, and every one of the 24 tests
  * above calls `renderTable()`, which CLICKS the section header — so by the time
- * execution reaches here `msb:ratesReviewed` is already '1' and the URL is
+ * execution reaches here `msb:acct:ratesReviewed` is already '1' and the URL is
  * whatever the last test left. Without the reset below, the "marks nothing"
  * test would be asserting over state it did not create: it would fail on
  * leftovers rather than on the behaviour it names, and the deep-link test would
@@ -590,7 +590,7 @@ describe('RateTable — Getting Started deep link (v0.37.16)', () => {
     // is what the user sees, the flag is what completes the checklist, and the
     // strip is what stops the section re-opening on every later refresh.
     expect(screen.getByText('Hourly Rate ($)')).toBeInTheDocument();
-    expect(localStorage.getItem('msb:ratesReviewed')).toBe('1');
+    expect(localStorage.getItem('msb:acct:ratesReviewed')).toBe('1');
     expect(window.location.search).toBe('');
     expect(window.location.pathname).toBe('/settings');
   });
@@ -601,7 +601,7 @@ describe('RateTable — Getting Started deep link (v0.37.16)', () => {
     renderPlain();
 
     expect(screen.queryByText('Hourly Rate ($)')).not.toBeInTheDocument();
-    expect(localStorage.getItem('msb:ratesReviewed')).toBeNull();
+    expect(localStorage.getItem('msb:acct:ratesReviewed')).toBeNull();
   });
 
   it('expanding the section by hand still marks step 1 reviewed', () => {
@@ -610,11 +610,11 @@ describe('RateTable — Getting Started deep link (v0.37.16)', () => {
     // signOutCleanup.test.ts:35, which pins that it is CLEARED, not written.
     // Making the section controlled must not cost the click path its write.
     renderPlain();
-    expect(localStorage.getItem('msb:ratesReviewed')).toBeNull();
+    expect(localStorage.getItem('msb:acct:ratesReviewed')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /Labor Rate Table/i }));
 
     expect(screen.getByText('Hourly Rate ($)')).toBeInTheDocument();
-    expect(localStorage.getItem('msb:ratesReviewed')).toBe('1');
+    expect(localStorage.getItem('msb:acct:ratesReviewed')).toBe('1');
   });
 });

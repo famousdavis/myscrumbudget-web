@@ -1,0 +1,13 @@
+{
+  "release": "v0.37.24-ee156b2",
+  "scenario": "S4b-after-create",
+  "notes": [
+    "same, after a project was created through the derived (local) repository while mode still reads cloud"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:projects": "[{\"id\":\"n1\",\"name\":\"Made signed out\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-01-31\",\"activeReforecastId\":\"rf\",\"reforecasts\":[{\"id\":\"rf\",\"name\":\"Baseline\",\"createdAt\":\"2026-12-01T00:00:00.000Z\",\"reforecastDate\":\"2026-12-01\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-01-31\",\"productivityWindows\":[],\"actualCost\":0,\"baselineBudget\":1000,\"assignments\":[{\"id\":\"a-ann\",\"poolMemberId\":\"ann\"}],\"allocations\":[{\"memberId\":\"a-ann\",\"month\":\"2027-01\",\"allocation\":1}]}]}]",
+    "msb:storageMode": "cloud"
+  },
+  "sessionStorage": {}
+}

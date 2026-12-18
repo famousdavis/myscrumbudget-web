@@ -1,0 +1,269 @@
+{
+  "release": "v0.49.3-218482c",
+  "scenario": "A2-cloud-after-upload",
+  "notes": [
+    "S1 edits signed out through the hooks (attribution \"Wren Example A2\" typed signed out), open(ADA) -> choose Cloud -> Upload to Cloud -> Cancel (copies kept) -> reload as ADA -> signed-in operations as A1 (attribution retyped in cloud as \"Cloud Person A2\")"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:changeLog": "[{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"56952ebb-cb95-403d-8693-2bca33f40531\",\"t\":1797553361},{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"cceb0901-685f-4234-90c8-e3968ae1c004\",\"t\":1797553361},{\"op\":\"add\",\"entity\":\"project\",\"id\":\"05306bf2-7501-42d0-ae2f-f4934f33d14c\",\"t\":1797553361},{\"t\":1797553361,\"op\":\"import\",\"entity\":\"dataset\",\"source\":\"file\"},{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"bf627a18-8dbf-4ecf-b16a-0131726ff1ee\",\"t\":1797553361},{\"op\":\"add\",\"entity\":\"project\",\"id\":\"0f750bdf-32b2-46bf-8204-08273c0de5e7\",\"t\":1797553361},{\"op\":\"add\",\"entity\":\"reforecast\",\"id\":\"452a3c01-eaca-4754-bd24-735a20c5f87c\",\"t\":1797553361},{\"op\":\"archive\",\"entity\":\"project\",\"id\":\"0f750bdf-32b2-46bf-8204-08273c0de5e7\",\"t\":1797553362}]",
+    "msb:exportAttribution": "{\"name\":\"Cloud Person A2\",\"id\":\"CP-A2\"}",
+    "msb:hasUploadedToCloud": "true",
+    "msb:originRef": "11111111-2222-4333-8444-555555555555",
+    "msb:projects": "[{\"name\":\"Lantern A2\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-03-31\",\"id\":\"05306bf2-7501-42d0-ae2f-f4934f33d14c\",\"reforecasts\":[{\"id\":\"8e12acc4-e9d5-49df-a26e-77ebd2ad17dc\",\"name\":\"Baseline\",\"createdAt\":\"2026-12-18T00:22:41.137Z\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-03-31\",\"reforecastDate\":\"2026-12-18\",\"assignments\":[{\"id\":\"ae66fae4-33fa-4fa1-a021-9a124003d52d\",\"poolMemberId\":\"56952ebb-cb95-403d-8693-2bca33f40531\"}],\"allocations\":[{\"memberId\":\"ae66fae4-33fa-4fa1-a021-9a124003d52d\",\"month\":\"2027-01\",\"allocation\":0.5}],\"productivityWindows\":[],\"actualCost\":0,\"baselineBudget\":50000}],\"activeReforecastId\":\"8e12acc4-e9d5-49df-a26e-77ebd2ad17dc\"}]",
+    "msb:settings": "{\"discountRateAnnual\":0.03,\"laborRates\":[{\"role\":\"Orbit Planner\",\"hourlyRate\":110},{\"role\":\"Quill Analyst\",\"hourlyRate\":95}],\"holidays\":[],\"trafficLightThresholds\":{\"amberPercent\":5,\"redPercent\":15,\"violetPercent\":20}}",
+    "msb:storageMode": "cloud",
+    "msb:suppressLocalStorageWarning": "true",
+    "msb:teamPool": "[{\"id\":\"56952ebb-cb95-403d-8693-2bca33f40531\",\"name\":\"Wren Example\",\"role\":\"Orbit Planner\"},{\"id\":\"cceb0901-685f-4234-90c8-e3968ae1c004\",\"name\":\"Ash Sample\",\"role\":\"Quill Analyst\"}]",
+    "msb:theme": "dark",
+    "spert_firstRun_seen": "true",
+    "spert_tos_accepted_version": "10-26-2026"
+  },
+  "sessionStorage": {},
+  "account": {
+    "myscrumbudget_projects": {
+      "c1": {
+        "name": "Account Plan",
+        "startDate": "2027-01-01",
+        "endDate": "2027-01-31",
+        "activeReforecastId": "rf",
+        "reforecasts": [
+          {
+            "id": "rf",
+            "name": "Baseline",
+            "createdAt": "2026-12-01T00:00:00.000Z",
+            "reforecastDate": "2026-12-01",
+            "startDate": "2027-01-01",
+            "endDate": "2027-01-31",
+            "productivityWindows": [],
+            "actualCost": 0,
+            "baselineBudget": 1000,
+            "assignments": [
+              {
+                "id": "a-cy",
+                "poolMemberId": "cy"
+              }
+            ],
+            "allocations": [
+              {
+                "memberId": "a-cy",
+                "month": "2027-01",
+                "allocation": 1
+              }
+            ]
+          }
+        ],
+        "owner": "ada",
+        "members": {
+          "ada": "owner"
+        },
+        "_teamSnapshot": {},
+        "_costSnapshot": null,
+        "_originRef": "ada",
+        "_changeLog": [],
+        "createdAt": "2026-12-01T00:00:00.000Z",
+        "updatedAt": "2026-12-01T00:00:00.000Z",
+        "schemaVersion": 2
+      },
+      "ca3bb9c6-c2df-440c-8233-a77dfaca00ae": {
+        "name": "Lantern A2",
+        "startDate": "2027-01-01",
+        "endDate": "2027-03-31",
+        "reforecasts": [
+          {
+            "id": "8e12acc4-e9d5-49df-a26e-77ebd2ad17dc",
+            "name": "Baseline",
+            "createdAt": "2026-12-18T00:22:41.137Z",
+            "startDate": "2027-01-01",
+            "endDate": "2027-03-31",
+            "reforecastDate": "2026-12-18",
+            "assignments": [
+              {
+                "id": "ae66fae4-33fa-4fa1-a021-9a124003d52d",
+                "poolMemberId": "56952ebb-cb95-403d-8693-2bca33f40531"
+              }
+            ],
+            "allocations": [
+              {
+                "memberId": "ae66fae4-33fa-4fa1-a021-9a124003d52d",
+                "month": "2027-01",
+                "allocation": 0.5
+              }
+            ],
+            "productivityWindows": [],
+            "actualCost": 0,
+            "baselineBudget": 50000
+          }
+        ],
+        "activeReforecastId": "8e12acc4-e9d5-49df-a26e-77ebd2ad17dc",
+        "owner": "ada",
+        "members": {
+          "ada": "owner"
+        },
+        "_teamSnapshot": {
+          "56952ebb-cb95-403d-8693-2bca33f40531": {
+            "name": "Wren Example",
+            "role": "Orbit Planner"
+          }
+        },
+        "_costSnapshot": null,
+        "_originRef": "11111111-2222-4333-8444-555555555555",
+        "_changeLog": [
+          {
+            "op": "add",
+            "entity": "pool-member",
+            "id": "56952ebb-cb95-403d-8693-2bca33f40531",
+            "t": 1797553361
+          },
+          {
+            "op": "add",
+            "entity": "pool-member",
+            "id": "cceb0901-685f-4234-90c8-e3968ae1c004",
+            "t": 1797553361
+          },
+          {
+            "op": "add",
+            "entity": "project",
+            "id": "05306bf2-7501-42d0-ae2f-f4934f33d14c",
+            "t": 1797553361
+          }
+        ],
+        "createdAt": "2026-12-18T00:22:41.547Z",
+        "updatedAt": "2026-12-18T00:22:41.547Z",
+        "schemaVersion": 2
+      },
+      "0f750bdf-32b2-46bf-8204-08273c0de5e7": {
+        "name": "Harbor A2",
+        "startDate": "2027-02-01",
+        "endDate": "2027-04-30",
+        "reforecasts": [
+          {
+            "id": "a0cbce86-3faf-4f02-b6a8-0313584ab7fe",
+            "name": "Baseline",
+            "createdAt": "2026-12-18T00:22:41.867Z",
+            "startDate": "2027-02-01",
+            "endDate": "2027-04-30",
+            "reforecastDate": "2026-12-18",
+            "assignments": [],
+            "allocations": [],
+            "productivityWindows": [],
+            "actualCost": 0,
+            "baselineBudget": 30000
+          },
+          {
+            "id": "452a3c01-eaca-4754-bd24-735a20c5f87c",
+            "name": "What-if A2",
+            "createdAt": "2026-12-18T00:22:41.994Z",
+            "startDate": "2027-02-01",
+            "endDate": "2027-04-30",
+            "reforecastDate": "2026-12-18",
+            "assignments": [],
+            "allocations": [],
+            "productivityWindows": [],
+            "actualCost": 0,
+            "baselineBudget": 0
+          }
+        ],
+        "activeReforecastId": "452a3c01-eaca-4754-bd24-735a20c5f87c",
+        "owner": "ada",
+        "members": {
+          "ada": "owner"
+        },
+        "_teamSnapshot": {},
+        "_costSnapshot": {
+          "laborRates": [
+            {
+              "role": "Engineer",
+              "hourlyRate": 200
+            },
+            {
+              "role": "Orbit Planner",
+              "hourlyRate": 110
+            }
+          ],
+          "holidays": [],
+          "discountRateAnnual": 0.03
+        },
+        "_originRef": "ada",
+        "_changeLog": [],
+        "createdAt": "2026-12-18T00:22:41.867Z",
+        "updatedAt": "2026-12-18T00:22:42.047Z",
+        "schemaVersion": 2
+      }
+    },
+    "myscrumbudget_settings": {
+      "ada": {
+        "discountRateAnnual": 0.03,
+        "laborRates": [
+          {
+            "role": "Engineer",
+            "hourlyRate": 200
+          },
+          {
+            "role": "Orbit Planner",
+            "hourlyRate": 110
+          }
+        ],
+        "holidays": [],
+        "trafficLightThresholds": {
+          "amberPercent": 5,
+          "redPercent": 15,
+          "violetPercent": 20
+        },
+        "schemaVersion": 2,
+        "teamPool": [
+          {
+            "id": "cy",
+            "name": "Cy",
+            "role": "Engineer"
+          },
+          {
+            "id": "56952ebb-cb95-403d-8693-2bca33f40531",
+            "name": "Wren Example",
+            "role": "Orbit Planner"
+          },
+          {
+            "id": "bf627a18-8dbf-4ecf-b16a-0131726ff1ee",
+            "name": "Kit Sample A2",
+            "role": "Developer"
+          }
+        ],
+        "projectPrefs": {
+          "ca3bb9c6-c2df-440c-8233-a77dfaca00ae": {},
+          "0f750bdf-32b2-46bf-8204-08273c0de5e7": {
+            "archived": true
+          }
+        },
+        "projectOrder": [
+          "c1",
+          "ca3bb9c6-c2df-440c-8233-a77dfaca00ae"
+        ],
+        "projectPrefsSeed": 1
+      }
+    },
+    "users": {
+      "ada": {
+        "acceptedAt": "2026-12-17T00:00:00.000Z",
+        "tosVersion": "10-26-2026",
+        "privacyPolicyVersion": "10-26-2026",
+        "appId": "myscrumbudget",
+        "authProvider": "google.com"
+      }
+    },
+    "spertsuite_profiles": {
+      "ada": {
+        "displayName": "ada",
+        "email": "ada@example.com",
+        "photoURL": null,
+        "updatedAt": "2026-12-17T00:00:00.000Z"
+      }
+    },
+    "myscrumbudget_profiles": {
+      "ada": {
+        "displayName": "ada",
+        "email": "ada@example.com",
+        "lastLogin": "2026-12-18T00:22:41.662Z"
+      }
+    }
+  }
+}
