@@ -87,6 +87,11 @@ export function writeUploadRecord(s: Storage, uid: string, browserId: string, re
   }
 }
 
+/** Drops a record (Close, the settle's pass, Keep refused by storage). */
+export function removeUploadRecord(s: Storage, uid: string, browserId: string): void {
+  try { s.removeItem(uploadKey(uid, browserId)); } catch { /* ignore */ }
+}
+
 export function readUploadRecord(s: Storage, uid: string, browserId: string): UploadRecord | null {
   try {
     const v = JSON.parse(s.getItem(uploadKey(uid, browserId)) ?? 'null') as UploadRecord | null;

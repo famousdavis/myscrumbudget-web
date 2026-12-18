@@ -33,7 +33,8 @@ import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { REASON_FAILED, REASON_UNREACHABLE, REASON_UNREADABLE } from '@/lib/spert-account';
 import { projectFingerprint } from './fingerprint';
 import { isReadableForMove } from './candidates';
-import { readHolds, readUploadRecord, writeUploadRecord, type UploadRecord } from './holds';
+import { readHolds, readUploadRecord, removeHold, removeUploadRecord, writeUploadRecord, type UploadRecord } from './holds';
+import { ACCT, uploadKey } from './keys';
 import { raceSession, withAccountLock, SessionEndedError, WaitTimeoutError } from './locks';
 
 /** A ticked item: a project of this browser, or a hold for this account (moved as a new item, D12). */
@@ -298,4 +299,157 @@ export function runMove(items: MoveItem[], deps: MoveDeps): Promise<MoveResult> 
     }
     return r.result;
   });
+}
+
+// ── Close, Keep and the settle's record pass (the SPEC's §7.5; ACCOUNT-CONTRACT §7.1 R1, §7.4) ───────────────────────
+
+/** Close's and the settle's bound on a server read (§7.5). */
+export const CLOSE_WAIT_MS = 10_000;
+
+/** One record to resolve: its item key and what was recorded. */
+interface Recorded { key: string; record: UploadRecord }
+
+/**
+ * ⚠️ ONE SYNCHRONOUS BLOCK (§7.5): read this browser's list, remove each copy whose content still matches its record's
+ * fingerprint, write the list back, and drop those records. Nothing awaits between the read and the write, so a project
+ * another tab writes meanwhile is never lost. A copy that no longer matches stays, and its record is dropped: it is a
+ * candidate again (R1, I6). An unreadable list is left as it is. Returns how many copies went.
+ */
+function removeMatchingCopies(s: Storage, uid: string, found: Recorded[], now: Date): number {
+  let removed = 0;
+  const projectKeys = found.filter((f) => !f.key.startsWith('hold:'));
+  const list = projectKeys.length > 0 ? readBrowserProjects(s) : [];
+  if (list && projectKeys.length > 0) {
+    const fpOf = new Map(projectKeys.map((f) => [f.key, f.record.fp]));
+    const kept = list.filter((p) => {
+      const id = p && typeof p === 'object' ? (p as { id?: unknown }).id : undefined;
+      if (typeof id !== 'string' || !fpOf.has(id) || projectFingerprint(p as object) !== fpOf.get(id)) return true;
+      removed += 1;
+      return false;
+    });
+    if (removed > 0) s.setItem(STORAGE_KEYS.projects, JSON.stringify(kept));
+  }
+  for (const f of found) {
+    if (f.key.startsWith('hold:')) {
+      const heldId = f.key.slice('hold:'.length);
+      const hold = readHolds(s, uid).find((x) => x.heldId === heldId);
+      if (hold && projectFingerprint(hold.project as object) === f.record.fp) { removeHold(s, uid, heldId); removed += 1; }
+    }
+    removeUploadRecord(s, uid, f.key);
+  }
+  if (removed > 0) {
+    const line = readJson<{ n?: number }>(s, ACCT.movedLine, {});
+    s.setItem(ACCT.movedLine, JSON.stringify({ n: (line.n ?? 0) + removed, at: now.toISOString().slice(0, 10) }));
+  }
+  return removed;
+}
+
+/** What the server says of one recorded id, within the bound; `unknown` when it cannot say. */
+async function answerFor(uid: string, repository: Repository, accountId: string): Promise<'exists' | 'absent' | 'unknown'> {
+  try {
+    const answer = await raceSession(uid, repository.existsOnServer(accountId), CLOSE_WAIT_MS);
+    // B5: a refused read of a document whose create from this page has not settled is not "absent".
+    return answer === 'absent' && unsettledCreates.has(accountId) ? 'unknown' : answer;
+  } catch (err) {
+    if (err instanceof SessionEndedError) throw err;
+    return 'unknown';
+  }
+}
+
+export interface CloseDeps { uid: string; repository: Repository; storage?: Storage; now?: () => Date }
+
+/**
+ * The result screen's Close, without Keep (§7.5): for each moved item, a server read of its account id within 10 s.
+ * No answer → the copy and the record stay. Absent → the record is dropped and the copy stays. There → in one
+ * synchronous block, the copy is removed on a fingerprint match. Returns how many copies went.
+ */
+export function closeMove(moved: MovedItem[], deps: CloseDeps): Promise<number> {
+  const s = deps.storage ?? localStorage;
+  const now = deps.now ?? (() => new Date());
+  return withAccountLock(deps.uid, async () => {
+    const there: Recorded[] = [];
+    for (const m of moved) {
+      const record = readUploadRecord(s, deps.uid, m.key);
+      if (!record || record.accountId !== m.accountId) continue;
+      const answer = await answerFor(deps.uid, deps.repository, m.accountId);
+      if (answer === 'exists') there.push({ key: m.key, record });
+      else if (answer === 'absent') removeUploadRecord(s, deps.uid, m.key);
+    }
+    return removeMatchingCopies(s, deps.uid, there, now());
+  });
+}
+
+/**
+ * Keep (§7.5): each moved record becomes `kept`, with the fingerprint the move SENT, so an edit made since makes the copy
+ * a candidate again. If storage refuses, the `moved` record is removed and the copy stays: it is then recognised as an
+ * earlier upload (§7.6 b) and neither offered nor counted (C10). Removes nothing.
+ */
+export function keepMove(moved: MovedItem[], deps: { uid: string; storage?: Storage; now?: () => Date }): void {
+  const s = deps.storage ?? localStorage;
+  const now = deps.now ?? (() => new Date());
+  for (const m of moved) {
+    const kept = writeUploadRecord(s, deps.uid, m.key, { accountId: m.accountId, at: now().toISOString(), fp: m.fp, state: 'kept', name: m.name });
+    if (!kept) removeUploadRecord(s, deps.uid, m.key);
+  }
+}
+
+/** Every upload record of this account in this browser. */
+function recordsOf(s: Storage, uid: string): Recorded[] {
+  const prefix = uploadKey(uid, '');
+  const out: Recorded[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const k = s.key(i);
+    if (!k || !k.startsWith(prefix)) continue;
+    const key = k.slice(prefix.length);
+    const record = readUploadRecord(s, uid, key);
+    if (record) out.push({ key, record });
+  }
+  return out;
+}
+
+/** Whether the item a record names is still in this browser. */
+function copyExists(s: Storage, uid: string, key: string): boolean {
+  if (key.startsWith('hold:')) return readHolds(s, uid).some((h) => h.heldId === key.slice('hold:'.length));
+  return (readBrowserProjects(s) ?? []).some((p) => !!p && typeof p === 'object' && (p as { id?: unknown }).id === key);
+}
+
+/**
+ * The settle's record pass (§7.5), under the lock, after the Terms check: resolves what a page that died, or a Close that
+ * had no answer, left. `pending` + exists → the prefs entry again, confirmed from the server, then the copy removed on a
+ * fingerprint match (no result screen, D21, I6). `pending` + absent → the record dropped. `moved` → as Close. `kept` with
+ * no copy → removed (P5). Any `unknown` answer leaves the record for the next settle.
+ */
+export function settleRecordPass(deps: CloseDeps): Promise<number> {
+  const s = deps.storage ?? localStorage;
+  const now = deps.now ?? (() => new Date());
+  return withAccountLock(deps.uid, async () => {
+    const there: Recorded[] = [];
+    for (const r of recordsOf(s, deps.uid)) {
+      if (r.record.state === 'kept') {
+        if (!copyExists(s, deps.uid, r.key)) removeUploadRecord(s, deps.uid, r.key);
+        continue;
+      }
+      const answer = await answerFor(deps.uid, deps.repository, r.record.accountId);
+      if (answer === 'absent') { removeUploadRecord(s, deps.uid, r.key); continue; }
+      if (answer !== 'exists') continue;
+      if (r.record.state === 'pending' && !(await completePending(s, deps, r))) continue;
+      there.push(r);
+    }
+    return removeMatchingCopies(s, deps.uid, there, now());
+  });
+}
+
+/** A `pending` record whose project exists: its prefs entry again, then confirmed from the server (§7.5). */
+async function completePending(s: Storage, deps: CloseDeps, r: Recorded): Promise<boolean> {
+  const found = readItem(s, deps.uid, r.key.startsWith('hold:')
+    ? { kind: 'hold', heldId: r.key.slice('hold:'.length), name: r.record.name }
+    : { kind: 'browser', browserId: r.key, name: r.record.name });
+  const p = (found?.project ?? {}) as Partial<Project>;
+  try {
+    await raceSession(deps.uid, deps.repository.writeMovedPrefs(r.record.accountId, { color: p.color, archived: p.archived }), CLOSE_WAIT_MS);
+  } catch (err) {
+    if (err instanceof SessionEndedError) throw err;
+    return false;
+  }
+  return (await answerFor(deps.uid, deps.repository, r.record.accountId)) === 'exists';
 }

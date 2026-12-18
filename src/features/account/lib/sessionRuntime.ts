@@ -32,7 +32,8 @@ import { createSessionStore, type SessionDeps, type SessionState, type SessionSt
 import { createSwitchGate, type GateState, type SwitchGate } from './switchGate';
 import { navigateHome } from './routerBridge';
 import { currentGeneration } from './generation';
-import { ACCT, TOS_KEY } from './keys';
+import { ACCT, TOS_KEY, uploadKey } from './keys';
+import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 
 /** The invite token's sessionStorage key (`useInvitationLanding`'s; `endings.page.test` pins that they agree). */
 export const INVITE_SESSION_KEY = 'msb:invite-session';
@@ -105,6 +106,25 @@ function afterSettle(user: SessionUser, info: { interactive: boolean }): void {
   })();
   void writeMyscrumbudgetProfile(fu);
   if (info.interactive || tosPendingNames(user.uid)) void writeAcceptanceRecord(fu);
+  runRecordPass(user.uid);
+}
+
+/**
+ * §7.5: the settle's record pass, under the account's lock. A settle reaches here only after the Terms check. It runs
+ * only when this browser holds an upload record for the person, so a settle with nothing to resolve asks for no lock.
+ * Imported on demand: `move` → `locks` reads this module's store, and a static import would make a cycle.
+ */
+function runRecordPass(uid: string): void {
+  const s = storage();
+  let any = false;
+  try {
+    for (let i = 0; i < s.length && !any; i++) any = (s.key(i) ?? '').startsWith(uploadKey(uid, ''));
+  } catch { return; }
+  if (!any) return;
+  void import('./move')
+    .then(({ settleRecordPass }) => settleRecordPass({ uid, repository: createFirestoreRepository(uid) }))
+    .then((n) => { if (n > 0) cloudSyncBus.emit('projects'); })
+    .catch((e: unknown) => { console.warn('[move] record pass not run:', (e as { name?: string })?.name ?? 'unknown'); });
 }
 
 async function readAcceptance(uid: string): Promise<string | null> {
