@@ -24,6 +24,8 @@ const read = (): Project => ({
     reforecastDate: '2026-12-01', allocations: [], assignments: [], productivityWindows: [], actualCost: 0,
     baselineBudget: 10000,
   }],
+  // A second member in both cases: the owner shared it with someone, and the editor is someone's collaborator.
+  _memberCount: 2,
   ...(H.isOwner ? { _isOwner: true } : {}),
 } as unknown as Project);
 const never = () => new Promise<void>(() => {}); // the edit stays unsent, so it is held
@@ -48,7 +50,7 @@ async function openAndEdit() {
 beforeEach(() => { cancelAll(); });
 
 describe('the hold\'s shared flag', () => {
-  it('an owner\'s project (shared with others or not) is held with shared: false, after a local edit', async () => {
+  it('an owner\'s project with a second member is held with shared: false, after a local edit', async () => {
     H.isOwner = true;
     const hk = await openAndEdit();
     expect(takeHolds()).toEqual([expect.objectContaining({ sourceId: 'p1', name: 'Lantern Renamed', shared: false })]);
