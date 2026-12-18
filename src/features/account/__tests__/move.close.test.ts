@@ -346,6 +346,24 @@ describe('the settle\'s record pass (§7.5)', () => {
     expect(['p1', 'p2', 'p3'].map((k) => readUploadRecord(localStorage, 'ada', k)), 'N6: every record stays').toEqual(records);
   });
 
+  it.each(['a project', 'a hold'])('M5g: `pending` + exists with %s gone: the order only, the colour and archive kept, the record goes', async (what) => {
+    const p5 = project('p5', 'Gone');
+    seedBrowser([project('p1', 'Other')]);
+    const key = what === 'a project' ? 'p5' : 'hold:h-gone';
+    writeUploadRecord(localStorage, 'ada', key, { accountId: 'acc-5', at: 'x', fp: projectFingerprint(p5), state: 'pending', name: 'Gone' });
+    inAccount('acc-5');
+    fire().set('myscrumbudget_settings/ada', {
+      laborRates: [], teamPool: [], projectPrefsSeed: 1,
+      projectPrefs: { 'acc-5': { color: 'teal', archived: true } }, projectOrder: ['acc-5'],
+    });
+    await settleRecordPass(deps());
+    const s = fire().get('myscrumbudget_settings/ada') as { projectPrefs: Record<string, unknown>; projectOrder: string[] };
+    expect(s.projectPrefs['acc-5'], 'the colour and archive step 5 wrote are kept').toEqual({ color: 'teal', archived: true });
+    expect(s.projectOrder, 'the id is in the order once').toEqual(['acc-5']);
+    expect(readUploadRecord(localStorage, 'ada', key), 'the record goes').toBeNull();
+    expect(browserIds()).toEqual(['p1']);
+  });
+
   it('another account\'s records are not touched', async () => {
     const p1 = project('p1', 'Plan');
     seedBrowser([p1]);

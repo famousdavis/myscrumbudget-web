@@ -450,9 +450,11 @@ async function completePending(s: Storage, deps: CloseDeps, r: Recorded): Promis
   const found = readItem(s, deps.uid, r.key.startsWith('hold:')
     ? { kind: 'hold', heldId: r.key.slice('hold:'.length), name: r.record.name }
     : { kind: 'browser', browserId: r.key, name: r.record.name });
-  const p = (found?.project ?? {}) as Partial<Project>;
+  // M5g: with the copy gone, step 5 runs for the order only; a patch from nothing would delete the colour and archive
+  // step 5 may already have written (`null` → `deleteField()`). The record then goes: there is nothing to remove.
+  const p = found ? (found.project as Partial<Project>) : null;
   try {
-    await raceSession(deps.uid, deps.repository.writeMovedPrefs(r.record.accountId, { color: p.color, archived: p.archived }), CLOSE_WAIT_MS);
+    await raceSession(deps.uid, deps.repository.writeMovedPrefs(r.record.accountId, p ? { color: p.color, archived: p.archived } : null), CLOSE_WAIT_MS);
   } catch (err) {
     if (err instanceof SessionEndedError) throw err;
     return false;

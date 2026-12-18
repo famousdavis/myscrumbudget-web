@@ -1173,9 +1173,10 @@ export function createFirestoreRepository(uid: string): Repository {
       await setDoc(doc(fdb, PROJECTS_COL, accountId), stripUndefined(docData));
     },
 
-    async writeMovedPrefs(accountId: string, prefs: { color?: Project['color']; archived?: boolean }) {
+    async writeMovedPrefs(accountId: string, prefs: { color?: Project['color']; archived?: boolean } | null) {
       await runPrefsTransaction({
-        patches: [{ id: accountId, color: prefs.color ?? null, archived: prefs.archived === true ? true : null }],
+        // `null`: the order only. A patch carries null for an absent colour or archive, which deletes the field.
+        patches: prefs ? [{ id: accountId, color: prefs.color ?? null, archived: prefs.archived === true ? true : null }] : [],
         appendIfAbsent: [accountId],
         excludeFromSeed: [accountId],
       });

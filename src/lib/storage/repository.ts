@@ -197,7 +197,12 @@ export interface Repository {
    */
   createMovedProject(accountId: string, project: Project, pool: PoolMember[], provenance: MoveProvenance): Promise<void>;
   /** §7.4 step 5: the moved project's prefs entry; it joins the order at the end only if absent from it. */
-  writeMovedPrefs(accountId: string, prefs: { color?: Project['color']; archived?: boolean }): Promise<void>;
+  /**
+   * §7.4 step 5: the moved project's prefs entry and its place in the order (appended only if absent). `null` is the
+   * order-only form (M5g): when the browser copy is gone, its colour and archive cannot be read, and a patch from nothing
+   * would delete what step 5 already wrote.
+   */
+  writeMovedPrefs(accountId: string, prefs: { color?: Project['color']; archived?: boolean } | null): Promise<void>;
 
   // v0.50.0 (W4, SPEC §10): `clear()` is deleted. Nothing in the app may remove this browser's or the account's
   // stores wholesale; an ending removes only the session's keys (I4).
