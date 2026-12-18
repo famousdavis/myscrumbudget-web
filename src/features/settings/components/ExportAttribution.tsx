@@ -10,6 +10,7 @@ import { readAccountAttribution, writeAccountAttribution } from '@/lib/firebase/
 import { useSession } from '@/features/account/lib/sessionRuntime';
 import { describeWriteError } from '@/lib/storage/localStorage';
 import { useToast } from '@/components/Toast';
+import { trackSave } from '@/lib/storage/pendingSaveRegistry';
 import type { Attribution } from '@/features/account/lib/boot';
 
 /**
@@ -51,7 +52,10 @@ function AccountAttribution({ uid }: { uid: string }) {
   const commit = () => {
     if (!value || (saved.current && saved.current.name === value.name && saved.current.id === value.id)) return;
     const next = value;
-    writeAccountAttribution(uid, next).then(
+    // Tracked like every other account write (J1): an ending's bounded flush waits for it, and if it has not landed by
+    // the bound it is named with the lost line (settings are unholdable, §9). Untracked, an offline sign-out dropped it
+    // when the Firestore instance ended, and nothing said so.
+    trackSave(writeAccountAttribution(uid, next)).then(
       () => { saved.current = next; },
       (err) => {
         const text = describeWriteError(err, 'Failed to save settings. Please check your connection.');
