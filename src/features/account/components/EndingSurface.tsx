@@ -40,7 +40,10 @@ export function EndingOverlay() {
   const { question, announcement } = useEndingUi();
   return (
     <>
-      <div className="sf-sr" aria-live="polite" data-msb="ending-announcement">{announcement}</div>
+      {/* J5: `top: 0` here, never in the vendored stylesheet. `.sf-sr` is `position: absolute` with no `top`, and this
+          region sits after `.sf-app`, so its static place is 1 px below the footer: it made every page 1 px taller than
+          the footer, which frame-check measured as `footer.position` -1 on every screen (FRAME §3). */}
+      <div className="sf-sr" style={{ top: 0 }} aria-live="polite" data-msb="ending-announcement">{announcement}</div>
       {question && (
         <BaseDialog
           title={UNSENT_PROMPT}
