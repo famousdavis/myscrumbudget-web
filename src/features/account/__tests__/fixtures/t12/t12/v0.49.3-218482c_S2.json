@@ -1,0 +1,51 @@
+{
+  "release": "v0.49.3-218482c",
+  "scenario": "S2",
+  "notes": [
+    "signed in as uid \"ada\", mode local (never chose Cloud); same edits as S1 made while signed in; account side recorded (users/ada written by recordTosAcceptance, profiles by AuthProvider)"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:changeLog": "[{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"d5cf90d4-ded0-4207-9fff-ac7edd06642b\",\"t\":1797548574},{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"9bf797bb-bded-48d7-8b79-d4a695b7d0ab\",\"t\":1797548574},{\"op\":\"add\",\"entity\":\"project\",\"id\":\"929751cc-69ff-4741-b970-69931bf01914\",\"t\":1797548574}]",
+    "msb:exportAttribution": "{\"name\":\"Wren Example S2\",\"id\":\"WE-0001\"}",
+    "msb:originRef": "11111111-2222-4333-8444-555555555555",
+    "msb:projects": "[{\"name\":\"Lantern S2\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-03-31\",\"id\":\"929751cc-69ff-4741-b970-69931bf01914\",\"reforecasts\":[{\"id\":\"f0e66fb3-c7b1-4ceb-b46d-e718a5ca86ed\",\"name\":\"Baseline\",\"createdAt\":\"2026-12-17T23:02:54.953Z\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-03-31\",\"reforecastDate\":\"2026-12-17\",\"assignments\":[{\"id\":\"550da8a1-5127-478f-bd4d-7bf761d21fb9\",\"poolMemberId\":\"d5cf90d4-ded0-4207-9fff-ac7edd06642b\"}],\"allocations\":[{\"memberId\":\"550da8a1-5127-478f-bd4d-7bf761d21fb9\",\"month\":\"2027-01\",\"allocation\":0.5}],\"productivityWindows\":[],\"actualCost\":0,\"baselineBudget\":50000}],\"activeReforecastId\":\"f0e66fb3-c7b1-4ceb-b46d-e718a5ca86ed\"}]",
+    "msb:ratesReviewed": "1",
+    "msb:settings": "{\"discountRateAnnual\":0.03,\"laborRates\":[{\"role\":\"Orbit Planner\",\"hourlyRate\":110},{\"role\":\"Quill Analyst\",\"hourlyRate\":95}],\"holidays\":[],\"trafficLightThresholds\":{\"amberPercent\":5,\"redPercent\":15,\"violetPercent\":20}}",
+    "msb:suppressLocalStorageWarning": "true",
+    "msb:teamPool": "[{\"id\":\"d5cf90d4-ded0-4207-9fff-ac7edd06642b\",\"name\":\"Wren Example\",\"role\":\"Orbit Planner\"},{\"id\":\"9bf797bb-bded-48d7-8b79-d4a695b7d0ab\",\"name\":\"Ash Sample\",\"role\":\"Quill Analyst\"}]",
+    "msb:theme": "dark",
+    "spert_firstRun_seen": "true",
+    "spert_tos_accepted_version": "10-26-2026"
+  },
+  "sessionStorage": {},
+  "account": {
+    "myscrumbudget_projects": {},
+    "myscrumbudget_settings": {},
+    "users": {
+      "ada": {
+        "acceptedAt": "2026-12-17T00:00:00.000Z",
+        "tosVersion": "10-26-2026",
+        "privacyPolicyVersion": "10-26-2026",
+        "appId": "myscrumbudget",
+        "authProvider": "google.com"
+      }
+    },
+    "spertsuite_profiles": {
+      "ada": {
+        "displayName": "ada",
+        "email": "ada@example.com",
+        "photoURL": null,
+        "updatedAt": "2026-12-17T00:00:00.000Z"
+      }
+    },
+    "myscrumbudget_profiles": {
+      "ada": {
+        "displayName": "ada",
+        "email": "ada@example.com",
+        "lastLogin": "2026-12-17T23:02:54.556Z",
+        "createdAt": "2026-12-17T23:02:54.556Z"
+      }
+    }
+  }
+}

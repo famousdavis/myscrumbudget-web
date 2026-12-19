@@ -1,0 +1,122 @@
+{
+  "release": "v0.42.0-a8ba417",
+  "scenario": "S5",
+  "notes": [
+    "after Sign out (performSignOutCleanup) from cloud mode and the reload; what remains"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:storageMode": "local",
+    "msb:theme": "dark",
+    "spert_tos_accepted_version": "04-05-2026"
+  },
+  "sessionStorage": {},
+  "account": {
+    "myscrumbudget_projects": {
+      "ec5543a8-df7f-48a4-846c-d663c3a3a888": {
+        "name": "Browser Plan",
+        "startDate": "2027-01-01",
+        "endDate": "2027-01-31",
+        "reforecasts": [
+          {
+            "id": "rf",
+            "name": "Baseline",
+            "createdAt": "2026-12-01T00:00:00.000Z",
+            "reforecastDate": "2026-12-01",
+            "startDate": "2027-01-01",
+            "endDate": "2027-01-31",
+            "productivityWindows": [],
+            "actualCost": 0,
+            "baselineBudget": 1000,
+            "assignments": [
+              {
+                "id": "a-ann",
+                "poolMemberId": "ann"
+              }
+            ],
+            "allocations": [
+              {
+                "memberId": "a-ann",
+                "month": "2027-01",
+                "allocation": 1
+              }
+            ]
+          }
+        ],
+        "activeReforecastId": "rf",
+        "owner": "ada",
+        "members": {
+          "ada": "owner"
+        },
+        "_teamSnapshot": {
+          "ann": {
+            "name": "Ann",
+            "role": "Analyst"
+          }
+        },
+        "_costSnapshot": null,
+        "_originRef": "11111111-2222-4333-8444-555555555555",
+        "_changeLog": [],
+        "createdAt": "2026-12-17T23:05:26.936Z",
+        "updatedAt": "2026-12-17T23:05:26.936Z",
+        "schemaVersion": 2
+      }
+    },
+    "myscrumbudget_settings": {
+      "ada": {
+        "discountRateAnnual": 0.03,
+        "laborRates": [
+          {
+            "role": "Analyst",
+            "hourlyRate": 100
+          }
+        ],
+        "holidays": [],
+        "trafficLightThresholds": {
+          "amberPercent": 5,
+          "redPercent": 15,
+          "violetPercent": 20
+        },
+        "schemaVersion": 2,
+        "teamPool": [
+          {
+            "id": "ann",
+            "name": "Ann",
+            "role": "Analyst"
+          }
+        ],
+        "projectPrefs": {
+          "ec5543a8-df7f-48a4-846c-d663c3a3a888": {}
+        },
+        "projectOrder": [
+          "ec5543a8-df7f-48a4-846c-d663c3a3a888"
+        ],
+        "projectPrefsSeed": 1
+      }
+    },
+    "users": {
+      "ada": {
+        "acceptedAt": "2026-12-17T00:00:00.000Z",
+        "tosVersion": "04-05-2026",
+        "privacyPolicyVersion": "04-05-2026",
+        "appId": "myscrumbudget",
+        "authProvider": "google.com"
+      }
+    },
+    "spertsuite_profiles": {
+      "ada": {
+        "displayName": "ada",
+        "email": "ada@example.com",
+        "photoURL": null,
+        "updatedAt": "2026-12-17T00:00:00.000Z"
+      }
+    },
+    "myscrumbudget_profiles": {
+      "ada": {
+        "displayName": "ada",
+        "email": "ada@example.com",
+        "lastLogin": "2026-12-17T23:05:27.036Z"
+      }
+    }
+  }
+}

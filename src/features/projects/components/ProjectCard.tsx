@@ -20,6 +20,7 @@ import { ExportIcon } from '@/components/icons/ExportIcon';
 import { CloneIcon } from '@/components/icons/CloneIcon';
 import { ArchiveIcon } from '@/components/icons/ArchiveIcon';
 import { ForecastWindowMarker } from '@/features/projects/components/ForecastWindowNotice';
+import { KEPT_COPY_MARKER } from '@/lib/spert-account';
 
 interface ProjectCardProps {
   project: Project;
@@ -39,6 +40,11 @@ interface ProjectCardProps {
   onUnarchive?: (id: string) => void;
   onColorChange?: (id: string, color: ProjectColor | undefined) => void;
   isShared?: boolean;
+  /**
+   * A copy kept in this browser after a move (contract §7.4; the page passes it signed out only): the tile says so, in
+   * the module's words, because changes made here don't reach the account.
+   */
+  kept?: boolean;
   isDragging?: boolean;
   isDragOver?: boolean;
   onDragStart?: (e: React.DragEvent) => void;
@@ -111,6 +117,7 @@ export function ProjectCard({
   onUnarchive,
   onColorChange,
   isShared,
+  kept,
   isDragging,
   isDragOver,
   onDragStart,
@@ -464,6 +471,11 @@ export function ProjectCard({
               title="Date of the most recent reforecast"
             >
               as of {formatDateMedium(mostRecentRf.reforecastDate)}
+            </p>
+          )}
+          {kept && (
+            <p className={`mt-2 text-xs ${TILE_MUTED}`} data-msb="kept-copy">
+              {KEPT_COPY_MARKER}
             </p>
           )}
         </Link>

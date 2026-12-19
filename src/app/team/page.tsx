@@ -11,11 +11,14 @@ import { PoolMemberTable } from '@/features/team/components/PoolMemberTable';
 import { AddPoolMemberForm } from '@/features/team/components/AddPoolMemberForm';
 import { Skeleton } from '@/components/Skeleton';
 import { HeadingRow } from '@/components/HeadingRow';
+import { UnreachableBody } from '@/features/account/components/UnreachableBody';
 
 export default function TeamPoolPage() {
   const {
     pool,
     loading,
+    loadState,
+    retryLoad,
     addPoolMember,
     updatePoolMember,
     archivePoolMember,
@@ -38,6 +41,16 @@ export default function TeamPoolPage() {
           <Skeleton className="mt-6 h-10 w-full max-w-md" />
           <Skeleton className="mt-6 h-48 w-full" />
         </div>
+      </>
+    );
+  }
+
+  // v0.50.0 (§6.2, LIVE-01): the pool never loaded, so nothing that writes it is shown; the hook keeps retrying.
+  if (loadState === 'unreachable') {
+    return (
+      <>
+        <HeadingRow>Team Pool</HeadingRow>
+        <UnreachableBody onRetry={() => { void retryLoad(); }} />
       </>
     );
   }

@@ -16,7 +16,7 @@ import { describe, it, expect } from 'vitest';
  * If this fails because the canonical file changed: copy it again (`cp`), check `md5 -q` against the md5 the campaign
  * gives you, and update PINNED in the same commit. Never edit the vendored copy to make this pass.
  */
-const PINNED = '7f8e40a37b008027e06123fe13e1b2f8';
+const PINNED = '75b9b3d3d26eedb13c7040a56ba7e74d';
 const SRC = join(process.cwd(), 'src');
 const VENDORED = join(SRC, 'styles', 'spert-frame.css');
 const GLOBALS = join(SRC, 'app', 'globals.css');
@@ -39,7 +39,7 @@ describe('the vendored frame stylesheet', () => {
   });
 
   it('declares the version the pin was taken at', () => {
-    expect(readFileSync(VENDORED, 'utf8')).toMatch(/--sf-version: "4";/);
+    expect(readFileSync(VENDORED, 'utf8')).toMatch(/--sf-version: "5";/);
   });
 
   it('is imported exactly once, by globals.css, right after Tailwind, unlayered', () => {

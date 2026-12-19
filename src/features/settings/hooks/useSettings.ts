@@ -9,6 +9,7 @@ import type { Settings } from '@/types/domain';
 import { useRepository } from '@/components/RepositoryProvider';
 import { useDebouncedSave } from '@/hooks/useDebouncedSave';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
+import { useUnreachableRetry, isFirstLoadUnreachable, type LoadState } from '@/features/account/hooks/useUnreachableRetry';
 import { addToastGlobal } from '@/components/Toast';
 import { describeStorageError, describeWriteError } from '@/lib/storage/localStorage';
 import { sameSettingsContent } from '@/lib/storage/sameContent';
@@ -17,6 +18,8 @@ export function useSettings() {
   const { repository } = useRepository();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [loading, setLoading] = useState(true);
+  // v0.50.0 (§6.2): a first load that failed is unreachable; the page shows the body and the hook keeps trying.
+  const [loadState, setLoadState] = useState<LoadState>('loading');
 
   // ── v0.49.2: a reload from the account never overwrites an unsent edit ──
   // Settings live in the settings document, and the settings listener
@@ -67,7 +70,11 @@ export function useSettings() {
       inFlightCopiesRef.current.delete(entry);
     }
   }, [repository]);
-  const { save: persistSettings, flush, isPending } = useDebouncedSave<Settings>(persistSettingsFn);
+  // v0.50.0 (the SPEC's §5.3): a retry sends the current value (C6). A retry after the page is left writes nothing and
+  // is recorded lost (E1: no guarded write here), so it never lands over another device's newer change.
+  const { save: persistSettings, flush, isPending, supersedeFailed } = useDebouncedSave<Settings>(persistSettingsFn, undefined, {
+    current: () => settingsRef.current,
+  });
 
   const hasUnsentEdit = useCallback(
     () => isPending() || inFlightRef.current > 0,
@@ -81,6 +88,32 @@ export function useSettings() {
       if (sameSettingsContent(s, copy)) return true;
     }
     return false;
+  }, []);
+
+  /** A read failed: a first load is unreachable (§6.2); a later one keeps what loaded and toasts (I2: never a refusal). */
+  const readFailed = useCallback((err: unknown) => {
+    const code = (err as { code?: string })?.code;
+    if (isFirstLoadUnreachable(err, settingsRef.current)) {
+      setLoadState('unreachable'); // §6.2: the body says so and the hook keeps trying; no toast
+      return;
+    }
+    if (code !== 'permission-denied') {
+      // v0.31.0 (I2): permission-denied is silent across the cloud-sync
+      // chain. The listener emitted a bus event that brought us here;
+      // useSettings and useTeamPool both react to the same event, so
+      // toasting in either would produce a confusing duplicate. Silent
+      // eviction is intentional — users who lost access (sign-out
+      // cascade, admin revocation) typically already know.
+      //
+      // ⚠️ CHECKED 2026-09-14 (v0.41.0) AND UNAFFECTED: the guard above
+      // returns before any describe* helper, so giving the WRITE path a
+      // permission-aware message (`describeWriteError`, in `persistSettingsFn`) cannot
+      // un-silence this. See the reason for the asymmetry at that helper.
+      addToastGlobal(
+        describeStorageError(err, 'Failed to load settings. Please check your connection.'),
+        'error',
+      );
+    }
   }, []);
 
   const reload = useCallback(async () => {
@@ -98,34 +131,19 @@ export function useSettings() {
       }
       // v0.49.2 rule 4: nobody else changed them; keep the person's copy.
       if (hasUnsentEdit() && isOwnCopy(s)) return;
+      if (hasUnsentEdit()) supersedeFailed(); // C6
       baseRef.current = s; // rules 3 and 5
       appliedSeqRef.current = seq;
       settingsRef.current = s;
       setSettings(s);
+      setLoadState('loaded');
     } catch (err) {
       if (!mountedRef.current) return; // v0.49.2 rule 1
-      const code = (err as { code?: string })?.code;
-      if (code !== 'permission-denied') {
-        // v0.31.0 (I2): permission-denied is silent across the cloud-sync
-        // chain. The listener emitted a bus event that brought us here;
-        // useSettings and useTeamPool both react to the same event, so
-        // toasting in either would produce a confusing duplicate. Silent
-        // eviction is intentional — users who lost access (sign-out
-        // cascade, admin revocation) typically already know.
-        //
-        // ⚠️ CHECKED 2026-09-14 (v0.41.0) AND UNAFFECTED: the guard above
-        // returns before any describe* helper, so giving the WRITE path a
-        // permission-aware message (`describeWriteError`, in `persistSettingsFn`) cannot
-        // un-silence this. See the reason for the asymmetry at that helper.
-        addToastGlobal(
-          describeStorageError(err, 'Failed to load settings. Please check your connection.'),
-          'error',
-        );
-      }
+      readFailed(err);
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, [repository, hasUnsentEdit, isOwnCopy]);
+  }, [repository, hasUnsentEdit, isOwnCopy, supersedeFailed, readFailed]);
 
   useEffect(() => {
     reloadRef.current = reload;
@@ -163,5 +181,7 @@ export function useSettings() {
     [persistSettings]
   );
 
-  return { settings, loading, updateSettings, flush };
+  useUnreachableRetry(loadState === 'unreachable', reload);
+
+  return { settings, loading, loadState, retryLoad: reload, updateSettings, flush };
 }

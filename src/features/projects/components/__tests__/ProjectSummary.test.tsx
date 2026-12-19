@@ -139,15 +139,26 @@ describe('Actual Cost and Baseline Budget tiles — an open field and the accoun
     return screen.getByRole('spinbutton') as HTMLInputElement;
   };
 
-  it('[REGRESSION] R7, typed: the account\'s new value replaces the draft, as at v0.49.1', () => {
+  // v0.50.0 (the SPEC's §6.3, G1's rule; Choice 8), REWRITTEN IN PLACE: at v0.49.1 the account's new value replaced a
+  // typed draft (R7). Now a store sync never replaces a draft that differs from the value the field last took, and
+  // Enter commits the draft. Falsifier: v0.49.1's sync (the draft replaced).
+  it('[G1] a focused Actual Cost draft while the account\'s value changes: the draft stays and Enter commits it', () => {
     const calls: number[] = [];
     const view = render(renderEditable(30_000, (n) => calls.push(n)));
     fireEvent.change(open(), { target: { value: '41000' } });
     view.rerender(renderEditable(35_000, (n) => calls.push(n)));
-    expect((screen.getByRole('spinbutton') as HTMLInputElement).value, 'the draft shows the collaborator\'s figure').toBe('35000');
-    fireEvent.blur(screen.getByRole('spinbutton'));
-    expect(calls, 'the collaborator\'s figure is not overwritten').not.toContain(41_000);
-    expect(screen.getByText('$35,000')).toBeInTheDocument();
+    expect((screen.getByRole('spinbutton') as HTMLInputElement).value, 'the draft is kept').toBe('41000');
+    fireEvent.keyDown(screen.getByRole('spinbutton'), { key: 'Enter' });
+    expect(calls).toEqual([41_000]);
+  });
+
+  it('[G1] a draft typed back to the account\'s new value writes nothing', () => {
+    const calls: number[] = [];
+    const view = render(renderEditable(30_000, (n) => calls.push(n)));
+    fireEvent.change(open(), { target: { value: '35000' } });
+    view.rerender(renderEditable(35_000, (n) => calls.push(n)));
+    fireEvent.keyDown(screen.getByRole('spinbutton'), { key: 'Enter' });
+    expect(calls).toEqual([]);
   });
 
   it('[FALSIFY-AFTER] R7, untouched: closing a field nobody typed in writes nothing (F2)', () => {

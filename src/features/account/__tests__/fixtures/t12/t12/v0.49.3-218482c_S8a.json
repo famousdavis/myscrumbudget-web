@@ -1,0 +1,15 @@
+{
+  "release": "v0.49.3-218482c",
+  "scenario": "S8a",
+  "notes": [
+    "spert_tos_accepted_version = TOS_VERSION (10-26-2026)"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:originRef": "11111111-2222-4333-8444-555555555555",
+    "msb:theme": "system",
+    "spert_firstRun_seen": "true",
+    "spert_tos_accepted_version": "10-26-2026"
+  },
+  "sessionStorage": {}
+}

@@ -1,0 +1,22 @@
+{
+  "release": "v0.30.0-f2fc3ba",
+  "scenario": "S1",
+  "notes": [
+    "signed out, local, Firebase not configured; edits via the release's own hooks; msb-workspace-id pre-seeded fixed UUID"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:changeLog": "[{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"50af55da-ad4e-4f3b-81e6-cf6e3903fc87\",\"t\":1797548816},{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"c10483bf-5a31-4a9a-8319-bcc4e3c0b062\",\"t\":1797548817},{\"op\":\"add\",\"entity\":\"project\",\"id\":\"aa8addd4-1992-4e6e-9235-181468a9b0ff\",\"t\":1797548817}]",
+    "msb:exportAttribution": "{\"name\":\"Wren Example S1\",\"id\":\"WE-0001\"}",
+    "msb:originRef": "11111111-2222-4333-8444-555555555555",
+    "msb:projects": "[{\"name\":\"Lantern S1\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-03-31\",\"id\":\"aa8addd4-1992-4e6e-9235-181468a9b0ff\",\"reforecasts\":[{\"id\":\"8c34466e-0222-4556-be35-b21146e4842a\",\"name\":\"Baseline\",\"createdAt\":\"2026-12-17T23:06:57.646Z\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-03-31\",\"reforecastDate\":\"2026-12-17\",\"assignments\":[{\"id\":\"7f56df10-0ff3-4429-a5c6-320a442d5241\",\"poolMemberId\":\"50af55da-ad4e-4f3b-81e6-cf6e3903fc87\"}],\"allocations\":[{\"memberId\":\"7f56df10-0ff3-4429-a5c6-320a442d5241\",\"month\":\"2027-01\",\"allocation\":0.5}],\"productivityWindows\":[],\"actualCost\":0,\"baselineBudget\":50000}],\"activeReforecastId\":\"8c34466e-0222-4556-be35-b21146e4842a\"}]",
+    "msb:ratesReviewed": "1",
+    "msb:settings": "{\"discountRateAnnual\":0.03,\"laborRates\":[{\"role\":\"Orbit Planner\",\"hourlyRate\":110},{\"role\":\"Quill Analyst\",\"hourlyRate\":95}],\"holidays\":[],\"trafficLightThresholds\":{\"amberPercent\":5,\"redPercent\":15,\"violetPercent\":20}}",
+    "msb:suppressLocalStorageWarning": "true",
+    "msb:teamPool": "[{\"id\":\"50af55da-ad4e-4f3b-81e6-cf6e3903fc87\",\"name\":\"Wren Example\",\"role\":\"Orbit Planner\"},{\"id\":\"c10483bf-5a31-4a9a-8319-bcc4e3c0b062\",\"name\":\"Ash Sample\",\"role\":\"Quill Analyst\"}]",
+    "msb:theme": "dark",
+    "spert_firstRun_seen": "true",
+    "spert_tos_accepted_version": "04-05-2026"
+  },
+  "sessionStorage": {}
+}

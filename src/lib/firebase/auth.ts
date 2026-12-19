@@ -46,15 +46,14 @@ export async function signInWithMicrosoft(): Promise<void> {
 export async function signInWithGoogle(): Promise<void> {
   if (!auth) return;
   const provider = new GoogleAuthProvider();
+  // ACCOUNT-CONTRACT §6.2: both providers, so a browser still signed in to someone else's account shows the chooser.
+  provider.setCustomParameters({ prompt: 'select_account' });
   await signInWithPopup(auth, provider);
 }
 
-// v0.28.2 (L7): the bare `signOut()` wrapper that previously lived here was
-// removed. It was unused but exported, making it a footgun — a future
-// contributor importing `signOut from '@/lib/firebase/auth'` (autocomplete-
-// driven) would have called `firebaseSignOut(auth)` directly and bypassed
-// the canonical performSignOutCleanup sequence (save the last edit, clear the
-// per-user keys, reset storage mode, then revoke credentials, then reload).
-// Always sign out via:
-//   import { performSignOutCleanup } from '@/lib/auth/signOutCleanup';
-// or via useAuth().signOut from AuthProvider, which routes there.
+// v0.28.2 (L7): there is no bare `signOut()` wrapper here, on purpose: a direct
+// `firebaseSignOut(auth)` would skip the ending's steps (blur, snapshot and holds,
+// the switch gate, the session's keys, router.replace('/')).
+// v0.50.0 (W4): always sign out via useAuth().signOut, which is the ending by
+// choice (`endingSteps.ts` › `signOutByChoice`, SPEC §8.1). `signOutCleanup.ts`
+// and its page reload are gone (T9).

@@ -149,12 +149,13 @@ describe('the About page (contract §3 About page, §7 About)', () => {
     expect(more.querySelector('.sf-sr')!.textContent).toBe(' (opens in a new tab)');
   });
 
-  it('Your data and storage: the two shared paragraphs word for word, and none of the app\'s own', async () => {
-    const { section, paras } = await renderAbout();
+  it('Your data and storage: the account contract\'s two paragraphs (§11.3), word for word, and none of the app\'s own', async () => {
+    const { section, paras, about } = await renderAbout();
     expect(paras(section('Your data and storage'))).toEqual([
-      `Unless you sign in and choose cloud storage, ${TITLE} keeps your projects in this browser, on this device, and sends them to no server. Clearing this site's data deletes them, so export a backup from time to time.`,
-      'If you sign in, with Google or with a Microsoft work or school account, and choose cloud storage, your projects are saved to your account in Google Firebase, over encrypted (HTTPS) connections. You can then open them on any device and share them with other people.',
+      `Until you sign in, ${TITLE} keeps your projects in this browser, on this device, and sends them to no server. Clearing this site's data deletes them, so export a backup from time to time.`,
+      `When you sign in, with Google or with a Microsoft work or school account, ${TITLE} shows and saves the projects in your account in Google Firebase, over encrypted (HTTPS) connections, and you can open them on any device and share them with other people. The projects already in this browser stay here until you move them into your account, and signing out shows them. Your account's projects need a connection. Export a backup before you lose access to a work or school account.`,
     ]);
+    expect(about, 'the adoption marker').toHaveAttribute('data-sf-account', '1');
   });
 
   it('Version and license: the five shared paragraphs word for word, with this version and the footer\'s year', async () => {

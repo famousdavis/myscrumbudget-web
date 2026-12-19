@@ -2,9 +2,11 @@
 // Licensed under the GNU General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
-import type { Repository } from './repository';
+import { MoveNotAvailableError, type LocalRepository } from './repository';
+import { noteTouched } from '@/features/account/lib/offer';
 import type { Settings, Project, AppState, ProjectPrefPatch } from '@/types/domain';
 import { STORAGE_KEYS } from '@/types/storage';
+import { sameProjectContent } from './sameContent';
 import { runMigrations, DATA_VERSION } from './migrations';
 import { isValidSettings, isValidProjectEntry, isValidPoolMemberEntry } from '@/lib/utils/validation';
 import {
@@ -157,6 +159,8 @@ export function describeStorageError(err: unknown, fallback: string): string {
  * any helper is reached.
  */
 export function describeWriteError(err: unknown, fallback: string): string {
+  // v0.50.0: a save refused by the sentinel repository is silent (the SPEC's §8 step 2, B2): no toast.
+  if ((err as { code?: string })?.code === 'spert/write-target-closed') return '';
   if ((err as { code?: string })?.code === 'permission-denied') {
     return 'You do not have permission to make this change. ' +
       'If this is a shared project, ask its owner for edit access.';
@@ -412,8 +416,8 @@ function applyPatchToProject(project: Project, patch: ProjectPrefPatch): boolean
   return changed;
 }
 
-export function createLocalStorageRepository(): Repository {
-  const repo: Repository = {
+export function createLocalStorageRepository(): LocalRepository {
+  const repo: LocalRepository = {
     /**
      * ⚠️ Settings is an OBJECT, so unlike the two array keys there is no
      * readable subset to salvage — every failure here is total, and this throws.
@@ -510,7 +514,16 @@ export function createLocalStorageRepository(): Repository {
       return projects.find((p) => p.id === id) ?? null;
     },
 
+    async saveProjectIfUnchanged(project, base) {
+      const { entries } = readEntries(STORAGE_KEYS.projects, isValidProjectEntry);
+      const stored = entries.find((p) => p.id === project.id) ?? null;
+      if (stored === null || !sameProjectContent(stored, base)) return 'changed';
+      await repo.saveProject(project);
+      return 'written';
+    },
+
     async saveProject(project) {
+      noteTouched(project.id); // §7.2: created or edited on this page while signed out
       const { entries, residue } = readEntries(STORAGE_KEYS.projects, isValidProjectEntry);
       const index = entries.findIndex((p) => p.id === project.id);
       if (index >= 0) {
@@ -522,6 +535,7 @@ export function createLocalStorageRepository(): Repository {
     },
 
     async createProject(project) {
+      noteTouched(project.id); // §7.2: created or edited on this page while signed out
       // localStorage has no ownership concept — delegate to saveProject
       await repo.saveProject(project);
     },
@@ -660,7 +674,7 @@ export function createLocalStorageRepository(): Repository {
      * Every other write preserves unreadable residue; this one replaces each key
      * wholesale. Without that exemption a user whose storage is damaged could
      * never clear it — the residue would survive every write forever, including
-     * the import meant to repair it. `clear()` is exempt for the same reason.
+     * the import meant to repair it. (`clear()` was exempt too; v0.50.0 deleted it, SPEC §10.)
      */
     async importAll(state) {
       set(STORAGE_KEYS.version, state.version);
@@ -686,13 +700,12 @@ export function createLocalStorageRepository(): Repository {
       setChangeLog(withImportEvent);
     },
 
-    // ⚠️ No caller since v0.49.3. "Clear Local Data" used it until then, and it
-    // deleted what the upload had not sent; see `clearUploaded`.
-    async clear() {
-      Object.values(STORAGE_KEYS).forEach((key) => {
-        localStorage.removeItem(key);
-      });
-    },
+    // The move (v0.50.0): this browser's repository has no account to move into (§7.4).
+    async existsOnServer() { throw new MoveNotAvailableError(); },
+    async readMoveRows() { throw new MoveNotAvailableError(); },
+    async mergeIntoAccount() { throw new MoveNotAvailableError(); },
+    async createMovedProject() { throw new MoveNotAvailableError(); },
+    async writeMovedPrefs() { throw new MoveNotAvailableError(); },
 
     async getVersion() {
       return get<string>(STORAGE_KEYS.version, DATA_VERSION);

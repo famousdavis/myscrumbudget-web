@@ -14,6 +14,34 @@ import type { Settings, PoolMember, Project, AppState, ProjectPrefPatch } from '
  * `ownerUid`, never on `role` (A-01): `role` is carried so that rule is visible
  * and testable, not to be used as the gate.
  */
+/** A row the recogniser reads (the SPEC's §7.6; `recognise.ts`'s `AccountRow`). */
+export interface MoveRow {
+  id: string;
+  /** `projectFingerprint` of the content as this reader sees it (their colour and archive applied). */
+  fp: string;
+  originRef: string | null;
+  /** True when the SDK's answer carried this page's own unsent write (B15: never evidence). */
+  hasPendingWrites: boolean;
+  isMember: boolean;
+}
+
+/** This browser's provenance, carried by a moved project's document (A.3). */
+export interface MoveProvenance {
+  originRef: string;
+  changeLog: AppState['_changeLog'];
+}
+
+/** What the settings merge returns: the account's pool after it, and who it put in (for the second pass). */
+export interface MoveMerge {
+  pool: PoolMember[];
+  putIn: string[];
+}
+
+/** The repository of this browser: there is no account to move into. */
+export class MoveNotAvailableError extends Error {
+  constructor() { super('the move needs an account'); this.name = 'MoveNotAvailableError'; }
+}
+
 export type ProjectOwnership = Record<string, { ownerUid: string | null; role: string | null }>;
 
 export interface Repository {
@@ -55,6 +83,12 @@ export interface Repository {
   getProjectsWithOwners(): Promise<{ projects: Project[]; ownership: ProjectOwnership }>;
   getProject(id: string): Promise<Project | null>;
   saveProject(project: Project): Promise<void>;
+  /**
+   * v0.50.0 (E1): saves `project` only if the stored document's written fields still equal `base`'s, checked and
+   * written in one transaction. `changed` (the document differs, or is gone): nothing was written. Used only by a retry
+   * from a page the person has left, so a retry never writes over another person's newer change.
+   */
+  saveProjectIfUnchanged(project: Project, base: Project | null): Promise<'written' | 'changed'>;
   createProject(project: Project): Promise<void>;
   deleteProject(id: string): Promise<void>;
   /**
@@ -139,9 +173,44 @@ export interface Repository {
   ensureProjectPrefsSeeded(): Promise<void>;
 
   exportAll(): Promise<AppState>;
-  importAll(state: AppState): Promise<void>;
+  // v0.50.0 item 3 (G2): `importAll` is no longer a Repository method. The account's was deleted (its merge is
+  // `mergeIntoAccount`); this browser's keeps its own, as the migration's recovery path (`LocalRepository`).
 
-  clear(): Promise<void>;
+  // ── The move (v0.50.0, item 3; the SPEC's §7.4–§7.6). The ACCOUNT repository answers; this browser's refuses
+  // (`MoveNotAvailableError`): signed out there is nothing to move into.
+  /**
+   * §7.4 step 2: is the document with this id in the account, read from the SERVER. `permission-denied` is `absent`:
+   * the rules refuse a `get` of a missing document exactly as of another account's, and only an id this account minted
+   * is ever asked about (contract §7.1). Any other answer is `unknown` (the record stays `pending`).
+   */
+  existsOnServer(id: string): Promise<'exists' | 'absent' | 'unknown'>;
+  /** §7.6: every project this reader can see, as the recogniser's rows (server read; prefs applied to the content). */
+  readMoveRows(): Promise<MoveRow[]>;
+  /**
+   * §7.4 steps 3 and 6: the settings merge (`uploadMerge.ts`, R3), in one transaction on the RAW document. It adds the
+   * people the moved projects use and a rate for each role with none; the account's settings are never replaced.
+   */
+  mergeIntoAccount(state: AppState, putInBefore?: string[]): Promise<MoveMerge>;
+  /**
+   * §7.4 step 4: create the moved project under `accountId` (a new id, D9): owner, `members`, `_teamSnapshot` from the
+   * merged pool, `_costSnapshot: null`, the dates, `schemaVersion: 2`, and this browser's provenance (A.3).
+   */
+  createMovedProject(accountId: string, project: Project, pool: PoolMember[], provenance: MoveProvenance): Promise<void>;
+  /** §7.4 step 5: the moved project's prefs entry; it joins the order at the end only if absent from it. */
+  /**
+   * §7.4 step 5: the moved project's prefs entry and its place in the order (appended only if absent). `null` is the
+   * order-only form (M5g): when the browser copy is gone, its colour and archive cannot be read, and a patch from nothing
+   * would delete what step 5 already wrote.
+   */
+  writeMovedPrefs(accountId: string, prefs: { color?: Project['color']; archived?: boolean } | null): Promise<void>;
+
+  // v0.50.0 (W4, SPEC §10): `clear()` is deleted. Nothing in the app may remove this browser's or the account's
+  // stores wholesale; an ending removes only the session's keys (I4).
   getVersion(): Promise<string>;
   migrateIfNeeded(): Promise<void>;
+}
+
+/** This browser's repository: also `importAll`, the way out of damaged storage (SPEC §10) and the migration's write. */
+export interface LocalRepository extends Repository {
+  importAll(state: AppState): Promise<void>;
 }

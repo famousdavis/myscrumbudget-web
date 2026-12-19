@@ -4,133 +4,101 @@
 
 'use client';
 
+// v0.50.0: the boot phase runs at this module's evaluation, before any store is read (SPEC §4.1).
+import '@/features/account/lib/bootEntry';
+
 import {
-  createContext, Fragment, useCallback, useContext, useMemo, useState, type ReactNode,
+  createContext, Fragment, useContext, useMemo, type ReactNode,
 } from 'react';
-import { useAuth } from '@/components/AuthProvider';
 import { createFirestoreRepository } from '@/lib/storage/firestoreRepo';
 import { createLocalStorageRepository } from '@/lib/storage/localStorage';
-import { getStorageMode, setStorageMode, type StorageMode } from '@/lib/storage/storageMode';
+import { createSentinelRepository } from '@/lib/storage/sentinelRepo';
 import type { Repository } from '@/lib/storage/repository';
+import { getSessionStore, sessionStorageKey, useGate, useSession } from '@/features/account/lib/sessionRuntime';
+import { CONTINUE_WITHOUT_SIGNING_IN, RESTORE_TIMEOUT_TEXT, TRY_AGAIN } from '@/lib/spert-account';
 
 /**
- * The active repository, DERIVED from (storage mode, authenticated user).
+ * The active repository, DERIVED from the SESSION (v0.50.0, SPEC §1: there is no storage mode).
  *
- * ⚠️ WHY THIS EXISTS — the defect it replaces (v0.37.0).
- * Until v0.36.16 the active repository was a module-global inside
- * `src/lib/storage/repo.ts`, initialised to localStorage on every module load
- * and mutated imperatively by four call sites. None of those sites ran on the
- * boot path, and two of them called `window.location.reload()` immediately
- * after mutating the global — destroying the value they had just set. The
- * result: after ANY page load, cloud mode read and wrote localStorage while
- * the UI displayed the cloud badge. Nothing failed; the data simply went to
- * the wrong store, silently.
+ * - Signed in and settled → `createFirestoreRepository(uid)`: the account.
+ * - Signed out → the localStorage repository: this browser.
+ * - **While the switch gate is closed → the sentinel**, which refuses every write (§4.6 step 2, §8 step 2), so nothing a
+ *   page held over the change can reach the other store (C11's §5.1 rows).
  *
- * The property that makes this shape safe is not that it is "more React". It
- * is that "which repository is active?" became a QUESTION WITH AN ANSWER. The
- * regression test in `__tests__/RepositoryProvider.test.tsx` mounts this
- * provider in cloud mode with a user and asserts the yielded repository is the
- * Firestore implementation — an assertion that could not be written at all
- * against a module global mutated from event handlers. A fix whose correctness
- * cannot be asserted is not a fix.
+ * ⚠️ WHY A DERIVED VALUE (v0.37.0). Until v0.36.16 the active repository was a module global mutated by four call
+ * sites, two of which reloaded the page right after setting it: cloud mode read and wrote localStorage while the UI said
+ * cloud. "Which repository is active?" must be a question with an answer, asserted in
+ * `__tests__/RepositoryProvider.test.tsx`. v0.37.0 derived it from (stored mode, user); v0.50.0 derives it from the
+ * session alone, and `msb:storageMode` is read only by the boot (§4.1).
  *
- * ⚠️ DERIVATION IS TOTAL — there is no fallback. If `mode === 'cloud'` and a
- * user is present, this constructs the Firestore repository or it throws.
- * Falling back to localStorage on failure would reproduce the exact defect
- * above: a UI claiming cloud while writes land locally. Under vitest `db` is
- * null (no `.env.local` is loaded) and `createFirestoreRepository` throws on
- * entry, so any test exercising the cloud path must mock
- * `@/lib/firebase/config` — see the header of `firestoreRepo.test.ts`.
+ * ⚠️ DERIVATION IS TOTAL — there is no fallback. Signed in, this constructs the Firestore repository or it throws.
+ * Falling back to localStorage would put a page on this browser under a signed-in chip. Under vitest `db` is null, so a
+ * test of the signed-in path must mock `@/lib/firebase/config` (see `firestoreRepo.test.ts`).
  */
 interface RepositoryContextValue {
   /** The repository every data hook must read and write through. */
   repository: Repository;
-  /** The persisted storage mode. Provider state, not a localStorage read. */
-  mode: StorageMode;
-  /**
-   * True only when the derived repository is the Firestore implementation.
-   * `mode === 'cloud'` alone is NOT sufficient — cloud mode with no resolved
-   * user derives localStorage, which is the state this flag exists to keep
-   * visible rather than implied.
-   */
+  /** True when the session is signed in and settled: the page uses the account. */
   isCloud: boolean;
-  /** Persist a new storage mode and re-derive the repository from it. */
-  switchMode: (next: StorageMode) => void;
+  /** The settled person's uid when `isCloud`, else null (B4 reads this person's holds). */
+  uid: string | null;
 }
 
 const RepositoryContext = createContext<RepositoryContextValue | null>(null);
 
-/**
- * What the provider holds: the derived value, plus whether a consumer may see
- * it yet. Internal: only `RepositoryGate` reads it.
- */
+/** What the provider holds: the derived value, plus whether a consumer may see it yet. Only `RepositoryGate` reads it. */
 interface RepositoryState {
   value: RepositoryContextValue;
-  /** False only while a cloud session's auth is still resolving. */
+  /** False only while a restore with the hint is unsettled (§4.2). */
   ready: boolean;
 }
 const RepositoryStateContext = createContext<RepositoryState | null>(null);
 
+/** One sentinel per page: its identity is stable across the gate, so a hook keyed on the repository re-runs once. */
+let sentinel: Repository | null = null;
+function theSentinel(): Repository {
+  sentinel ??= createSentinelRepository();
+  return sentinel;
+}
+
 /**
- * ⚠️ THE PROVIDER NEVER BLANKS, AND THE CONTEXT COMES FROM `RepositoryGate`
- * (FRAME26, v0.45.0). Until v0.44.14 this provider itself returned `null`
- * while a cloud session's auth resolved, and it sat inside `MigrationGuard`,
- * around the page only. The SPERT® Suite frame puts the account chip and the
- * notices OUTSIDE `<main>`, so the providers now wrap the whole frame (the
- * layout), and a provider that returned `null` there would blank the brand,
- * the navigation and the footer for every cloud user until auth resolved.
+ * ⚠️ THE PROVIDER NEVER BLANKS, AND THE CONTEXT COMES FROM `RepositoryGate` (FRAME26, v0.45.0). The providers wrap the
+ * whole frame, because the chip and the notices are outside `<main>`; a provider returning `null` there would blank the
+ * brand, the navigation and the footer. The `null` lives in `RepositoryGate`, which wraps the page body, the invitation
+ * banner and the Cloud Storage modal, and which is ALSO what provides `RepositoryContext`, so `useRepository()` outside a
+ * gate throws. No consumer sees a repository before a restore settles, by construction.
  *
- * So the state and the derivation live here, at the root, and the `null` moved
- * to `RepositoryGate`, which wraps exactly what this provider used to: the page
- * body, the invitation banner and the Cloud Storage modal. The gate is ALSO
- * what provides `RepositoryContext`, so `useRepository()` outside a gate throws
- * exactly as it threw outside the provider before. The guarantee above — no
- * consumer ever sees a repository before a cloud session's auth resolves — is
- * still true BY CONSTRUCTION, not by where someone remembered to put a gate.
- *
- * ⚠️ `useState(() => getStorageMode())` reads localStorage, so the server
- * (always `'local'`) and a cloud user's browser disagree on the first render.
- * Nothing renders that value outside a gate, and every gate sits inside a
- * `MigrationGuard`, which renders nothing on the server and on the first
- * client render, so the disagreement never reaches the DOM.
- * `shell.hydration.test.tsx` holds this.
+ * The session's server snapshot is the constant `SERVER_SESSION_STATE` (`restoring`, nobody), and the gate's is open;
+ * React uses them for the server render AND the client's hydrating render, so the two agree, and the server never builds
+ * the store (it reads `window`; `serverRender.node.test.tsx`). Every gate sits inside a `MigrationGuard` besides
+ * (`shell.hydration.test.tsx`).
  */
 export function RepositoryProvider({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth();
-  const [mode, setMode] = useState<StorageMode>(() => getStorageMode());
+  const session = useSession();
+  const { closed } = useGate();
+  const uid = session.status === 'signedIn' ? session.user?.uid ?? null : null;
 
-  const uid = user?.uid ?? null;
-
-  const repository = useMemo<Repository>(
-    () => (mode === 'cloud' && uid
-      ? createFirestoreRepository(uid)
-      : createLocalStorageRepository()),
-    [mode, uid],
+  const target = useMemo<Repository>(
+    () => (uid ? createFirestoreRepository(uid) : createLocalStorageRepository()),
+    [uid],
   );
-
-  const switchMode = useCallback((next: StorageMode) => {
-    setStorageMode(next);
-    setMode(next);
-  }, []);
+  const repository = closed ? theSentinel() : target;
 
   const value = useMemo<RepositoryContextValue>(
-    () => ({ repository, mode, isCloud: mode === 'cloud' && uid !== null, switchMode }),
-    [repository, mode, uid, switchMode],
+    () => ({ repository, isCloud: uid !== null, uid }),
+    [repository, uid],
   );
 
-  const ready = !(loading && mode === 'cloud');
+  const ready = session.status !== 'restoring';
   const state = useMemo<RepositoryState>(() => ({ value, ready }), [value, ready]);
 
   return <RepositoryStateContext.Provider value={state}>{children}</RepositoryStateContext.Provider>;
 }
 
 /**
- * Renders its children only once a consumer may see the repository: never
- * while a cloud session's auth is still resolving (deriving localStorage then
- * and flipping a tick later would put the boot-state question back in play —
- * every data hook fetches on mount). Local mode is never gated: there is no
- * auth to wait for. Every gate shares the provider's one state, so a mode
- * switch made under one gate is seen under every other.
+ * Renders its children only once a consumer may see the repository: never while a restore with the hint is unsettled.
+ * Every gate shares the provider's one state. While the switch gate is closed it stays mounted and hands out the
+ * sentinel: the invitation banner lives through the gate (I1), and anything written under it then is refused.
  */
 export function RepositoryGate({ children }: { children: ReactNode }) {
   const state = useContext(RepositoryStateContext);
@@ -139,34 +107,79 @@ export function RepositoryGate({ children }: { children: ReactNode }) {
   return <RepositoryContext.Provider value={state.value}>{children}</RepositoryContext.Provider>;
 }
 
+/** The body while the switch gate is closed (§4.6 step 2). */
+function GateLoading() {
+  return (
+    <p className="text-sm text-zinc-500 dark:text-zinc-400" role="status" data-msb="gate-loading">
+      Loading…
+    </p>
+  );
+}
+
 /**
- * The page body's gate: a `RepositoryGate` whose children START AGAIN when the
- * storage behind them changes (v0.49.3).
+ * The body while a restore with the hint is unsettled (ACCOUNT-CONTRACT §9.1): the frame's loading state, as the gate's.
+ * Past the 8 s bound (the store's `restoreTimedOut`): "Couldn't check your sign-in." with "Try again" (the store arms the
+ * bound again) and "Continue without signing in" (a sign-out by choice that keeps the invite token, §9.1, [E5]). Every
+ * word is the module's.
+ */
+function RestoreBody({ timedOut }: { timedOut: boolean }) {
+  if (!timedOut) return <GateLoading />;
+  return (
+    <div className="space-y-3" data-msb="restore-timeout">
+      <p className="text-sm text-zinc-700 dark:text-zinc-300" role="alert">{RESTORE_TIMEOUT_TEXT}</p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => getSessionStore().tryAgain()}
+          className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+        >
+          {TRY_AGAIN}
+        </button>
+        <button
+          type="button"
+          onClick={() => { void getSessionStore().continueWithoutSigningIn(); }}
+          className="rounded border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+        >
+          {CONTINUE_WITHOUT_SIGNING_IN}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The page body's gate.
  *
- * Two things change it with no reload: a sign-in when Cloud is already the
- * stored mode, and an invitation link. Every page holds what it read from the
- * old storage and saves it whole, so for the round trip before the account's
- * own copy arrived, one edit saved this browser's rates over the account's. A
- * page that starts again holds nothing of the old storage, and an edit still
- * waiting in its debounce is flushed, as on any page that is left, to the
- * storage it was made in.
+ * - **While the switch gate is closed** (§4.6 step 2, §8): the body is "Loading…", and no page is mounted. It opens when
+ *   `/` has committed AND the new store's first Projects load has settled (C1); `AppShell` reports the paths (C2).
+ * - **While a restore with the hint is unsettled** (§9.1): the restore body (above), never a page and never this
+ *   browser's items.
+ * - **Otherwise** a `RepositoryGate` whose children START AGAIN when the store behind them changes: every page holds
+ *   what it read and saves it whole, so a page that starts again holds nothing of the old store (v0.49.3).
  *
- * ⚠️ The key is WHICH storage, not (mode, uid): signing in while in local
- * storage leaves the page as it is. And it is for the page only: the invitation
- * banner lives through the very change its link makes.
+ * ⚠️ The key is WHICH store, from the session (`cloud:{uid}` / `local`), never a stored mode. The invitation banner is
+ * outside it on purpose: it lives through the very change its link makes.
  */
 export function PageGate({ children }: { children: ReactNode }) {
+  const { closed } = useGate();
+  const session = useSession();
+  if (closed) return <GateLoading />;
+  if (session.status === 'restoring') return <RestoreBody timedOut={session.restoreTimedOut} />;
   return <RepositoryGate><PageOfOneStorage>{children}</PageOfOneStorage></RepositoryGate>;
 }
 
 function PageOfOneStorage({ children }: { children: ReactNode }) {
-  const { isCloud } = useRepository();
-  const { user } = useAuth();
-  return <Fragment key={isCloud ? `cloud:${user?.uid}` : 'local'}>{children}</Fragment>;
+  const session = useSession();
+  return <Fragment key={sessionStorageKey(session)}>{children}</Fragment>;
 }
 
 export function useRepository(): RepositoryContextValue {
   const ctx = useContext(RepositoryContext);
   if (!ctx) throw new Error('useRepository must be used within RepositoryProvider, under a RepositoryGate');
   return ctx;
+}
+
+/** For tests: forget this page's sentinel. */
+export function resetRepositoryProviderForTests(): void {
+  sentinel = null;
 }

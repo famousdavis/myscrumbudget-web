@@ -4,25 +4,24 @@
 
 import {
   doc, getDoc, setDoc, deleteDoc, deleteField, runTransaction, FieldPath,
-  collection, query, where, getDocs, writeBatch,
+  collection, query, where, getDocFromServer, getDocsFromServer,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/config';
 import { PROJECTS_COL, SETTINGS_COL } from '@/lib/firebase/collections';
-import type { Repository, ProjectOwnership } from './repository';
+import type { Repository, ProjectOwnership, MoveRow, MoveProvenance } from './repository';
 import type {
   Settings, PoolMember, Project, AppState, CostSnapshot, ProjectPrefsEntry, ProjectPrefPatch,
 } from '@/types/domain';
 import { DEFAULT_SETTINGS } from './localStorage';
 import { DATA_VERSION } from './migrations';
 import type { ChangeLogEntry } from './fingerprint';
-import {
-  getChangeLog, getExportAttribution,
-  setOriginRef, setChangeLog,
-} from './fingerprint';
+import { readSessionLog } from '@/features/account/lib/sessionLog';
+import { ACCOUNT_ATTRIBUTION_FIELD, attributionFromField } from '@/lib/firebase/accountAttribution';
 import { buildProjectTeamSnapshot, stripUndefined, docToProject } from './firestoreUtils';
+import { sameProjectContent } from './sameContent';
 import { noteCloudLoadIssue } from './cloudLoadGuard';
-import { flushAllAndWait } from './pendingSaveRegistry';
 import { mergeUploadIntoAccount, type UploadMerge } from './uploadMerge';
+import { projectFingerprint } from '@/features/account/lib/fingerprint';
 import {
   applyPrefsToProject, buildSeedEntries, EMPTY_READER_PREFS, isSeeded, orderProjects,
   readReaderPrefs, readStoredOrder, type OrderableProject, type ReaderPrefs,
@@ -420,8 +419,8 @@ interface PrefsWrite {
   patches?: ProjectPrefPatch[];
   /** These ids take the front of the order; everything else keeps its relative order. */
   reorder?: string[];
-  /** These ids move to the END, in this order (the upload). */
-  appendLast?: string[];
+  /** These ids join the END only if absent from the order (the move, §7.4 step 5: a re-run never moves one). */
+  appendIfAbsent?: string[];
   /** Ids the seed's view must EXCLUDE — the upload's own, which it places itself. */
   excludeFromSeed?: string[];
   /** Seed only. The ONE write that may legitimately do nothing. */
@@ -522,24 +521,50 @@ function nextProjectOrder(base: string[], write: PrefsWrite): string[] {
     // did not name follow in their existing relative order.
     order = [...write.reorder, ...order.filter((id) => !handled.has(id))];
   }
-  if (write.appendLast) {
-    // ⚠️ REMOVE-THEN-APPEND, NOT "SKIP THE ONES ALREADY THERE". While an upload
-    // runs, another tab or device on the same account can seed from a PARTLY
-    // uploaded cloud: those ids are already in the order, in document-id order,
-    // because uploaded documents share one `createdAt`.
-    // Skipping them would freeze that accidental order and the uploader's local
-    // order would be lost for the first few projects. Removing them first makes
-    // both interleavings produce the same array.
-    const appended = new Set(write.appendLast);
-    order = [...order.filter((id) => !appended.has(id)), ...write.appendLast];
+  if (write.appendIfAbsent) {
+    const present = new Set(order);
+    order = [...order, ...write.appendIfAbsent.filter((id) => !present.has(id))];
   }
   return order;
+}
+
+/**
+ * v0.50.0 (E1): what `saveProject` writes for `project`, for `saveProjectIfUnchanged`'s transaction: the written fields,
+ * the team snapshot from the account's pool, and the owner's cost card (v0.40.0), with the matching mask. ⚠️ It mirrors
+ * `saveProject`'s payload and mask exactly; a test pins the two equal, so a change to one that misses the other fails.
+ */
+export function guardedProjectWrite(
+  project: Project,
+  settingsData: Record<string, unknown> | undefined,
+): { data: Record<string, unknown>; mergeFields: string[] } {
+  const pool = ((settingsData?.teamPool as PoolMember[]) ?? []);
+  const ownerSnapshot = (project as ProjectWithOwnership)._isOwner === true
+    ? resolveOwnerCostSnapshot(settingsData)
+    : undefined;
+  return {
+    data: stripUndefined({
+      name: project.name,
+      startDate: project.startDate,
+      endDate: project.endDate,
+      reforecasts: project.reforecasts,
+      activeReforecastId: project.activeReforecastId,
+      _teamSnapshot: buildProjectTeamSnapshot(project, pool),
+      updatedAt: new Date().toISOString(),
+      ...(ownerSnapshot ? { _costSnapshot: ownerSnapshot } : {}),
+    }),
+    mergeFields: ownerSnapshot ? SAVE_PROJECT_OWNER_MERGE_FIELDS : SAVE_PROJECT_MERGE_FIELDS,
+  };
 }
 
 export function createFirestoreRepository(uid: string): Repository {
   if (!db) throw new Error('Firestore is not initialized');
 
-  const settingsRef = doc(db, SETTINGS_COL, uid);
+  // v0.50.0 (the SPEC's §5.4, B6): every ref this repository uses comes from the instance current at its CREATION,
+  // never from the module's `db` at the call. After the instance is replaced (an ending, a change of person), a
+  // repository from before rejects every call (`failed-precondition`, the terminated instance) instead of acting under
+  // the next person's session: at 218482c a `deleteProject` through a stale repository deleted the next person's project.
+  const fdb = db;
+  const settingsRef = doc(fdb, SETTINGS_COL, uid);
 
   /** A listed project document, with the two raw values the order rule uses. */
   type ProjectRow = OrderableProject<Project> & {
@@ -547,6 +572,9 @@ export function createFirestoreRepository(uid: string): Repository {
     /** The `owner` FIELD and the reader's role (v0.47.7). On the ROW, never on the Project. */
     ownerUid: string | null;
     role: string | null;
+    /** The move's recogniser (§7.6): the document's `_originRef`, and whether this answer carried an unsent write. */
+    originRef: string | null;
+    hasPendingWrites: boolean;
   };
 
   /**
@@ -572,10 +600,12 @@ export function createFirestoreRepository(uid: string): Repository {
    */
   async function listProjectRows(): Promise<ProjectRow[]> {
     const q = query(
-      collection(db!, PROJECTS_COL),
+      collection(fdb, PROJECTS_COL),
       where(`members.${uid}`, 'in', ['owner', 'editor', 'viewer']),
     );
-    const snap = await getDocs(q);
+    // v0.50.0 (§5.2, I11/K7): what a person sees is read from the SERVER. `getDocs` can answer from the memory cache
+    // (empty at a cold load, stale after one), so offline it showed an empty or old list as the account's.
+    const snap = await getDocsFromServer(q);
     const rows: ProjectRow[] = [];
     snap.forEach((d) => {
       // ⚠️ ONE DOCUMENT AT A TIME (v0.44.6). Any member can write a project
@@ -601,6 +631,9 @@ export function createFirestoreRepository(uid: string): Repository {
           // same reason as `order` and `createdAt` above.
           ownerUid: typeof data.owner === 'string' ? data.owner : null,
           role: members && typeof members === 'object' && typeof members[uid] === 'string' ? members[uid] : null,
+          originRef: typeof data._originRef === 'string' ? data._originRef : null,
+          // Missing metadata counts as unconfirmed: never evidence for the recogniser (B15).
+          hasPendingWrites: d.metadata?.hasPendingWrites !== false,
           value: docToProject(d.id, data),
         });
       } catch {
@@ -636,7 +669,7 @@ export function createFirestoreRepository(uid: string): Repository {
    * a stale view safe.
    */
   async function runPrefsTransaction(write: PrefsWrite): Promise<void> {
-    await runTransaction(db!, async (tx) => {
+    await runTransaction(fdb, async (tx) => {
       const snap = await tx.get(settingsRef);
       const data = snap.exists() ? (snap.data() as Record<string, unknown>) : undefined;
       const seeded = isSeeded(data);
@@ -646,7 +679,7 @@ export function createFirestoreRepository(uid: string): Repository {
       let order: string[] | null;
       if (seeded) {
         fields = new Map();
-        const reordering = write.reorder !== undefined || write.appendLast !== undefined;
+        const reordering = write.reorder !== undefined || write.appendIfAbsent !== undefined;
         order = reordering ? nextProjectOrder(readReaderPrefs(data).order, write) : null;
       } else {
         // The seed's input is the view this reader would see UNSEEDED — the same
@@ -682,7 +715,7 @@ export function createFirestoreRepository(uid: string): Repository {
    * kept. `mergeFields` names only the fields being written.
    */
   async function takeIntoAccount(state: AppState, putInBefore: string[] = []): Promise<UploadMerge> {
-    return runTransaction(db!, async (tx) => {
+    return runTransaction(fdb, async (tx) => {
       const snap = await tx.get(settingsRef);
       const merged = mergeUploadIntoAccount(snap.exists() ? snap.data() : {}, state, putInBefore);
       const payload: Partial<FirestoreSettingsDoc> = { ...merged.fields };
@@ -709,7 +742,8 @@ export function createFirestoreRepository(uid: string): Repository {
   const impl: Repository = {
     // ── Settings ──
     async getSettings(): Promise<Settings> {
-      const snap = await getDoc(settingsRef);
+      // v0.50.0 (§5.2): from the server, as every read a person sees.
+      const snap = await getDocFromServer(settingsRef);
       if (!snap.exists()) return DEFAULT_SETTINGS;
       const data = snap.data();
       // v0.31.0 (K2): schemaVersion migration integration point.
@@ -746,7 +780,7 @@ export function createFirestoreRepository(uid: string): Repository {
 
     // ── Team Pool (stored in settings doc) ──
     async getTeamPool(): Promise<PoolMember[]> {
-      const snap = await getDoc(settingsRef);
+      const snap = await getDocFromServer(settingsRef);
       if (!snap.exists()) return [];
       return (snap.data().teamPool as PoolMember[]) ?? [];
     },
@@ -794,7 +828,7 @@ export function createFirestoreRepository(uid: string): Repository {
       // and, worse, would let a seed run from them.
       const [rows, settingsSnap] = await Promise.all([
         listProjectRows(),
-        getDoc(settingsRef),
+        getDocFromServer(settingsRef), // v0.50.0 (§5.2)
       ]);
       const prefs = readReaderPrefs(settingsSnap.exists() ? settingsSnap.data() : undefined);
       const withPrefs = rows.map((row) => {
@@ -848,8 +882,9 @@ export function createFirestoreRepository(uid: string): Repository {
       // detail page, Clone and the per-tile export all read through here, and a
       // reader must see one set of values whichever path they arrive by.
       const [snap, settingsSnap] = await Promise.all([
-        getDoc(doc(db!, PROJECTS_COL, id)),
-        getDoc(settingsRef),
+        // v0.50.0 (§5.2): both from the server.
+        getDocFromServer(doc(fdb, PROJECTS_COL, id)),
+        getDocFromServer(settingsRef),
       ]);
       if (!snap.exists()) return null;
       const data = snap.data();
@@ -939,7 +974,7 @@ export function createFirestoreRepository(uid: string): Repository {
       // _changeLog, schemaVersion) are intentionally excluded so the
       // existing Firestore values are preserved (load-bearing for the
       // v0.30.0 import 'replace' path — see JSDoc above).
-      await setDoc(doc(db!, PROJECTS_COL, project.id), stripUndefined({
+      await setDoc(doc(fdb, PROJECTS_COL, project.id), stripUndefined({
         name: project.name,
         startDate: project.startDate,
         endDate: project.endDate,
@@ -956,6 +991,22 @@ export function createFirestoreRepository(uid: string): Repository {
         mergeFields: ownerSnapshot
           ? SAVE_PROJECT_OWNER_MERGE_FIELDS
           : SAVE_PROJECT_MERGE_FIELDS,
+      });
+    },
+
+    async saveProjectIfUnchanged(project: Project, base: Project | null): Promise<'written' | 'changed'> {
+      // v0.50.0 (E1): one transaction reads the document and writes only if its written fields still equal `base`.
+      // The write is `saveProject`'s exactly (`guardedProjectWrite`, pinned equal by a test). A missing document is
+      // refused by the rules (a `get` of it is denied), which rejects as permanent and records the edit lost.
+      const ref = doc(fdb, PROJECTS_COL, project.id);
+      return runTransaction(fdb, async (tx) => {
+        const settingsSnap = await tx.get(settingsRef);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return 'changed' as const;
+        if (!sameProjectContent(docToProject(snap.id, snap.data()), base)) return 'changed' as const;
+        const write = guardedProjectWrite(project, settingsSnap.exists() ? settingsSnap.data() : undefined);
+        tx.set(ref, write.data, { mergeFields: write.mergeFields });
+        return 'written' as const;
       });
     },
 
@@ -995,11 +1046,11 @@ export function createFirestoreRepository(uid: string): Repository {
         schemaVersion: 2,
       };
 
-      await setDoc(doc(db!, PROJECTS_COL, project.id), stripUndefined(docData));
+      await setDoc(doc(fdb, PROJECTS_COL, project.id), stripUndefined(docData));
     },
 
     async deleteProject(id: string): Promise<void> {
-      await deleteDoc(doc(db!, PROJECTS_COL, id));
+      await deleteDoc(doc(fdb, PROJECTS_COL, id));
     },
 
     async reorderProjects(orderedIds: string[]): Promise<void> {
@@ -1046,10 +1097,17 @@ export function createFirestoreRepository(uid: string): Repository {
     },
 
     // ── Export/Import ──
+    /**
+     * A signed-in export (v0.50.0; A.2–A.4, the SPEC's §11 "Provenance"): the token is the uid, both ways; the
+     * diagnostics are this sign-in's own (`msb:acct:session:{uid}`), never this browser's; the attribution is the
+     * account's (its `exportAttribution` field), never this browser's, so empty until the person sets it signed in.
+     */
     async exportAll(): Promise<AppState> {
       const settings = await impl.getSettings();
       const teamPool = await impl.getTeamPool();
       const projects = await impl.getProjects();
+      // From the server, as the settings above (§5.2): the document holds the account's attribution.
+      const settingsDoc = await getDocFromServer(settingsRef);
 
       const data: AppState = {
         version: DATA_VERSION,
@@ -1059,140 +1117,77 @@ export function createFirestoreRepository(uid: string): Repository {
         projects,
         _originRef: uid,
         _storageRef: uid,
-        _changeLog: getChangeLog(),
+        _changeLog: readSessionLog(uid),
       };
 
-      const attr = getExportAttribution();
-      if (attr.name) data._exportedBy = attr.name;
-      if (attr.id) data._exportedById = attr.id;
+      const attr = settingsDoc.exists() ? attributionFromField(settingsDoc.data()?.[ACCOUNT_ATTRIBUTION_FIELD]) : null;
+      if (attr?.name) data._exportedBy = attr.name;
+      if (attr?.id) data._exportedById = attr.id;
 
       return data;
     },
 
-    async importAll(state: AppState): Promise<void> {
-      // ⚠️ EVERY UPLOADED PROJECT IS A NEW PROJECT (v0.49.3). Its id is made here,
-      // and no existing project in the account is looked up, written or replaced.
-      // Until v0.49.2 an id the uploader was already a member of was KEPT and the
-      // document replaced whole: uploading a backup imported from the account put
-      // the old copy over the live project and left its uploader as the only
-      // member. The callers are the three uploads and nothing else.
-      //
-      // ⚠️ FLUSH BEFORE EACH PASS. "Upload local data to cloud" runs in cloud mode
-      // beside this tab's own Settings and Team Pool edits, and each saves its
-      // whole list. One still unsaved would put the old list over what the pass
-      // added. The second pass, after the last project, restores what a save made
-      // during the upload took away; it adds only what is missing.
-      await flushAllAndWait();
-      const { pool, putIn } = await takeIntoAccount(state);
-      const now = new Date().toISOString();
+    // v0.50.0 item 3 (G2): `importAll` is deleted. It had no caller since W6 deleted the upload; the move is per ticked
+    // item with a record each (§7.4), and its merge is `mergeIntoAccount`, below.
 
-      // The new document ids, in local order — what the preference write below
-      // keys off.
-      const uploaded: { id: string; project: Project }[] = [];
-
-      for (const project of state.projects) {
-        const targetId = crypto.randomUUID();
-        const docData: FirestoreProjectDoc = {
-          name: project.name,
-          startDate: project.startDate,
-          endDate: project.endDate,
-          reforecasts: project.reforecasts,
-          activeReforecastId: project.activeReforecastId,
-          owner: uid,
-          members: { [uid]: 'owner' },
-          _teamSnapshot: buildProjectTeamSnapshot(project, pool),
-          // v0.39.0: written as an explicit null, never invented here. This
-          // path has no business deciding what a project was costed with —
-          // the writer is v0.40.0, an owner-only refresh at saveProject.
-          // The null is not ceremonial: it makes the key PRESENT in the
-          // payload, which is what exercises the spert-landing v2.5.38
-          // allowlist entry with a real write.
-          _costSnapshot: null,
-          _originRef: state._originRef ?? uid,
-          _changeLog: state._changeLog ?? [],
-          createdAt: now,
-          updatedAt: now,
-          schemaVersion: 2,
-        };
-
-        await setDoc(doc(db!, PROJECTS_COL, targetId), stripUndefined(docData));
-        uploaded.push({ id: targetId, project });
+    // ── The move (v0.50.0, item 3; §7.4–§7.6) ──
+    async existsOnServer(id: string): Promise<'exists' | 'absent' | 'unknown'> {
+      try {
+        const snap = await getDocFromServer(doc(fdb, PROJECTS_COL, id));
+        return snap.exists() ? 'exists' : 'absent';
+      } catch (err) {
+        // The rules refuse a `get` of a missing document (contract §7.1): for an id this account minted, a refusal
+        // means the document is absent. Anything else (offline, `unavailable`) proves nothing.
+        return (err as { code?: string })?.code === 'permission-denied' ? 'absent' : 'unknown';
       }
-
-      await flushAllAndWait();
-      await takeIntoAccount(state, putIn);
-
-      // v0.42.0: the uploader's own colour, archive state and local order move
-      // into THEIR preferences — the documents no longer carry any of it.
-      //
-      // ⚠️ THIS IS ALSO THE SEED for a first-time cloud user, in the same
-      // transaction — and its view EXCLUDES the ids just uploaded, so they are
-      // placed by `appendLast` in local order rather than by the accident of
-      // document id that a shared `createdAt` would give them.
-      if (uploaded.length > 0) {
-        await runPrefsTransaction({
-          patches: uploaded.map(({ id, project }) => ({
-            id,
-            color: project.color ?? null,
-            archived: project.archived === true ? true : null,
-          })),
-          appendLast: uploaded.map(({ id }) => id),
-          excludeFromSeed: uploaded.map(({ id }) => id),
-        });
-      }
-
-      // Preserve origin ref from imported file; use UID as fallback
-      const importedOrigin = state._originRef;
-      const originRef = typeof importedOrigin === 'string' && importedOrigin
-        ? importedOrigin
-        : uid;
-      setOriginRef(originRef);
-
-      // Preserve imported changelog, append import event
-      const importedLog: ChangeLogEntry[] = Array.isArray(state._changeLog) ? state._changeLog : [];
-      setChangeLog([...importedLog, {
-        t: Math.floor(Date.now() / 1000),
-        op: 'import',
-        entity: 'dataset',
-        source: 'file',
-      }]);
     },
 
-    async clear(): Promise<void> {
-      // ⚠️ THIS ALSO DESTROYS THE READER'S PREFERENCES AND THEIR SEED MARKER
-      // (v0.42.0), because both live in the settings document deleted below. The
-      // next load then finds no marker and re-seeds from whatever the remaining
-      // project documents still carry, so the reader gets their pre-release
-      // colours and archive state back. An admin restore that writes this
-      // document whole has the same effect.
-      //
-      // ⚠️ This method has NO CALLER today — the "Clear Local Data" button uses
-      // `clearUploaded` (localUpload.ts) — which is the only reason that is a footnote
-      // rather than a defect. If one is added, decide what it should do with the
-      // marker before shipping it.
-      // Delete all owned projects
-      // ⚠️ This lists by `owner` alone, and firestore.rules keeps a DISJUNCTIVE
-      // list rule on this collection — members[uid] in [...] || owner == uid —
-      // specifically so this query is permitted. Narrowing that rule to the plain
-      // members form the other apps use would make this return PERMISSION_DENIED
-      // and clear() would silently delete nothing.
-      // ⚠️ Pinned by rules-tests/project-collections-list.test.ts in the
-      // spert-landing-page repo (`npm run test:rules`), which encodes this query AS
-      // WRITTEN and lives in a DIFFERENT repository — it will NOT fail when you
-      // edit this line.
-      const q = query(
-        collection(db!, PROJECTS_COL),
-        where('owner', '==', uid),
-      );
-      const snap = await getDocs(q);
-      const batch = writeBatch(db!);
-      snap.forEach((d) => {
-        batch.delete(d.ref);
-      });
-      await batch.commit();
+    async readMoveRows(): Promise<MoveRow[]> {
+      const [rows, settingsSnap] = await Promise.all([listProjectRows(), getDocFromServer(settingsRef)]);
+      const prefs = readReaderPrefs(settingsSnap.exists() ? settingsSnap.data() : undefined);
+      return rows.map((row) => ({
+        id: row.id,
+        fp: projectFingerprint(applyPrefsToProject(row.value, prefs)),
+        originRef: row.originRef,
+        hasPendingWrites: row.hasPendingWrites,
+        isMember: row.role !== null,
+      }));
+    },
 
-      // Delete settings doc
-      await deleteDoc(settingsRef);
+    async mergeIntoAccount(state: AppState, putInBefore: string[] = []) {
+      const { pool, putIn } = await takeIntoAccount(state, putInBefore);
+      return { pool, putIn };
+    },
+
+    async createMovedProject(accountId: string, project: Project, pool: PoolMember[], provenance: MoveProvenance) {
+      const now = new Date().toISOString();
+      const docData: FirestoreProjectDoc = {
+        name: project.name,
+        startDate: project.startDate,
+        endDate: project.endDate,
+        reforecasts: project.reforecasts,
+        activeReforecastId: project.activeReforecastId,
+        owner: uid,
+        members: { [uid]: 'owner' },
+        _teamSnapshot: buildProjectTeamSnapshot(project, pool),
+        _costSnapshot: null, // never invented here (v0.39.0); the owner's next save publishes the card
+        _originRef: provenance.originRef,
+        _changeLog: provenance.changeLog ?? [],
+        createdAt: now,
+        updatedAt: now,
+        schemaVersion: 2,
+      };
+      // A create, unmasked and unmerged: the id is new (D9), so nothing in the account is replaced.
+      await setDoc(doc(fdb, PROJECTS_COL, accountId), stripUndefined(docData));
+    },
+
+    async writeMovedPrefs(accountId: string, prefs: { color?: Project['color']; archived?: boolean } | null) {
+      await runPrefsTransaction({
+        // `null`: the order only. A patch carries null for an absent colour or archive, which deletes the field.
+        patches: prefs ? [{ id: accountId, color: prefs.color ?? null, archived: prefs.archived === true ? true : null }] : [],
+        appendIfAbsent: [accountId],
+        excludeFromSeed: [accountId],
+      });
     },
 
     async getVersion(): Promise<string> {

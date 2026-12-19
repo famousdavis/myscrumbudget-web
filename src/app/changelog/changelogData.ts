@@ -13,6 +13,34 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.50.0',
+    date: '2026-12-18',
+    sections: [
+      {
+        title: 'Changed',
+        items: [
+          'Signing in now shows your account\'s projects, and signing out shows the projects saved in this browser. There is no separate storage choice.',
+          'Signing in, signing out or restoring a session never deletes the projects, rates, holidays or team pool saved in this browser. Only a move you choose takes a project out of this browser, once it is safely in your account.',
+          'To put projects from this browser into your account, choose Review… in the Account window and tick the ones to move. Each arrives as a new project. You can keep a copy here.',
+          'If a project you have open hasn\'t finished saving when you sign out, you can keep its changes in this browser, and they are offered when you next sign in. Other unsaved changes, such as settings, can\'t be kept this way, and MyScrumBudget™ tells you so.',
+        ],
+      },
+      {
+        title: 'Fixed',
+        items: [
+          'Closing a tab no longer drops the last change made in this browser when an earlier session had ended.',
+          'If MyScrumBudget™ can\'t reach your account when you open a page, it says so and keeps trying, instead of showing an empty list. Nothing can be changed there until your account has loaded.',
+        ],
+      },
+      {
+        title: 'Notes',
+        items: [
+          'If a MyScrumBudget™ tab has been open since before this release, reload it.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.49.3',
     date: '2026-12-17',
     sections: [

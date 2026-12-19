@@ -82,6 +82,10 @@ const existingDocs = new Map<string, Record<string, unknown>>();
 const getDocIds: string[] = [];
 /** When set, getDoc throws, as the rules refuse a `get` of a project that does not exist. */
 let getDocThrows = false;
+/** Item 3 (M1): when set, getDoc throws this (a Firestore error carries a `code`). */
+let getDocError: unknown = null;
+/** Item 3 (M1): ids whose query answer carries this page's unsent write (`metadata.hasPendingWrites`). */
+const pendingIds = new Set<string>();
 /** Documents the mocked getDocs query will return, as [id, data] pairs. */
 const queryDocs = new Map<string, Record<string, unknown>>();
 /** How many list queries were run (v0.42.0 — `createProject` must run none). */
@@ -114,11 +118,13 @@ let beforeTxInvocation: ((invocation: number) => void) | null = null;
 
 vi.mock('@/lib/firebase/config', () => ({ db: {} }));
 
-vi.mock('firebase/firestore', () => ({
+vi.mock('firebase/firestore', () => {
+  const m = {
   doc: (_db: unknown, col: string, id: string) => ({ col, id }),
   getDoc: async (ref: { id: string }) => {
     getDocIds.push(ref.id);
     if (getDocThrows) throw new Error('PERMISSION_DENIED');
+    if (getDocError) throw getDocError;
     const data = existingDocs.get(ref.id);
     return { exists: () => data !== undefined, data: () => data, id: ref.id };
   },
@@ -134,7 +140,7 @@ vi.mock('firebase/firestore', () => ({
     getDocsCalls += 1;
     // getProjects uses snap.forEach, not snap.docs — a `{ docs: [] }` mock
     // would throw rather than return an empty result.
-    const entries = [...queryDocs.entries()].map(([id, data]) => ({ id, data: () => data, ref: { col: 'myscrumbudget_projects', id } }));
+    const entries = [...queryDocs.entries()].map(([id, data]) => ({ id, data: () => data, ref: { col: 'myscrumbudget_projects', id }, metadata: { hasPendingWrites: pendingIds.has(id) } }));
     return { forEach: (fn: (d: { id: string; data: () => Record<string, unknown> }) => void) => entries.forEach(fn), docs: entries };
   },
   writeBatch: () => ({
@@ -178,7 +184,10 @@ vi.mock('firebase/firestore', () => ({
   },
   deleteField: () => DELETE_FIELD,
   FieldPath: MockFieldPath,
-}));
+  };
+  // v0.50.0 (§5.2): the repository's seen reads are server reads; this mock has no cache, so they are the same reads.
+  return { ...m, getDocFromServer: m.getDoc, getDocsFromServer: m.getDocs };
+});
 
 const {
   createFirestoreRepository,
@@ -230,6 +239,8 @@ beforeEach(() => {
   batchOps.length = 0;
   deletedIds.length = 0;
   getDocThrows = false;
+  getDocError = null;
+  pendingIds.clear();
   getDocsCalls = 0;
   txSetCalls.length = 0;
   txGetIds.length = 0;
@@ -600,82 +611,6 @@ describe('getProjects / getProject — the docToProject round-trip', () => {
   });
 });
 
-describe('importAll — the project documents an upload writes', () => {
-  function makeState(over: Record<string, unknown> = {}) {
-    return {
-      version: '0.16.0',
-      settings: {
-        discountRateAnnual: 0.03,
-        laborRates: [],
-        holidays: [],
-        trafficLightThresholds: { amberPercent: 5, redPercent: 15, violetPercent: 20 },
-      },
-      teamPool: [{ id: 'pm1', name: 'Alice', role: 'BA' }],
-      projects: [makeProject()],
-      ...over,
-    } as unknown as Parameters<ReturnType<typeof createFirestoreRepository>['importAll']>[0];
-  }
-
-  const projectWrites = () => setDocCalls.filter((c) => c.ref.col === 'myscrumbudget_projects');
-
-  it('overwrites _originRef with the UID when the import carries none', async () => {
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll(makeState());
-    expect(projectWrites()[0].data._originRef).toBe(UID);
-  });
-
-  it('preserves the imported _originRef when one is present', async () => {
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll(makeState({ _originRef: 'origin_from_file' }));
-    expect(projectWrites()[0].data._originRef).toBe('origin_from_file');
-  });
-
-  // ⚠️ FLIPPED at v0.49.3. Until then a document the uploader was already a member
-  // of kept its id and was replaced whole, members and all, by the uploaded copy.
-  it.each<[string, Record<string, unknown> | null]>([
-    ['the uploader is a member of the stored document', { members: { [UID]: 'owner' } }],
-    ['the stored document belongs to someone else', { members: { someone_else: 'owner' } }],
-    ['the stored document has no members map', { name: 'orphan' }],
-    ['there is no stored document', null],
-  ])('[v0.49.3] makes a new id and looks nothing up: %s', async (_what, stored) => {
-    if (stored) existingDocs.set('p1', stored);
-    else getDocThrows = true;
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll(makeState());
-
-    expect(projectWrites()).toHaveLength(1);
-    expect(projectWrites()[0].ref.id).not.toBe('p1');
-    expect(projectWrites()[0].ref.id).toHaveLength(36); // a UUID
-    expect([...getDocIds, ...txGetIds], 'no project is read by its id').not.toContain('p1');
-  });
-
-  it('writes settings and team pool BEFORE projects', async () => {
-    // Load-bearing ordering: each project's _teamSnapshot is built at write
-    // time, so the pool must already be current.
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll(makeState());
-
-    expect(writeOrder.indexOf('myscrumbudget_settings')).toBe(0);
-    expect(writeOrder.indexOf('myscrumbudget_projects')).toBeGreaterThan(0);
-  });
-
-  it('[v0.42.0] assigns NO order — the uploader\u2019s order is their own preference', async () => {
-    // ⚠️ INVERTED at v0.42.0. This asserted `order: 0,1,2` by array position,
-    // which wrote the uploader's local order into documents every other member
-    // reads. The local order still survives the upload — it goes into the
-    // uploader's own `projectOrder`, pinned by the upload tests further down —
-    // but nothing about it is written here.
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll(makeState({
-      projects: [makeProject({ id: 'pA' }), makeProject({ id: 'pB' }), makeProject({ id: 'pC' })],
-    }));
-
-    expect(projectWrites()).toHaveLength(3);
-    expect(projectWrites().every((c) => !('order' in c.data)),
-      'no uploaded document carries an order').toBe(true);
-  });
-});
-
 /**
  * The remaining operations. Not in the charter's named-contract list — added
  * because D exists on the premise that this file is un-instrumented, and
@@ -758,21 +693,6 @@ describe('the remaining repository operations', () => {
         `no ownership key on exported project ${p.id}`).toEqual([]);
     }
     expect(JSON.stringify(exported), 'and the other uid appears nowhere in the export').not.toContain('alice');
-  });
-
-  it('clear deletes every OWNED project and the settings document', async () => {
-    queryDocs.set('p1', { name: 'A', owner: UID });
-    queryDocs.set('p2', { name: 'B', owner: UID });
-
-    const repo = createFirestoreRepository(UID);
-    await repo.clear();
-
-    expect(batchOps).toEqual([
-      { op: 'delete', id: 'p1' },
-      { op: 'delete', id: 'p2' },
-    ]);
-    // The settings doc is keyed on the uid and deleted outside the batch.
-    expect(deletedIds).toEqual([UID]);
   });
 
   it('getVersion reports the current data version and migrateIfNeeded is a no-op', async () => {
@@ -1040,27 +960,6 @@ describe('_costSnapshot — the field, its two inert write sites, and the owner-
     expect(call.data._costSnapshot, 'and it is an explicit null, not undefined')
       .toBeNull();
     expect(call.options?.mergeFields, 'createProject uses no mask').toBeUndefined();
-  });
-
-  it('importAll writes a payload whose KEYS include _costSnapshot, value null', async () => {
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll({
-      version: '0.16.0',
-      settings: {
-        discountRateAnnual: 0.03,
-        laborRates: [],
-        holidays: [],
-        trafficLightThresholds: { amberPercent: 5, redPercent: 15, violetPercent: 20 },
-      },
-      teamPool: [{ id: 'pm1', name: 'Alice', role: 'BA' }],
-      projects: [makeProject()],
-    } as unknown as Parameters<ReturnType<typeof createFirestoreRepository>['importAll']>[0]);
-    const call = projectPayload();
-    expect(Object.keys(call.data), 'the key is present in the import payload')
-      .toContain('_costSnapshot');
-    expect(call.data._costSnapshot, 'and it is an explicit null, not undefined')
-      .toBeNull();
-    expect(call.options?.mergeFields, 'importAll uses no mask').toBeUndefined();
   });
 
   it('a NON-owner saveProject still writes nothing — the mask stays at seven fields', async () => {
@@ -1564,31 +1463,6 @@ describe('per-user preferences — the write paths (v0.42.0)', () => {
     expect(getDocsCalls, 'no project list is read to place a new project').toBe(0);
   });
 
-  it('[P3] importAll writes none of the three, for every uploaded project', async () => {
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll({
-      version: '0.16.0',
-      settings: {
-        discountRateAnnual: 0.03,
-        laborRates: [],
-        holidays: [],
-        trafficLightThresholds: { amberPercent: 5, redPercent: 15, violetPercent: 20 },
-      },
-      teamPool: [],
-      projects: [
-        makeProject({ id: 'pA', color: 'blue' }),
-        makeProject({ id: 'pB', archived: true }),
-      ],
-    } as unknown as Parameters<ReturnType<typeof createFirestoreRepository>['importAll']>[0]);
-
-    const writes = setDocCalls.filter((c) => c.ref.col === 'myscrumbudget_projects');
-    expect(writes, 'both projects were written').toHaveLength(2);
-    for (const write of writes) {
-      for (const field of ['color', 'archived', 'order']) {
-        expect(Object.keys(write.data), `an upload must not write ${field}`).not.toContain(field);
-      }
-    }
-  });
 });
 
 /**
@@ -2126,154 +2000,6 @@ describe('per-user preferences — the writer (v0.42.0)', () => {
   });
 });
 
-/**
- * v0.42.0 — THE LOCAL→CLOUD UPLOAD, which is the path every migrating user takes.
- *
- * ⚠️ THE UPLOADED IDS ARE NOT THE LOCAL IDS. Since v0.49.3 `importAll` makes a
- * new one for every project. `randomUUID` is stubbed below so they are known.
- *
- * ⚠️ THE STUBBED IDS ARE CHOSEN SO DOCUMENT-ID ORDER IS THE REVERSE OF LOCAL
- * ORDER. Uploaded documents all share one `createdAt`, so the read rule falls
- * through to document id: a build that let the uploaded ids be placed by the
- * document view instead of by local order would pass against ids that happened
- * to sort the right way.
- */
-describe('per-user preferences — the upload (v0.42.0)', () => {
-  /** Local project A gets the LAST id by document order; B gets the first. */
-  const UP_A = 'zz-first-locally';
-  const UP_B = 'aa-second-locally';
-
-  function uploadState(projects: Project[]) {
-    return {
-      version: '0.16.0',
-      settings: {
-        discountRateAnnual: 0.03,
-        laborRates: [],
-        holidays: [],
-        trafficLightThresholds: { amberPercent: 5, redPercent: 15, violetPercent: 20 },
-      },
-      teamPool: [],
-      projects,
-    } as unknown as Parameters<ReturnType<typeof createFirestoreRepository>['importAll']>[0];
-  }
-  function localProjects() {
-    return [
-      makeProject({ id: 'local-a', name: 'A', color: 'teal' }),
-      makeProject({ id: 'local-b', name: 'B', archived: true }),
-    ];
-  }
-  function stubUploadIds() {
-    // ⚠️ Every uploaded project gets a new id, so the order these are handed out
-    // IS local order.
-    const ids = [UP_A, UP_B];
-    return vi.spyOn(crypto, 'randomUUID').mockImplementation(
-      () => (ids.shift() ?? 'unexpected-extra-id') as `${string}-${string}-${string}-${string}-${string}`,
-    );
-  }
-  function prefsWrite() {
-    // The upload's two settings passes (v0.49.3) write in transactions too.
-    const calls = txSetCalls.filter((c) => 'projectOrder' in c.data);
-    expect(calls, 'one preference transaction for the whole upload').toHaveLength(1);
-    return calls[0];
-  }
-
-  it('[P25] an UNSEEDED uploader: the seed EXCLUDES the uploaded ids and places them in LOCAL order', async () => {
-    const spy = stubUploadIds();
-    // What the reader can already see in the cloud, plus the two documents the
-    // upload is writing as it runs — the list can and does contain them.
-    // ⚠️ `archived: null` explicitly — `fullDoc()` archives by default, and an
-    // archived fixture would make the seed entry carry a value this row is not about.
-    queryDocs.set('cloud-1', fullDoc({ name: 'Cloud', color: 'teal', archived: null, order: 5 }));
-    const uploadedShape = fullDoc({ color: null, archived: null, createdAt: '2026-09-17T00:00:00Z' });
-    delete uploadedShape.order;
-    queryDocs.set(UP_B, { ...uploadedShape, name: 'B' });
-    queryDocs.set(UP_A, { ...uploadedShape, name: 'A' });
-
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll(uploadState(localProjects()));
-    spy.mockRestore();
-
-    const call = prefsWrite();
-    expect(call.data.projectOrder,
-      'the reader’s own projects first, then the upload in LOCAL order').toEqual([
-      'cloud-1', UP_A, UP_B,
-    ]);
-    expect(call.data.projectPrefs, 'the seed’s entry plus one per uploaded project').toEqual({
-      'cloud-1': { color: 'teal' },
-      [UP_A]: { color: 'teal', archived: DELETE_FIELD },
-      [UP_B]: { color: DELETE_FIELD, archived: true },
-    });
-    expect(call.data.projectPrefsSeed, 'the upload IS the seed for a first-time cloud user').toBe(1);
-  });
-
-  it('[P26] a SEEDED uploader: per-entry writes, and the uploaded ids appended in local order', async () => {
-    const spy = stubUploadIds();
-    existingDocs.set(UID, {
-      projectPrefsSeed: 1,
-      projectPrefs: { x: { color: 'pink' } },
-      projectOrder: ['x', 'y'],
-    });
-
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll(uploadState(localProjects()));
-    spy.mockRestore();
-
-    const call = prefsWrite();
-    expect(call.data.projectOrder).toEqual(['x', 'y', UP_A, UP_B]);
-    expect(call.data.projectPrefs, 'only the uploaded ids — x is untouched').toEqual({
-      [UP_A]: { color: 'teal', archived: DELETE_FIELD },
-      [UP_B]: { color: DELETE_FIELD, archived: true },
-    });
-    expect('projectPrefsSeed' in call.data, 'an already-seeded reader is not re-seeded').toBe(false);
-  });
-
-  it('[P27] interleaving: a dashboard seed that already captured PART of the upload', async () => {
-    // Another tab or device on the same account (until v0.49.3 this one too: the
-    // app switched to cloud before the upload ran) seeds from a cloud that holds
-    // some of the uploaded documents — which carry no order and share one
-    // `createdAt`, so they land in document-id order, here the REVERSE of local
-    // order.
-    //
-    // ⚠️ THE WRONG BUILD IS "APPEND, SKIPPING IDS ALREADY PRESENT": it leaves
-    // those two frozen in the accidental order and the uploader's real order is
-    // lost. Removing them first makes this interleaving agree with the other one.
-    const spy = stubUploadIds();
-    existingDocs.set(UID, {
-      projectPrefsSeed: 1,
-      projectPrefs: {},
-      projectOrder: ['cloud-1', UP_B, UP_A],
-    });
-
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll(uploadState(localProjects()));
-    spy.mockRestore();
-
-    expect(prefsWrite().data.projectOrder).toEqual(['cloud-1', UP_A, UP_B]);
-  });
-
-  it('[P27b] the other interleaving: the upload seeded first, so the dashboard’s seed does nothing', async () => {
-    const spy = stubUploadIds();
-    const repo = createFirestoreRepository(UID);
-    await repo.importAll(uploadState(localProjects()));
-    spy.mockRestore();
-
-    // The upload's own write is what a real settings document would now hold.
-    const afterUpload = prefsWrite();
-    existingDocs.set(UID, {
-      projectPrefsSeed: afterUpload.data.projectPrefsSeed,
-      projectOrder: afterUpload.data.projectOrder,
-      projectPrefs: { [UP_A]: { color: 'teal' } },
-    });
-    txSetCalls.length = 0;
-
-    await repo.ensureProjectPrefsSeeded();
-
-    expect(txSetCalls, 'the marker is there, so the dashboard’s seed writes nothing').toHaveLength(0);
-    expect(afterUpload.data.projectOrder, 'and the order the upload wrote stands')
-      .toEqual([UP_A, UP_B]);
-  });
-});
-
 describe('getProjects — one unreadable document does not empty the list (v0.44.6)', () => {
   it('[FAILS-TODAY] lists every other project when one document cannot be converted', async () => {
     // Any member can write a project document. Before v0.44.6 a `reforecasts`
@@ -2353,5 +2079,63 @@ describe('saveProject → getProject round trip compares equal on the written fi
     storeLikeFirestore('p1');
     const back = await repo.getProject('p1');
     expect(sameProjectContent(back, edited)).toBe(true);
+  });
+});
+
+describe('the move\'s repository reads (v0.50.0 item 3, M1; SPEC §7.4 step 2, §7.6)', () => {
+  const coded = (code: string) => Object.assign(new Error(code), { code });
+
+  it('existsOnServer: a document read from the server is "exists"', async () => {
+    existingDocs.set('acc-1', { name: 'Moved' });
+    expect(await createFirestoreRepository(UID).existsOnServer('acc-1')).toBe('exists');
+    expect(getDocIds).toEqual(['acc-1']);
+  });
+
+  it('existsOnServer: a refused read of an id this account minted is "absent" (the rules refuse a missing document)', async () => {
+    getDocError = coded('permission-denied');
+    expect(await createFirestoreRepository(UID).existsOnServer('acc-1')).toBe('absent');
+  });
+
+  it.each(['unavailable', 'deadline-exceeded', 'internal'])('existsOnServer: any other answer (%s) is "unknown", never absent', async (code) => {
+    getDocError = coded(code);
+    expect(await createFirestoreRepository(UID).existsOnServer('acc-1')).toBe('unknown');
+  });
+
+  it('readMoveRows: each row\'s fingerprint is the content this reader sees, with their colour; origin, pending writes and membership', async () => {
+    const { projectFingerprint } = await import('@/features/account/lib/fingerprint');
+    const a = makeProject({ id: 'a', name: 'Alpha' });
+    const b = makeProject({ id: 'b', name: 'Beta' });
+    const docOf = (p: Project, extra: Record<string, unknown>) => ({
+      name: p.name, startDate: p.startDate, endDate: p.endDate, reforecasts: p.reforecasts,
+      activeReforecastId: p.activeReforecastId, owner: UID, members: { [UID]: 'owner' }, ...extra,
+    });
+    queryDocs.set('a', docOf(a, { _originRef: 'ws-here' }));
+    queryDocs.set('b', docOf(b, {}));
+    pendingIds.add('b');
+    existingDocs.set(UID, { projectPrefsSeed: 1, projectPrefs: { a: { color: 'teal' } }, projectOrder: ['a', 'b'] });
+    const rows = await createFirestoreRepository(UID).readMoveRows();
+    const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+    expect(rows).toHaveLength(2);
+    expect(byId.a).toEqual({ id: 'a', fp: projectFingerprint({ ...a, color: 'teal' }), originRef: 'ws-here', hasPendingWrites: false, isMember: true });
+    expect(byId.a.fp, 'the colour is part of the content compared').not.toBe(projectFingerprint(a));
+    expect(byId.b).toEqual({ id: 'b', fp: projectFingerprint(b), originRef: null, hasPendingWrites: true, isMember: true });
+  });
+
+  it('mergeIntoAccount: one masked transaction on the settings document; returns the pool after it and who it put in', async () => {
+    const ann: PoolMember = { id: 'pm1', name: 'Ann', role: 'Analyst' };
+    existingDocs.set(UID, { discountRateAnnual: 0.05, laborRates: [{ role: 'Engineer', hourlyRate: 100 }], teamPool: [] });
+    const state = {
+      version: '0.16.0', msbExportKind: 'dataset', projects: [makeProject()], teamPool: [ann],
+      settings: { discountRateAnnual: 0.03, laborRates: [{ role: 'Analyst', hourlyRate: 80 }], holidays: [],
+        trafficLightThresholds: { amberPercent: 5, redPercent: 15, violetPercent: 20 } },
+    } as unknown as Parameters<ReturnType<typeof createFirestoreRepository>['mergeIntoAccount']>[0];
+    const merged = await createFirestoreRepository(UID).mergeIntoAccount(state);
+    expect(runTransactionCalls).toBe(1);
+    expect(setDocCalls, 'nothing written outside the transaction').toEqual([]);
+    expect(txSetCalls).toHaveLength(1);
+    expect(txSetCalls[0].options?.mergeFields, 'only the merged fields, never the whole document').toEqual(Object.keys(txSetCalls[0].data));
+    expect(txSetCalls[0].data.teamPool).toEqual([ann]);
+    expect(txSetCalls[0].data.discountRateAnnual, 'the account\'s own settings are not replaced').toBeUndefined();
+    expect(merged).toEqual({ pool: [ann], putIn: ['pm1'] });
   });
 });

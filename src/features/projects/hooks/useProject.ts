@@ -12,8 +12,12 @@ import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { UNDO_STACK_LIMIT } from '@/lib/constants';
 import { addToastGlobal } from '@/components/Toast';
 import { describeStorageError, describeWriteError } from '@/lib/storage/localStorage';
+import { useUnreachableRetry, isFirstLoadUnreachable, type LoadState } from '@/features/account/hooks/useUnreachableRetry';
 import { isLeaving } from '@/lib/firebase/leftProjects';
 import { sameProjectContent } from '@/lib/storage/sameContent';
+import { registerHoldable } from '@/lib/storage/pendingSaveRegistry';
+import { refusedUrlGoesHome } from '@/features/account/lib/refusedUrl';
+import { navigateHome } from '@/features/account/lib/routerBridge';
 
 function pushBounded(stack: Project[], snapshot: Project): Project[] {
   const next = [...stack, snapshot];
@@ -23,9 +27,12 @@ function pushBounded(stack: Project[], snapshot: Project): Project[] {
 }
 
 export function useProject(id: string) {
-  const { repository } = useRepository();
+  const { repository, uid } = useRepository();
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
+  // v0.50.0 (§6.1–§6.2): a first load that failed is unreachable; a later failed read keeps what loaded.
+  const [loadState, setLoadState] = useState<LoadState>('loading');
+  const loadedRef = useRef(false);
 
   // The live project is mirrored into a ref so mutators can read the latest
   // value and persist SYNCHRONOUSLY (see updateProject). This is load-bearing:
@@ -142,7 +149,18 @@ export function useProject(id: string) {
       inFlightCopiesRef.current.delete(entry);
     }
   }, [repository]);
-  const { save: persistProject, flush, isPending } = useDebouncedSave<Project>(persistProjectFn, id);
+  // v0.50.0 (the SPEC's §5.3): a retry sends the page's current copy (C6). After the page is left, a retry is written
+  // only if the document is still as it was at the edit, checked in one transaction (E1); otherwise it is recorded lost
+  // and named at the next ending, never written over a collaborator's newer change.
+  const guardedSave = useCallback(
+    (p: Project, base: Project | null) => repository.saveProjectIfUnchanged(p, base),
+    [repository],
+  );
+  const { save: persistProject, flush, isPending, isUnsent, supersedeFailed } = useDebouncedSave<Project>(persistProjectFn, id, {
+    current: () => projectRef.current,
+    baseAtEdit: () => baseRef.current,
+    guardedSave,
+  });
 
   const hasUnsentEdit = useCallback(
     () => isPending() || inFlightRef.current > 0,
@@ -158,9 +176,36 @@ export function useProject(id: string) {
     return false;
   }, []);
 
+  /**
+   * A read failed: a first load is unreachable (§6.2); a later one keeps what loaded (§6.1) and toasts. Returns
+   * `'home'` when the page is leaving for Projects (B4), so the skeleton stays up until it does.
+   */
+  const readFailed = useCallback((err: unknown): 'home' | void => {
+    // v0.47.6 (A-01): the reader is leaving this project, so a refused read is
+    // the expected result, not a fault. Stay quiet and keep what is on screen
+    // until the page navigates away. See `leftProjects.ts`.
+    if ((err as { code?: string })?.code === 'permission-denied' && isLeaving(id)) return;
+    // B4 (§4.6; contract §6.2): a restore kept a URL the account refuses, and the id is this browser's or held. Go to
+    // Projects with no notice and no toast; nothing on this page is applied or cleared.
+    // `navigateHome()` is false only with no router registered: the usual handling then follows, never a skeleton left up.
+    if (refusedUrlGoesHome(err, !loadedRef.current, id, uid, window.localStorage) && navigateHome()) return 'home';
+    if (isFirstLoadUnreachable(err, loadedRef.current ? true : null)) {
+      setLoadState('unreachable'); // §6.2: the body says so and the hook keeps trying; no toast
+      return;
+    }
+    addToastGlobal(
+      describeStorageError(err, 'Failed to load project. Please check your connection.'),
+      'error',
+    );
+    // §6.1: a later failed read keeps the project that loaded (v0.49.3 blanked it here). A refusal still clears it:
+    // the reader lost access (v0.47.6's owner removal), and a copy kept on screen would take edits that cannot land.
+    if (!loadedRef.current || (err as { code?: string })?.code === 'permission-denied') applyProject(null);
+  }, [id, uid, applyProject]);
+
   const reload = useCallback(async () => {
     const seq = ++readSeqRef.current;
     const saveVersion = saveVersionRef.current;
+    let goingHome = false;
     // v0.38.0: `getProject` reads through `getProjects`, which now THROWS when
     // stored data is unreadable rather than silently reporting an empty list.
     // Without this catch that rejection is unhandled and the page sits on the
@@ -178,28 +223,38 @@ export function useProject(id: string) {
       }
       // v0.49.2 rule 4: nobody else changed it; keep the person's copy.
       if (hasUnsentEdit() && isOwnCopy(p)) return;
+      // C6: applying the account's value over an unsent edit (rule 5) drops a FAILED save waiting for its retry, and
+      // records it lost, rather than writing it over the change it was just replaced by.
+      if (hasUnsentEdit()) supersedeFailed();
       baseRef.current = p; // rules 3 and 5
       appliedSeqRef.current = seq;
       applyProject(p);
+      loadedRef.current = true;
+      setLoadState('loaded');
     } catch (err) {
       if (!mountedRef.current) return; // v0.49.2 rule 1
-      // v0.47.6 (A-01): the reader is leaving this project, so a refused read is
-      // the expected result, not a fault. Stay quiet and keep what is on screen
-      // until the page navigates away. See `leftProjects.ts`.
-      if ((err as { code?: string })?.code === 'permission-denied' && isLeaving(id)) return;
-      addToastGlobal(
-        describeStorageError(err, 'Failed to load project. Please check your connection.'),
-        'error',
-      );
-      applyProject(null);
+      if (readFailed(err) === 'home') goingHome = true;
     } finally {
-      if (mountedRef.current) setLoading(false);
+      // B4: leaving for Projects; "Project not found." must not flash before the route changes.
+      if (mountedRef.current && !goingHome) setLoading(false);
     }
-  }, [id, applyProject, repository, hasUnsentEdit, isOwnCopy]);
+  }, [id, applyProject, repository, hasUnsentEdit, isOwnCopy, supersedeFailed, readFailed]);
 
   useEffect(() => {
     reloadRef.current = reload;
   }, [reload]);
+
+  // The SPEC's §9: while this page is open, its copy is holdable at an ending, whole, from memory (M5). `isUnsent` is the
+  // queue's own probe, so the ending's snapshot tells this held work apart from unholdable work.
+  useEffect(() => registerHoldable({
+    isUnsent,
+    hold: () => {
+      const p = projectRef.current;
+      if (!p) return null;
+      // Only the owner's read carries `_isOwner`; any other reader holds a project someone shared with them.
+      return { sourceId: p.id, name: p.name, shared: (p as { _isOwner?: boolean })._isOwner !== true, project: p };
+    },
+  }), [isUnsent]);
 
   // v0.49.2 rule 1: nothing this hook started runs on after it unmounts.
   useEffect(() => {
@@ -306,9 +361,13 @@ export function useProject(id: string) {
     syncStackFlags();
   }, [persistProject, flush, syncStackFlags]);
 
+  useUnreachableRetry(loadState === 'unreachable', reload);
+
   return {
     project,
     loading,
+    loadState,
+    retryLoad: reload,
     updateProject,
     flush,
     undo,

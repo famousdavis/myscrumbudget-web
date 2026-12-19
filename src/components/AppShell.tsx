@@ -4,7 +4,8 @@
 
 'use client';
 
-import { usePathname } from 'next/navigation';
+import { useEffect } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { AppHeader } from '@/components/AppHeader';
 import { AppNav } from '@/components/AppNav';
 import { Footer } from '@/components/Footer';
@@ -16,6 +17,12 @@ import { PageGate, RepositoryGate } from '@/components/RepositoryProvider';
 import { CloudSyncProvider } from '@/components/CloudSyncProvider';
 import { INVITATIONS_ENABLED } from '@/lib/featureFlags';
 import { bodyCapped } from '@/lib/nav/activeNav';
+import { registerRouterReplace } from '@/features/account/lib/routerBridge';
+import { getSwitchGate, useGate } from '@/features/account/lib/sessionRuntime';
+import { EndingNotices, EndingOverlay } from '@/features/account/components/EndingSurface';
+import {
+  CandidatesLineNotice, MoveCandidatesSource, MovedLineNotice, MoveOfferHost,
+} from '@/features/account/components/MoveSurfaces';
 
 /**
  * The SPERT® Suite app frame around every MyScrumBudget screen (FRAME26, v0.45.0). It replaced the sidebar, `TopBar`
@@ -38,8 +45,22 @@ import { bodyCapped } from '@/lib/nav/activeNav';
  * a direct child of `main`, which the stylesheet leaves full width.
  */
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const capped = bodyCapped(usePathname());
+  const pathname = usePathname();
+  const capped = bodyCapped(pathname);
+  const router = useRouter();
+  const { closed } = useGate();
+
+  // The store and the endings move the page with the app router's `replace`, never a reload (§4.6 step 3, T9).
+  useEffect(() => registerRouterReplace((href) => router.replace(href)), [router]);
+
+  // C2: while the switch gate is closed, every committed path is reported; any but `/` is sent back to `/`. It runs on
+  // the close too, so a gate closed on `/` itself sees `/` without waiting for a navigation that will not come.
+  useEffect(() => {
+    if (closed) getSwitchGate().pathCommitted(pathname);
+  }, [closed, pathname]);
+
   return (
+    <>
     <div className="sf-app" data-sf="app">
       <a href="#main-content" className="sf-skip" data-sf="skip">
         Skip to main content
@@ -55,7 +76,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </MigrationGuard>
         )}
         <FirstRunBanner />
+        {/* What an ending says (§8): the Terms and elsewhere notices, third and fourth in ACCOUNT-CONTRACT §11.1's order,
+            before the caution. Outside PageGate, so it lives through the gate and the page's remount. */}
+        <EndingNotices />
         <LocalStorageWarningBanner />
+        {/* §11.1's places 6 and 7: the moved line (signed out) and the candidates line (signed in, Projects only). */}
+        <MovedLineNotice />
+        <CandidatesLineNotice />
       </div>
       <main
         id="main-content"
@@ -70,5 +97,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </main>
       <Footer />
     </div>
+    {/* The ending's question and live region (§8), after .sf-app as the toast container is: not part of the frame. */}
+    <EndingOverlay />
+    {/* The move's dialog, opened by the offer request (after a sign-in, D10, or "Review…"); outside every gate. */}
+    <MoveOfferHost />
+    <MoveCandidatesSource />
+    </>
   );
 }

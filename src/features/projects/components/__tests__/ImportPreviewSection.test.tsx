@@ -258,7 +258,11 @@ describe('ImportPreviewSection', () => {
     expect(screen.getByText('Projects (1 of 3 from file)')).toBeInTheDocument();
   });
 
-  it('cloud-mode hydration hint when mode=cloud, existingProjects empty, shownCount>0', () => {
+  // v0.50.0: B.3 REMOVED (APPROVED-WORDS B.3; the SPEC's §11). Signed in, the page waits for the account's list before
+  // it shows anything (§6.1), so "may still be loading" no longer happens. Rewritten in place from v0.49.3's "hint shown"
+  // case; its sibling "says the Projects page, not the dashboard" is retired (DELETED-TESTS item 2), its no-"dashboard"
+  // assertion moved here.
+  it('B.3 removed: no cloud-sync loading hint in cloud mode with an empty list', () => {
     render(
       <ImportPreviewSection
         preview={makePreview({ mode: 'cloud', existingProjects: [] })}
@@ -266,22 +270,11 @@ describe('ImportPreviewSection', () => {
         {...noopProps()}
       />,
     );
-    expect(
-      screen.getByText(/If you just enabled cloud sync, your existing projects may still be loading/i),
-    ).toBeInTheDocument();
-  });
-
-  it('cloud-mode hydration hint says "the Projects page", not "the dashboard" (v0.47.1, B1-b)', () => {
-    render(
-      <ImportPreviewSection
-        preview={makePreview({ mode: 'cloud', existingProjects: [] })}
-        isApplying={false}
-        {...noopProps()}
-      />,
-    );
-    expect(
-      screen.getByText(/Cancel and try again once the Projects page shows your projects\./),
-    ).toBeInTheDocument();
+    // Presence first (DELETED-TESTS I2-1/2): the section rendered, with the incoming project the line used to sit above.
+    expect(screen.getByText('Projects (1 incoming)')).toBeInTheDocument();
+    expect(screen.getByText('Demo')).toBeInTheDocument();
+    expect(screen.queryByText(/If you just enabled cloud sync/i)).toBeNull();
+    expect(screen.queryByText(/may still be loading/i)).toBeNull();
     expect(screen.queryByText(/dashboard/i)).toBeNull();
   });
 

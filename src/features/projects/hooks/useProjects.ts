@@ -11,14 +11,16 @@ import type { ProjectOwnership } from '@/lib/storage/repository';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { generateId } from '@/lib/utils/id';
 import { createBaselineReforecast } from '@/lib/utils/reforecast';
-import { ensureOriginRef, appendToChangeLog } from '@/lib/storage/fingerprint';
-import { cancelByKey } from '@/lib/storage/pendingSaveRegistry';
+import { recordOperation } from '@/features/account/lib/provenance';
+import { cancelByKey, trackSave } from '@/lib/storage/pendingSaveRegistry';
 import { nextCopyName, cloneProjectData } from '@/features/projects/lib/dashboardCard';
 import { addToastGlobal } from '@/components/Toast';
+import { useUnreachableRetry, type LoadState } from '@/features/account/hooks/useUnreachableRetry';
 import { describeStorageError, describeWriteError, StorageIntegrityError } from '@/lib/storage/localStorage';
 
 export function useProjects() {
-  const { repository, isCloud } = useRepository();
+  // `uid`: where this page's writes go, so where their operations are recorded (provenance.ts, B21).
+  const { repository, isCloud, uid } = useRepository();
   const [projects, setProjects] = useState<Project[]>([]);
   // v0.47.7: who owns each listed project, for the tile's Leave. Held BESIDE the
   // projects and never on them: the Project objects are what an export writes.
@@ -27,6 +29,9 @@ export function useProjects() {
   // v0.49.1: the stored project list exists but cannot be read at all. The
   // Projects page shows its own line for this state instead of the Welcome panel.
   const [unreadable, setUnreadable] = useState(false);
+  // v0.50.0 (§6.2): a first load that failed is unreachable: never the Welcome panel, never an empty list.
+  const [loadState, setLoadState] = useState<LoadState>('loading');
+  const loadedRef = useRef(false);
 
   /**
    * One preference seed per repository instance (v0.42.0).
@@ -77,12 +82,24 @@ export function useProjects() {
       });
   }, [repository]);
 
+  // v0.50.0 (the SPEC's §5.3): every write here is tracked by the registry, so an ending and Leave see it; and the
+  // preference writes (colour, archive, order) go ONE AT A TIME per page, each after the last settles: two
+  // overlapping transactions on the settings document can end on the earlier click (P15, measured up to 22/50).
+  const prefsChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const inPrefsTurn = useCallback(<T,>(write: () => Promise<T>): Promise<T> => {
+    const next = prefsChainRef.current.then(write, write);
+    prefsChainRef.current = next.catch(() => undefined);
+    return trackSave(next);
+  }, []);
+
   const reload = useCallback(async () => {
     try {
       const { projects: all, ownership: owners } = await repository.getProjectsWithOwners();
       setProjects(all);
       setOwnership(owners);
       setUnreadable(false);
+      loadedRef.current = true;
+      setLoadState('loaded');
       if (isCloud) seedProjectPrefs();
     } catch (err) {
       const code = (err as { code?: string })?.code;
@@ -112,13 +129,18 @@ export function useProjects() {
         setProjects([]);
         setOwnership({});
         setUnreadable(true);
+      } else if (!loadedRef.current) {
+        setLoadState('unreachable'); // §6.2: the body says so and the hook keeps trying; no toast
       } else {
+        // A later reload: the list keeps what loaded (§6.1) and the kept toast says why.
         addToastGlobal('Failed to load projects. Please check your connection.', 'error');
       }
     } finally {
       setLoading(false);
     }
   }, [repository, isCloud, seedProjectPrefs]);
+
+  useUnreachableRetry(loadState === 'unreachable', reload);
 
   // Fetch-on-mount + cloudSyncBus subscription — externally driven, not cascading.
   useEffect(() => {
@@ -152,7 +174,7 @@ export function useProjects() {
         activeReforecastId: baseline.id,
       };
       try {
-        await repository.createProject(project);
+        await trackSave(repository.createProject(project));
       } catch (err) {
         addToastGlobal(
           describeWriteError(err, 'Failed to create project. Please check your connection.'),
@@ -160,12 +182,11 @@ export function useProjects() {
         );
         throw err;
       }
-      ensureOriginRef();
-      appendToChangeLog({ op: 'add', entity: 'project', id: project.id });
+      recordOperation(uid, { op: 'add', entity: 'project', id: project.id }, { origin: true });
       await reload();
       return project;
     },
-    [reload, repository]
+    [reload, repository, uid]
   );
 
   const deleteProject = useCallback(
@@ -176,7 +197,7 @@ export function useProjects() {
       // already in-flight over the network is not aborted (~200ms residual).
       cancelByKey(id);
       try {
-        await repository.deleteProject(id);
+        await trackSave(repository.deleteProject(id));
       } catch (err) {
         addToastGlobal(
           describeWriteError(err, 'Failed to delete project. Please check your connection.'),
@@ -184,10 +205,10 @@ export function useProjects() {
         );
         return;
       }
-      appendToChangeLog({ op: 'delete', entity: 'project', id });
+      recordOperation(uid, { op: 'delete', entity: 'project', id });
       await reload();
     },
-    [reload, repository]
+    [reload, repository, uid]
   );
 
   const reorderProjects = useCallback(
@@ -200,7 +221,7 @@ export function useProjects() {
           .filter((p): p is Project => p !== undefined);
       });
       try {
-        await repository.reorderProjects(orderedIds);
+        await inPrefsTurn(() => repository.reorderProjects(orderedIds));
       } catch (err) {
         addToastGlobal(
           describeWriteError(err, 'Failed to reorder projects. Please check your connection.'),
@@ -225,7 +246,7 @@ export function useProjects() {
       // every sibling mutation already pays.
       await reload();
     },
-    [reload, repository]
+    [reload, repository, inPrefsTurn]
   );
 
   /**
@@ -243,7 +264,7 @@ export function useProjects() {
         // change it for every member of a shared project, and reading the project
         // first only ever existed to avoid clobbering a concurrent edit with a
         // whole-object save. A patch clobbers nothing.
-        await repository.writeProjectPrefs([{ id, color: color ?? null }]);
+        await inPrefsTurn(() => repository.writeProjectPrefs([{ id, color: color ?? null }]));
       } catch (err) {
         addToastGlobal(
           describeWriteError(err, 'Failed to update project colour. Please check your connection.'),
@@ -253,7 +274,7 @@ export function useProjects() {
       }
       await reload();
     },
-    [reload, repository]
+    [reload, repository, inPrefsTurn]
   );
 
   /**
@@ -270,7 +291,7 @@ export function useProjects() {
       try {
         // v0.42.0: archiving hides the project from THIS reader's dashboard. It
         // used to hide it from everyone's, the owner's included.
-        await repository.writeProjectPrefs([{ id, archived: true }]);
+        await inPrefsTurn(() => repository.writeProjectPrefs([{ id, archived: true }]));
       } catch (err) {
         addToastGlobal(
           describeWriteError(err, 'Failed to archive project. Please check your connection.'),
@@ -278,10 +299,10 @@ export function useProjects() {
         );
         return;
       }
-      appendToChangeLog({ op: 'archive', entity: 'project', id });
+      recordOperation(uid, { op: 'archive', entity: 'project', id });
       await reload();
     },
-    [reload, repository]
+    [reload, repository, inPrefsTurn, uid]
   );
 
   /**
@@ -295,7 +316,7 @@ export function useProjects() {
       try {
         // `null` CLEARS the preference — the same "strip, never store false"
         // semantic the field has always had on a stored project.
-        await repository.writeProjectPrefs([{ id, archived: null }]);
+        await inPrefsTurn(() => repository.writeProjectPrefs([{ id, archived: null }]));
       } catch (err) {
         addToastGlobal(
           describeWriteError(err, 'Failed to unarchive project. Please check your connection.'),
@@ -303,10 +324,10 @@ export function useProjects() {
         );
         return;
       }
-      appendToChangeLog({ op: 'unarchive', entity: 'project', id });
+      recordOperation(uid, { op: 'unarchive', entity: 'project', id });
       await reload();
     },
-    [reload, repository]
+    [reload, repository, inPrefsTurn, uid]
   );
 
   /**
@@ -325,7 +346,7 @@ export function useProjects() {
         const all = await repository.getProjects();
         const newName = nextCopyName(source.name, all.map((p) => p.name));
         clone = cloneProjectData(source, newName);
-        await repository.createProject(clone);
+        await trackSave(repository.createProject(clone));
         // v0.42.0: the clone keeps the colour the CLONER sees on the source —
         // `createProject` no longer carries it — while `archived` is dropped by
         // `cloneProjectData`, so a clone of an archived project is born active.
@@ -333,7 +354,7 @@ export function useProjects() {
         // stored, and harmless; in cloud mode it is the only thing that carries
         // the colour at all.
         if (clone.color) {
-          await repository.writeProjectPrefs([{ id: clone.id, color: clone.color }]);
+          await inPrefsTurn(() => repository.writeProjectPrefs([{ id: clone.id, color: clone.color }]));
         }
       } catch (err) {
         addToastGlobal(
@@ -342,12 +363,11 @@ export function useProjects() {
         );
         return null;
       }
-      ensureOriginRef();
-      appendToChangeLog({ op: 'add', entity: 'project', id: clone.id });
+      recordOperation(uid, { op: 'add', entity: 'project', id: clone.id }, { origin: true });
       await reload();
       return clone;
     },
-    [reload, repository]
+    [reload, repository, inPrefsTurn, uid]
   );
 
   /**
@@ -388,6 +408,7 @@ export function useProjects() {
     ownership,
     loading,
     unreadable,
+    loadState,
     reload,
     createProject,
     deleteProject,

@@ -92,7 +92,7 @@ const h = vi.hoisted(() => {
       if (ack) await ack;
     },
   };
-  const repoValue = { repository: repo, mode: 'cloud' as const, isCloud: true, switchMode: () => {} };
+  const repoValue = { repository: repo, isCloud: true };
   return { state, repoValue, user: { uid: 'u1' } };
 });
 
@@ -113,6 +113,14 @@ vi.mock('firebase/firestore', async () => {
 vi.mock('@/lib/firebase/config', () => ({ db: {} as unknown }));
 vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ user: h.user }) }));
 vi.mock('@/components/RepositoryProvider', () => ({ useRepository: () => h.repoValue }));
+// v0.50.0 (G37): useCloudSync is keyed by the session. ONE session object across renders, signed in as `h.user`.
+vi.mock('@/features/account/lib/sessionRuntime', () => {
+  const session = {
+    status: 'signedIn', user: { uid: h.user.uid, displayName: null, email: null },
+    generation: 0, restoreTimedOut: false, ending: null, nullDuringEnding: false,
+  };
+  return { useSession: () => session, useListenerKey: () => 0, isCurrentSessionUid: () => true };
+});
 vi.mock('@/components/Toast', () => ({ addToastGlobal: vi.fn() }));
 
 import { addToastGlobal } from '@/components/Toast';

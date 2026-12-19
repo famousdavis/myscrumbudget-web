@@ -418,3 +418,16 @@ describe('ProjectCard — Leave in Delete’s place (A-01 tile Leave, v0.47.7)',
     expect(tokens(h3)).not.toContain('pr-24');
   });
 });
+
+describe('ProjectCard — a kept copy is marked (contract §7.4, v0.50.0)', () => {
+  it('kept: the tile carries the module\'s marker inside its link; not kept: none', () => {
+    const { unmount } = render(<ProjectCard project={makeProject()} {...noopProps} kept />);
+    const marker = screen.getByText("Copy · changes here don't reach your account");
+    expect(marker.getAttribute('data-msb')).toBe('kept-copy');
+    expect(marker.closest('a')?.getAttribute('href')).toBe('/projects/p1');
+    unmount();
+    render(<ProjectCard project={makeProject()} {...noopProps} />);
+    expect(screen.getByRole('heading', { level: 3 }).textContent, 'the same tile rendered').toContain('Apollo');
+    expect(screen.queryByText(/changes here don't reach your account/)).toBeNull();
+  });
+});

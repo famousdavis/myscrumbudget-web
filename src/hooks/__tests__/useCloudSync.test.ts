@@ -43,7 +43,11 @@ const h = vi.hoisted(() => {
     subs: [] as { onNext: SnapHandler; onError: ErrHandler }[],
     unsubCalls: 0,
     user: { uid: 'u1' } as { uid: string } | null,
-    mode: 'cloud' as 'local' | 'cloud',
+    /** The session's status (v0.50.0: the listener is keyed by the session, G37). */
+    status: 'signedIn' as 'restoring' | 'signedOut' | 'signedIn',
+    listenerKey: 0,
+    /** What `isCurrentSessionUid` answers: false once the person is no longer this page's. */
+    current: true,
   };
   return {
     state,
@@ -76,21 +80,16 @@ vi.mock('firebase/firestore', async () => {
 // ⚠️ Without this the hook early-returns and nothing below executes. See header.
 vi.mock('@/lib/firebase/config', () => ({ db: {} as unknown }));
 
-vi.mock('@/components/AuthProvider', () => ({
-  useAuth: () => ({ user: h.state.user }),
-}));
-
-// The hook now takes the storage mode from provider STATE rather than reading
-// localStorage imperatively, so the mode is driven from here. The returned
-// object is rebuilt per call deliberately: this hook memoises nothing on it,
-// and the tests need `mode` to change between renders.
-vi.mock('@/components/RepositoryProvider', () => ({
-  useRepository: () => ({
-    repository: {} as unknown,
-    mode: h.state.mode,
-    isCloud: h.state.mode === 'cloud',
-    switchMode: () => {},
+// v0.50.0 (G37): the hook is keyed by the SESSION and the listener key, and its error path checks the person first.
+// The session object is rebuilt per call on purpose: the hook keys on the uid string, never on the object.
+vi.mock('@/features/account/lib/sessionRuntime', () => ({
+  useSession: () => ({
+    status: h.state.status,
+    user: h.state.status === 'signedIn' && h.state.user ? { uid: h.state.user.uid, displayName: null, email: null } : null,
+    generation: 0, restoreTimedOut: false, ending: null, nullDuringEnding: false,
   }),
+  useListenerKey: () => h.state.listenerKey,
+  isCurrentSessionUid: () => h.state.current,
 }));
 
 import { useCloudSync } from '../useCloudSync';
@@ -113,7 +112,9 @@ beforeEach(() => {
   h.state.unsubCalls = 0;
   h.state.user = { uid: 'u1' };
   localStorage.clear();
-  h.state.mode = 'cloud';
+  h.state.status = 'signedIn';
+  h.state.listenerKey = 0;
+  h.state.current = true;
   events = [];
   unsubscribeBus = cloudSyncBus.subscribe((e) => events.push(e));
 });
@@ -140,19 +141,21 @@ describe('mock self-check — nothing below is meaningful without this', () => {
 });
 
 describe('useCloudSync — subscription guard', () => {
-  it('does not subscribe in local mode', () => {
-    h.state.mode = 'local';
+  it('does not subscribe while a restore is unsettled, even with msb:storageMode set to cloud', () => {
+    localStorage.setItem('msb:storageMode', 'cloud');
+    h.state.status = 'restoring';
     renderHook(() => useCloudSync());
     expect(h.state.subs).toHaveLength(0);
   });
 
-  it('does not subscribe without a signed-in user', () => {
+  it('does not subscribe signed out', () => {
+    h.state.status = 'signedOut';
     h.state.user = null;
     renderHook(() => useCloudSync());
     expect(h.state.subs).toHaveLength(0);
   });
 
-  it('subscribes to exactly two listeners in cloud mode with a user', () => {
+  it('subscribes to exactly two listeners when signed in and settled', () => {
     renderHook(() => useCloudSync());
     expect(h.state.subs).toHaveLength(2);
   });
@@ -162,6 +165,31 @@ describe('useCloudSync — subscription guard', () => {
     expect(h.state.unsubCalls).toBe(0);
     unmount();
     expect(h.state.unsubCalls).toBe(2);
+  });
+});
+
+describe('useCloudSync — keyed by the session (G37)', () => {
+  it('a bumped listener key stops both listeners and subscribes a fresh pair', () => {
+    const { rerender } = renderHook(() => useCloudSync());
+    expect(h.state.subs).toHaveLength(2);
+    h.state.listenerKey = 1;
+    rerender();
+    expect(h.state.unsubCalls).toBe(2);
+    expect(h.state.subs).toHaveLength(4);
+  });
+
+  it('an error from a listener whose person is no longer this page\'s says nothing: no toast, no event', () => {
+    const toast = vi.spyOn(Toast, 'addToastGlobal').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderHook(() => useCloudSync());
+    h.state.current = false;
+    act(() => {
+      h.state.subs[PROJECTS].onError({ code: 'unavailable' });
+      h.state.subs[SETTINGS].onError({ code: 'permission-denied' });
+    });
+    expect(toast).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+    expect(log).not.toHaveBeenCalled();
   });
 });
 

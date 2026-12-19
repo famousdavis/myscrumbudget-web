@@ -10,7 +10,6 @@ import { CollapsibleSection } from '@/components/CollapsibleSection';
 import { ConfirmDialog } from '@/components/BaseDialog';
 import { useToast } from '@/components/Toast';
 import { useRepository } from '@/components/RepositoryProvider';
-import { getStorageMode } from '@/lib/storage/storageMode';
 import {
   getProjectSharing,
   type ProjectMember,
@@ -56,14 +55,15 @@ export function BulkSharingSection({
 }: BulkSharingSectionProps) {
   const { user } = useAuth();
   const { addToast } = useToast();
-  const { isCloud: repositoryIsCloud } = useRepository();
+  // v0.50.0: there is no storage mode (SPEC §1). The page is on the account exactly when the session is signed in and
+  // settled, which is what the provider's `isCloud` says; `msb:storageMode` is read by the boot alone.
+  const { isCloud } = useRepository();
 
   const baseId = useId();
   const emailsId = `${baseId}-emails`;
   const roleId = `${baseId}-role`;
   const roleHelpId = `${baseId}-role-help`;
 
-  const isCloud = getStorageMode() === 'cloud';
   // Lazy initial state: skip the loading flicker for local-mode users (matches
   // SharingSection's gating). Cloud users start in 'loading' until the initial
   // fetch resolves.
@@ -102,7 +102,7 @@ export function BulkSharingSection({
         // The OWNER PANEL keeps its role gate (unchanged); Leave is decided by
         // canLeaveProject, on the owner FIELD.
         const isOwner = mems.some(m => m.uid === user.uid && m.role === 'owner');
-        const memberStatus = canLeaveProject(repositoryIsCloud, user.uid, owner, mems.some(m => m.uid === user.uid)) ? 'member' : 'not-owner';
+        const memberStatus = canLeaveProject(isCloud, user.uid, owner, mems.some(m => m.uid === user.uid)) ? 'member' : 'not-owner';
         setOwnerStatus(isOwner ? 'owner' : memberStatus);
       } else {
         // Transient network errors surface a visible message instead of
@@ -117,7 +117,7 @@ export function BulkSharingSection({
         setPendingInvites([]);
       }
     });
-  }, [projectId, user?.uid, isCloud, repositoryIsCloud]);
+  }, [projectId, user?.uid, isCloud]);
 
   if (ownerStatus === 'loading') return null;
   if (ownerStatus === 'not-owner') return null;
@@ -130,7 +130,7 @@ export function BulkSharingSection({
       </CollapsibleSection>
     );
   }
-  const leaveControl = user?.uid && canLeaveProject(repositoryIsCloud, user.uid, ownerUid, (members ?? []).some(m => m.uid === user.uid))
+  const leaveControl = user?.uid && canLeaveProject(isCloud, user.uid, ownerUid, (members ?? []).some(m => m.uid === user.uid))
     ? (
       <LeaveProjectControl
         projectId={projectId}

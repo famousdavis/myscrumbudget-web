@@ -57,7 +57,9 @@ const { repo } = await vi.hoisted(async () => {
   return { repo: createLocalStorageRepository() };
 });
 vi.mock('@/components/RepositoryProvider', () => {
-  const value = { repository: repo, mode: 'local' as const, isCloud: false, switchMode: vi.fn() };
+  // v0.50.0 (R2): `uid` is the context's own field (null = signed out). Without it an operation's record was dropped as
+  // an ended session's (provenance.ts).
+  const value = { repository: repo, isCloud: false, uid: null };
   return { useRepository: () => value };
 });
 // v0.47.7: the page reads the signed-in uid for the tile's Leave gate. Local
@@ -67,6 +69,7 @@ vi.mock('@/components/AuthProvider', () => {
   return { useAuth: () => value };
 });
 import type { Project } from '@/types/domain';
+import { clearStoredKeys } from '@/test/clearStoredKeys';
 
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: unknown; children: ReactNode }) => (
@@ -175,7 +178,7 @@ function dropAt(el: Element, clientX: number, clientY: number) {
 
 beforeEach(async () => {
   localStorage.clear();
-  await repo.clear();
+  clearStoredKeys();
 });
 
 describe('DashboardPage — project grid', () => {
@@ -648,15 +651,61 @@ describe('DashboardPage — an unreadable project list (v0.49.1)', () => {
     expect(said?.classList.contains('sr-only'), 'the new-tab words are for screen readers').toBe(true);
   });
 
-  it('[REGRESSION] any other load failure keeps the connection toast and the Welcome panel, as before', async () => {
+  // v0.50.0 (§6.2), REWRITTEN IN PLACE: at v0.49.x a failed first load toasted over the Welcome panel. Now it is the
+  // unreachable body, with no toast and never the Welcome panel; the kept toast is for a later reload only
+  // (useProjects.test.ts pins its words). Try again reads again.
+  it('[REGRESSION, rewritten v0.50.0] any other first-load failure: the unreachable body, no toast, no Welcome panel', async () => {
     const spy = vi.spyOn(repo, 'getProjectsWithOwners').mockRejectedValueOnce(new Error('Network unavailable'));
     renderDashboard();
 
-    await waitFor(() =>
-      expect(toastTexts().some((t) => t.includes('Failed to load projects. Please check your connection.'))).toBe(true),
-    );
-    expect(screen.getByRole('heading', { level: 2, name: 'Welcome to MyScrumBudget™' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain("Couldn't reach your account."));
+    expect(toastTexts().some((t) => t.includes('Failed to load projects'))).toBe(false);
+    expect(screen.queryByRole('heading', { level: 2, name: 'Welcome to MyScrumBudget™' })).toBeNull();
     expect(screen.queryByText(/Your saved projects could not be read/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 2, name: 'Welcome to MyScrumBudget™' })).toBeInTheDocument());
     spy.mockRestore();
+  });
+});
+
+describe('DashboardPage — kept copies are marked signed out (contract §7.4, v0.50.0)', () => {
+  const MARKER = "Copy · changes here don't reach your account";
+  const record = (state: 'kept' | 'moved' | 'pending') => ({ accountId: 'acc', at: '2026-12-18', fp: 'sent-fp', state, name: 'x' });
+
+  it('signed out: a kept copy of any account is marked, edited or not; a moved or pending record, or none, is not', async () => {
+    const { writeUploadRecord } = await import('@/features/account/lib/holds');
+    await repo.saveProject(makeProject('a', 'Apollo'));
+    await repo.saveProject(makeProject('b', 'Borealis'));
+    await repo.saveProject(makeProject('c', 'Cassini'));
+    await repo.saveProject(makeProject('d', 'Dawn'));
+    writeUploadRecord(localStorage, 'ada', 'a', record('kept')); // its fp is not the copy's: an edited kept copy
+    writeUploadRecord(localStorage, 'bea', 'b', record('kept')); // another account's record
+    writeUploadRecord(localStorage, 'ada', 'c', record('moved'));
+    renderDashboard();
+    await waitFor(() => expect(within(cardFor('Apollo')).queryByText(MARKER)).not.toBeNull());
+    expect(within(cardFor('Borealis')).queryByText(MARKER), 'another account').not.toBeNull();
+    expect(within(cardFor('Cassini')).queryByText(MARKER), 'a moved record').toBeNull();
+    expect(within(cardFor('Dawn')).queryByText(MARKER), 'no record').toBeNull();
+  });
+
+  it('signed in: no tile is marked, though this browser holds a kept record for the same id', async () => {
+    const { writeUploadRecord } = await import('@/features/account/lib/holds');
+    const { useRepository } = await import('@/components/RepositoryProvider');
+    const ctx = useRepository() as unknown as { isCloud: boolean };
+    await repo.saveProject(makeProject('a', 'Apollo'));
+    writeUploadRecord(localStorage, 'ada', 'a', record('kept'));
+    ctx.isCloud = true;
+    try {
+      const { unmount } = renderDashboard();
+      await waitFor(() => expect(screen.getByText('Apollo')).toBeInTheDocument());
+      await new Promise((r) => setTimeout(r, 0)); // the effect that would mark it has run
+      expect(screen.queryByText(MARKER), 'signed in').toBeNull();
+      unmount();
+    } finally {
+      ctx.isCloud = false;
+    }
+    renderDashboard(); // control: the same browser, signed out, marks it
+    await waitFor(() => expect(within(cardFor('Apollo')).queryByText(MARKER), 'signed out').not.toBeNull());
   });
 });

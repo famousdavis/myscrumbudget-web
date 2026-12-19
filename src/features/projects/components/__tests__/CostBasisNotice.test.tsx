@@ -48,8 +48,8 @@ vi.mock('next/link', () => ({
 const repoContext = vi.hoisted(() => ({ isCloud: true }));
 vi.mock('@/components/RepositoryProvider', () => ({
   useRepository: () => ({
-    repository: {}, mode: repoContext.isCloud ? 'cloud' : 'local',
-    isCloud: repoContext.isCloud, switchMode: vi.fn(),
+    repository: {},
+    isCloud: repoContext.isCloud,
   }),
 }));
 

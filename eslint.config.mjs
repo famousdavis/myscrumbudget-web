@@ -12,7 +12,7 @@ const eslintConfig = defineConfig([
   // mid-run, deliberately mutated source. Linting them reported 522 problems
   // against an accepted baseline of 14, all of them from duplicated files.
   // reports/ is Stryker's generated output. Both are build artifacts.
-  { ignores: [".claude/**", ".stryker-tmp/**", "reports/**"] },
+  { ignores: [".claude/**", ".stryker-tmp/**", "reports/**", "testdata/**"] }, // testdata/v0.49.3: v0.49.3's own files (C11)
   // Cognitive complexity only — NOT sonarjs.configs.recommended. The plugin is
   // here to answer "where is this code hard to change safely?", which is the one
   // question scripts/measure-complexity.mjs needs it present for. Threshold 15

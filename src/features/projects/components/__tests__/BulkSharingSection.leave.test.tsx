@@ -22,7 +22,6 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent, act, cleanup } from '@testing-library/react';
 import type { ProjectMember } from '@/lib/firebase/sharing';
 
-let storageMode: 'local' | 'cloud' = 'cloud';
 let repoIsCloud = true;
 let currentUid = 'e1';
 let ownerUid: string | null = 'o1';
@@ -38,7 +37,6 @@ const m = (uid: string, role: ProjectMember['role']): ProjectMember =>
   ({ uid, role, email: `${uid}@example.com`, displayName: uid.toUpperCase() });
 
 vi.mock('@/lib/firebase/config', () => ({ db: {}, auth: {}, functions: {}, app: null, isFirebaseAvailable: false }));
-vi.mock('@/lib/storage/storageMode', () => ({ getStorageMode: () => storageMode }));
 vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ user: { uid: currentUid } }) }));
 vi.mock('@/components/RepositoryProvider', () => ({
   useRepository: () => ({ isCloud: repoIsCloud, repository: { deleteProject: repoDelete } }),
@@ -94,7 +92,7 @@ async function confirmLeave() {
 }
 
 beforeEach(() => {
-  storageMode = 'cloud';
+  localStorage.clear();
   repoIsCloud = true;
   currentUid = 'e1';
   ownerUid = 'o1';
@@ -142,15 +140,15 @@ describe('who is offered Leave', () => {
     expect(await leaveButtonFor(), 'cloud editor: offered').not.toBeNull();
     cleanup();
 
-    storageMode = 'local';
     repoIsCloud = false;
     const local = renderSection();
     await waitFor(() => expect(local.container).toBeEmptyDOMElement());
     cleanup();
 
     // The v0.41.0 state: the stored mode says cloud, the provider hands out the
-    // local repository.
-    storageMode = 'cloud';
+    // local repository. v0.50.0 (W5): the legacy key is in real storage and the
+    // component never reads it (the boot alone does); the provider decides.
+    localStorage.setItem('msb:storageMode', 'cloud');
     repoIsCloud = false;
     renderSection();
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Leave project' })).toBeNull());

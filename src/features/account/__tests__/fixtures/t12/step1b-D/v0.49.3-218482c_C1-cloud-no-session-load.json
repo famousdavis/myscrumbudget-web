@@ -1,0 +1,19 @@
+{
+  "release": "v0.49.3-218482c",
+  "scenario": "C1-cloud-no-session-load",
+  "notes": [
+    "A1-cloud, then the session ended between visits (no performSignOutCleanup: AuthProvider's first report is null, no transition); next load signed out, mode still cloud; nothing done yet"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:changeLog": "[{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"98c667ea-4d60-4d5d-8c5f-9290dee51599\",\"t\":1797553359},{\"op\":\"add\",\"entity\":\"project\",\"id\":\"bb95ca45-ca98-463d-8057-34ce4d9d33d9\",\"t\":1797553359},{\"op\":\"add\",\"entity\":\"reforecast\",\"id\":\"c46f5225-cdfe-4545-98de-cc9a7ed47d35\",\"t\":1797553360},{\"op\":\"archive\",\"entity\":\"project\",\"id\":\"bb95ca45-ca98-463d-8057-34ce4d9d33d9\",\"t\":1797553360}]",
+    "msb:exportAttribution": "{\"name\":\"Cloud Person A1\",\"id\":\"CP-A1\"}",
+    "msb:hasUploadedToCloud": "true",
+    "msb:originRef": "ada",
+    "msb:storageMode": "cloud",
+    "msb:theme": "system",
+    "spert_firstRun_seen": "true",
+    "spert_tos_accepted_version": "10-26-2026"
+  },
+  "sessionStorage": {}
+}

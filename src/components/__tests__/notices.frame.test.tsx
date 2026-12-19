@@ -24,7 +24,7 @@ vi.mock('@/hooks/useInvitationLanding', () => ({
   }),
 }));
 vi.mock('@/hooks/useSignInWithTosGate', () => ({
-  useSignInWithTosGate: () => ({ handleSignIn: () => {}, showTosModal: false, handleTosAccepted: () => {}, handleTosCancel: () => {}, signInError: null }),
+  useSignInWithTosGate: () => ({ handleSignIn: () => {}, showTosModal: false, handleTosAccepted: () => {}, handleTosCancel: () => {}, signInError: null, signingIn: null }),
 }));
 vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ user: null, loading: false }) }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/', useRouter: () => ({ push: () => {}, replace: () => {} }) }));
@@ -32,11 +32,31 @@ vi.mock('next/link', () => ({
   default: ({ children, ...rest }: { children: React.ReactNode }) => <a {...rest}>{children}</a>,
 }));
 
+// A settled person's repository (the caution's W5 cases sign in): every read answers, nothing is written.
+vi.mock('@/lib/storage/firestoreRepo', () => ({
+  createFirestoreRepository: () => new Proxy({}, {
+    get: (_t, prop) => (prop === 'then' ? undefined : () => Promise.resolve(prop === 'getProjects' ? [] : undefined)),
+  }),
+}));
+
+// v0.50.0 (item 2): an ending's notice, on demand (none by default, so the other cases see the slot as before).
+const ending = vi.hoisted(() => ({ notices: [] as Array<{ id: number; lines: string[] }> }));
+vi.mock('@/features/account/lib/endingSteps', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/account/lib/endingSteps')>();
+  return { ...actual, useEndingUi: () => ({ ...actual.useEndingUi(), notices: ending.notices }) };
+});
+
 import { Shell } from './shellTestHarness';
+import { termsSignOutNotice } from '@/lib/spert-account';
+import { APP_WORDS } from '@/features/account/lib/words';
+import { getSessionStore, resetSessionRuntimeForTests } from '@/features/account/lib/sessionRuntime';
+import { act } from '@testing-library/react';
 
 beforeEach(() => {
   localStorage.clear();
+  resetSessionRuntimeForTests(); // the module-singleton session store
   hook.state = 'pre_auth';
+  ending.notices = [];
   window.matchMedia = vi.fn().mockImplementation(() => ({
     matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
   })) as unknown as typeof window.matchMedia;
@@ -61,6 +81,14 @@ describe('the notices slot', () => {
     expect(main.contains(slot)).toBe(false);
     expect(slot.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(main.contains(screen.getByTestId('page'))).toBe(true);
+  });
+
+  it('an ending\'s Terms notice sits third, after the first-run banner and before the caution (ACCOUNT-CONTRACT §11.1)', async () => {
+    ending.notices = [{ id: 1, lines: [termsSignOutNotice(APP_WORDS)] }];
+    const { slot } = await renderShell();
+    const endingNotice = slot.querySelector<HTMLElement>('[data-msb="ending-notice"]')!;
+    expect(endingNotice.textContent).toContain(termsSignOutNotice(APP_WORDS));
+    expect([...slot.children]).toEqual([invitation(), terms(), endingNotice, caution()]);
   });
 
   it("keeps each notice's own dismissal: terms for good, the caution for this page load", async () => {
@@ -120,5 +148,21 @@ describe('each notice on the frame', () => {
       expect(screen.getByRole('button', { name }).classList.contains('sf-notice-dismiss')).toBe(false);
     }
     for (const b of dismiss) expect(b.getAttribute('type')).toBe('button');
+  });
+});
+
+describe('the caution follows the session, never a stored mode (v0.50.0, W5)', () => {
+  it('nobody signed in, with a legacy stored mode of cloud: the caution shows (v0.49.3 hid it)', async () => {
+    localStorage.setItem('msb:storageMode', 'cloud');
+    await renderShell();
+    expect(screen.getByText(/Your data exists only in this browser/)).toBeInTheDocument();
+  });
+
+  it('a settled person is on the account: the caution goes', async () => {
+    await renderShell();
+    expect(screen.getByText(/Your data exists only in this browser/)).toBeInTheDocument();
+    await act(async () => { await getSessionStore().report({ uid: 'ada', displayName: 'Ada', email: null }); });
+    expect(getSessionStore().getState().status, 'precondition: settled').toBe('signedIn');
+    expect(screen.queryByText(/Your data exists only in this browser/)).not.toBeInTheDocument();
   });
 });

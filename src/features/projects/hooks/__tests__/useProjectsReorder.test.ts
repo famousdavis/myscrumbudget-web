@@ -24,11 +24,12 @@ const { repo } = await vi.hoisted(async () => {
   return { repo: createLocalStorageRepository() };
 });
 vi.mock('@/components/RepositoryProvider', () => {
-  const value = { repository: repo, mode: 'local' as const, isCloud: false, switchMode: vi.fn() };
+  const value = { repository: repo, isCloud: false };
   return { useRepository: () => value };
 });
 
 import { useProjects } from '../useProjects';
+import { clearStoredKeys } from '@/test/clearStoredKeys';
 
 function makeProject(id: string): Project {
   return {
@@ -60,7 +61,7 @@ const storedIds = async () => (await repo.getProjects()).map((p) => p.id);
 describe('useProjects — reorderProjects against a list this tab never saw', () => {
   beforeEach(async () => {
     localStorage.clear();
-    await repo.clear();
+    clearStoredKeys();
   });
 
   it('keeps a project written by another tab, in storage AND on screen', async () => {

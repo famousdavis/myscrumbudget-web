@@ -20,8 +20,8 @@
  *     ownerStatus 'error'      -> an error card
  *     ownerStatus 'owner'      -> the 186-line body
  *
- * `not-owner` is the lazy initial state whenever `getStorageMode()` is not
- * 'cloud', which is what a test renders into unless it says otherwise. So a
+ * `not-owner` is the lazy initial state whenever the provider's `isCloud` is
+ * false (v0.50.0: there is no storage mode, SPEC §1), which is what a test renders into unless it says otherwise. So a
  * naive `render(<BulkSharingSection/>)` returns null, executes the gate and
  * nothing else, and PASSES — raising measured coverage while asserting nothing.
  * Same shape as the jsdom-canvas trap in v0.36.7.
@@ -39,7 +39,7 @@
  * describe the gate rather than the component.
  *
  * ⚠️ THE MOCK SET IS DERIVED FROM THE GATE, not from the double-mock idiom. The
- * gate is `getStorageMode() === 'cloud'` AND `useAuth().user.uid` AND
+ * gate is the provider's `isCloud` AND `useAuth().user.uid` AND
  * `getProjectMembers` resolving with this user as owner. None of those is
  * Firestore; the Firebase config mock is necessary (the invitations module
  * imports it) but nowhere near sufficient.
@@ -64,7 +64,7 @@ import type { PendingInvite } from '@/lib/firebase/invitation-types';
 
 const OWNER_UID = 'uid_owner';
 
-let storageMode: 'local' | 'cloud' = 'cloud';
+let isCloud = true;
 let currentUser: { uid: string } | null = { uid: OWNER_UID };
 let membersResult: (() => Promise<ProjectMember[]>) = async () => [
   { uid: OWNER_UID, role: 'owner', email: 'owner@example.com', displayName: 'Owner One' },
@@ -72,7 +72,6 @@ let membersResult: (() => Promise<ProjectMember[]>) = async () => [
 let pendingResult: (() => Promise<PendingInvite[]>) = async () => [];
 
 vi.mock('@/lib/firebase/config', () => ({ db: {}, auth: {}, functions: {}, app: null, isFirebaseAvailable: false }));
-vi.mock('@/lib/storage/storageMode', () => ({ getStorageMode: () => storageMode }));
 vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ user: currentUser }) }));
 vi.mock('@/lib/firebase/sharing', () => ({
   getProjectMembers: () => membersResult(),
@@ -84,9 +83,9 @@ vi.mock('@/lib/firebase/sharing', () => ({
     return { ownerUid: members.find(m => m.role === 'owner')?.uid ?? null, members };
   },
 }));
-// v0.47.6: the Leave gate reads isCloud from the repository provider; mirrored
-// from the same storageMode switch these tests already flip.
-vi.mock('@/components/RepositoryProvider', () => ({ useRepository: () => ({ isCloud: storageMode === 'cloud' }) }));
+// v0.50.0 (W5): the whole render gate reads `isCloud` from the repository provider (v0.47.6 already read it for Leave);
+// `msb:storageMode` is read by the boot alone.
+vi.mock('@/components/RepositoryProvider', () => ({ useRepository: () => ({ isCloud }) }));
 
 const toasts: { message: string; variant: string }[] = [];
 vi.mock('@/components/Toast', () => ({
@@ -113,7 +112,7 @@ function owner(over: Partial<ProjectMember> = {}): ProjectMember {
 }
 
 beforeEach(() => {
-  storageMode = 'cloud';
+  isCloud = true;
   currentUser = { uid: OWNER_UID };
   membersResult = async () => [owner()];
   pendingResult = async () => [];
@@ -124,7 +123,7 @@ beforeEach(() => {
 
 describe('the render gate — read this before any coverage number', () => {
   it('renders NOTHING in local mode (the default a naive test lands in)', () => {
-    storageMode = 'local';
+    isCloud = false;
     const { container } = render(<BulkSharingSection {...PROPS} />);
     // If this ever renders markup, the gate has moved and every assertion
     // below is testing something other than what it claims.

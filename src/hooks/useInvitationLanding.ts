@@ -4,13 +4,9 @@
 
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '@/components/AuthProvider';
 import { INVITATIONS_ENABLED } from '@/lib/featureFlags';
-import { createLocalStorageRepository } from '@/lib/storage/localStorage';
-import { useRepository } from '@/components/RepositoryProvider';
-import { setHasUploaded } from '@/lib/storage/cloudFlipHelpers';
-import { setOriginRef } from '@/lib/storage/fingerprint';
 import { mapInvitationError } from '@/lib/firebase/invitations';
 import {
   INVITE_CLAIM_SETTLED_EVENT,
@@ -174,7 +170,6 @@ export function describeClaimFailure(settled: InviteClaimSettledDetail | null): 
  * `spert:models-changed` in the same tab raise a banner for this token.
  */
 export function useInvitationLanding(): UseInvitationLandingResult {
-  const { mode, switchMode } = useRepository();
   const { user } = useAuth();
 
   // Lazy initial state — folds the old Effect 1 (SESSION_KEY check on mount)
@@ -198,49 +193,9 @@ export function useInvitationLanding(): UseInvitationLandingResult {
   // ---- (Effect 1 was the SESSION_KEY check; folded into the lazy initial
   //       state above to avoid setState-in-effect.) -------------------------
 
-  // ---- Effect 2: Storage mode auto-flip (one-shot per mount) ---------------
-  // React strict-mode dev double-mount recreates refs, so flipAttemptedRef is
-  // false on each actual mount. One flip attempt per real page load. Correct.
-  const flipAttemptedRef = useRef(false);
-  useEffect(() => {
-    if (flipAttemptedRef.current) return;
-    if (!INVITATIONS_ENABLED) return;
-    if (!sessionStorage.getItem(INVITE_SESSION_KEY)) return;
-    if (!user) return;
-    flipAttemptedRef.current = true;
-    void (async () => {
-      try {
-        // Always read LOCAL storage here — the active repository may be
-        // Firestore for cloud-mode users. The Lesson 28 gate is specifically
-        // about LOCAL unsynced data.
-        const localProjectCount = (await createLocalStorageRepository().getProjects()).length;
-        if (localProjectCount === 0 && mode !== 'cloud') {
-          // ⚠️ This is the ONLY flip that does not reload — the banner state
-          // machine must stay alive. The PAGE starts again (`PageGate`, v0.49.3),
-          // so nothing it read from this browser is saved to the account. Before v0.37.0 that made it the only path
-          // where cloud writes actually reached Firestore, because every other
-          // path reloaded away the module global it had just set. It is no
-          // longer special: switchMode re-derives the repository for every
-          // path, reload or not.
-          switchMode('cloud');
-          setHasUploaded();        // recorded only; nothing reads it
-          setOriginRef(user.uid);  // changelog origin fingerprint
-        }
-        // localProjectCount > 0: banner 'claimed' copy will instruct the user
-        // to flip via Settings to preserve their existing local data.
-      } catch (e) {
-        // v0.28.2 (L2): explicit SESSION_KEY cleanup on cloud-flip failure.
-        // Previously the 30s timer was the only path to clear it on this
-        // branch; now we drop it immediately so the banner does not linger
-        // in 'pre_auth' beyond the recoverable failure. log only the code.
-        try { sessionStorage.removeItem(INVITE_SESSION_KEY); } catch {}
-        console.warn(
-          '[useInvitationLanding] storage flip failed:',
-          (e as { code?: string })?.code ?? 'unknown',
-        );
-      }
-    })();
-  }, [user, mode, switchMode]);
+  // ---- Effect 2 (deleted in v0.50.0, W6 of the wiring): the storage-mode auto-flip. A signed-in landing used the
+  //       account by switching the stored mode when this browser held no project; there is no storage mode any more
+  //       (C§3.1, D1; SPEC §2's deletions), so a sign-in IS using the account and nothing is switched here. -------
 
   // ---- Effect 2b: SESSION_KEY cleanup on sign-out mid-claim (v0.28.2 / L3) -
   // If `user` becomes null while we are in 'claiming' (sign-out, token

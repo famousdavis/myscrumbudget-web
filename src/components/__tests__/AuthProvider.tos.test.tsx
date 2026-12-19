@@ -5,7 +5,7 @@
 /**
  * The Terms check AuthProvider runs when an auth state resolves.
  *
- * A first sign-in comes through TosConsentModal, which stores the current
+ * A first sign-in comes through the Terms dialog (v0.50.0; TosConsentModal before), which stores the current
  * edition in this browser before the popup opens, so the provider writes the
  * acceptance record. A session restored without that local acceptance must
  * not be stamped with the current edition: the provider trusts the record only
@@ -16,7 +16,7 @@
  * the invitation claim and the sign-out cleanup are spies.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import type { User } from 'firebase/auth';
@@ -32,7 +32,7 @@ const h = vi.hoisted(() => {
     listener: null as ((user: unknown) => void) | null,
     getDoc: vi.fn(),
     setDoc: vi.fn(),
-    performSignOutCleanup: vi.fn(),
+    ending: vi.fn(),
     writeSpertsuiteProfile: vi.fn(),
     writeMyscrumbudgetProfile: vi.fn(),
     claimPendingInvitationsAndNotify: vi.fn(),
@@ -56,13 +56,24 @@ vi.mock('@/lib/firebase/auth', () => ({
 vi.mock('firebase/firestore', () => ({
   doc: (_db: unknown, collection: string, id: string) => ({ path: `${collection}/${id}` }),
   getDoc: h.getDoc,
+  // v0.50.0 (the SPEC's §4.5): the Terms check reads the record FROM THE SERVER; this fake has no cache, so both reads
+  // answer from the same store.
+  getDocFromServer: h.getDoc,
   setDoc: h.setDoc,
   serverTimestamp: () => h.SERVER_TIMESTAMP,
 }));
 
-vi.mock('@/lib/auth/signOutCleanup', () => ({
-  performSignOutCleanup: h.performSignOutCleanup,
-}));
+// v0.50.0 (W4): the endings are `endings.ts`'s; observed here by which ran, for whom, then the store's completion.
+vi.mock('@/features/account/lib/endings', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/account/lib/endings')>();
+  return {
+    ...actual,
+    endWithoutChoice: async (d: { store: { completeEnding(): void } }, kind: string, u: { uid: string }) => {
+      h.ending(kind, u.uid);
+      d.store.completeEnding();
+    },
+  };
+});
 
 vi.mock('@/lib/firebase/profileWrites', () => ({
   writeSpertsuiteProfile: h.writeSpertsuiteProfile,
@@ -74,6 +85,7 @@ vi.mock('@/lib/firebase/claimPendingInvitations', () => ({
 }));
 
 import { AuthProvider, useAuth } from '../AuthProvider';
+import { resetSessionRuntimeForTests } from '@/features/account/lib/sessionRuntime';
 
 const UID = 'uid-ada';
 const ACCEPTANCE_PATH = `users/${UID}`;
@@ -88,9 +100,13 @@ function wrapper({ children }: { children: ReactNode }) {
   return <AuthProvider>{children}</AuthProvider>;
 }
 
-/** Mount the provider and resolve the auth state to `user`. */
-async function resolveAuth(user: User | null) {
+/**
+ * Mount the provider and resolve the auth state to `user`. `interactive`: the report follows this page's own sign-in
+ * popup (v0.50.0, the SPEC's §4.5: only then, or for a pending one, is the acceptance record written).
+ */
+async function resolveAuth(user: User | null, interactive = false) {
   const { result } = renderHook(() => useAuth(), { wrapper });
+  if (interactive) await act(async () => { await result.current.signInWithGoogle(); });
   await act(async () => {
     h.listener?.(user);
   });
@@ -106,6 +122,7 @@ function acceptanceWrites() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetSessionRuntimeForTests();
   localStorage.clear();
   h.store.clear();
   h.listener = null;
@@ -116,9 +133,16 @@ beforeEach(() => {
   h.setDoc.mockImplementation(async (ref: { path: string }, data: DocData, options?: { merge?: boolean }) => {
     h.store.set(ref.path, options?.merge ? { ...h.store.get(ref.path), ...data } : { ...data });
   });
-  h.performSignOutCleanup.mockResolvedValue(undefined);
+  h.ending.mockReset();
   h.writeSpertsuiteProfile.mockResolvedValue(undefined);
   h.writeMyscrumbudgetProfile.mockResolvedValue(undefined);
+});
+
+// W5: a sign-in's settle now awaits §4.6's in-place steps (a blur task, a flush). A test that answers the Terms read
+// last ("does not sign the user back in…") leaves that settle running; drained here, or its generation bump lands in
+// the next test and abandons that test's settle.
+afterEach(async () => {
+  await act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); });
 });
 
 describe('AuthProvider — a session restored without the current acceptance in this browser', () => {
@@ -127,7 +151,8 @@ describe('AuthProvider — a session restored without the current acceptance in 
     h.store.set(ACCEPTANCE_PATH, { tosVersion: '10-05-2026' });
     const result = await resolveAuth(USER);
 
-    expect(h.performSignOutCleanup).toHaveBeenCalledTimes(1);
+    expect(h.ending).toHaveBeenCalledTimes(1);
+    expect(h.ending).toHaveBeenCalledWith('terms', UID);
     expect(acceptanceWrites()).toHaveLength(0);
     expect(h.store.get(ACCEPTANCE_PATH)).toEqual({ tosVersion: '10-05-2026' });
     expect(h.writeSpertsuiteProfile).not.toHaveBeenCalled();
@@ -139,7 +164,8 @@ describe('AuthProvider — a session restored without the current acceptance in 
   it('signs out, writing nothing, when there is no acceptance record', async () => {
     const result = await resolveAuth(USER);
 
-    expect(h.performSignOutCleanup).toHaveBeenCalledTimes(1);
+    expect(h.ending).toHaveBeenCalledTimes(1);
+    expect(h.ending).toHaveBeenCalledWith('terms', UID);
     expect(acceptanceWrites()).toHaveLength(0);
     expect(h.store.has(ACCEPTANCE_PATH)).toBe(false);
     expect(result.current.user).toBeNull();
@@ -150,7 +176,7 @@ describe('AuthProvider — a session restored without the current acceptance in 
     h.store.set(ACCEPTANCE_PATH, { tosVersion: TOS_VERSION });
     const result = await resolveAuth(USER);
 
-    expect(h.performSignOutCleanup).not.toHaveBeenCalled();
+    expect(h.ending).not.toHaveBeenCalled();
     expect(acceptanceWrites()).toHaveLength(0);
     expect(localStorage.getItem(TOS_STORAGE_KEY)).toBe(TOS_VERSION);
     expect(h.writeSpertsuiteProfile).toHaveBeenCalledWith(USER);
@@ -163,7 +189,7 @@ describe('AuthProvider — a session restored without the current acceptance in 
     h.getDoc.mockRejectedValue(Object.assign(new Error('offline'), { code: 'unavailable' }));
     const result = await resolveAuth(USER);
 
-    expect(h.performSignOutCleanup).not.toHaveBeenCalled();
+    expect(h.ending).not.toHaveBeenCalled();
     expect(result.current.user).toBe(USER);
   });
 
@@ -178,7 +204,7 @@ describe('AuthProvider — a session restored without the current acceptance in 
     const result = await resolveAuth(USER);
 
     expect(result.current.user).toBe(USER);
-    expect(h.performSignOutCleanup).not.toHaveBeenCalled();
+    expect(h.ending).not.toHaveBeenCalled();
     expect(acceptanceWrites()).toHaveLength(0);
     expect(h.store.get(ACCEPTANCE_PATH)).toEqual({ tosVersion: '10-05-2026' });
     expect(localStorage.getItem(TOS_STORAGE_KEY)).toBe('10-05-2026');
@@ -189,8 +215,8 @@ describe('AuthProvider — a session restored without the current acceptance in 
     localStorage.setItem(TOS_STORAGE_KEY, TOS_VERSION);
     await resolveAuth(USER);
     await act(async () => { h.listener?.(null); });
-    expect(h.performSignOutCleanup).toHaveBeenCalledTimes(1);
-    expect(h.performSignOutCleanup).toHaveBeenCalledWith(UID);
+    expect(h.ending).toHaveBeenCalledTimes(1);
+    expect(h.ending).toHaveBeenCalledWith('elsewhere', UID);
   });
 
   it('does not sign the user back in when the check finishes after they signed out', async () => {
@@ -210,8 +236,8 @@ describe('AuthProvider — a session restored without the current acceptance in 
 
 describe('AuthProvider — the current acceptance is in this browser', () => {
   it('records the acceptance of a first sign-in made through the consent modal', async () => {
-    localStorage.setItem(TOS_STORAGE_KEY, TOS_VERSION); // TosConsentModal sets it before the popup
-    const result = await resolveAuth(USER);
+    localStorage.setItem(TOS_STORAGE_KEY, TOS_VERSION); // accepting the Terms dialog stores it before the popup (useSignInWithTosGate, v0.50.0)
+    const result = await resolveAuth(USER, true);
 
     await waitFor(() => expect(acceptanceWrites()).toHaveLength(1));
     expect(acceptanceWrites()[0][1]).toStrictEqual({
@@ -221,18 +247,18 @@ describe('AuthProvider — the current acceptance is in this browser', () => {
       appId: APP_ID,
       authProvider: 'google.com',
     });
-    expect(h.performSignOutCleanup).not.toHaveBeenCalled();
+    expect(h.ending).not.toHaveBeenCalled();
     expect(result.current.user).toBe(USER);
   });
 
   it('updates a record that names the October 5, 2026 editions after the user accepts the new ones', async () => {
     localStorage.setItem(TOS_STORAGE_KEY, TOS_VERSION);
     h.store.set(ACCEPTANCE_PATH, { tosVersion: '10-05-2026', appId: APP_ID });
-    await resolveAuth(USER);
+    await resolveAuth(USER, true);
 
     await waitFor(() => expect(acceptanceWrites()).toHaveLength(1));
     expect(h.store.get(ACCEPTANCE_PATH)).toMatchObject({ tosVersion: TOS_VERSION, appId: APP_ID });
-    expect(h.performSignOutCleanup).not.toHaveBeenCalled();
+    expect(h.ending).not.toHaveBeenCalled();
   });
 });
 
