@@ -668,6 +668,21 @@ describe('F1: an ending names every lost change of its session (the blind PR rev
     expect(h.atSignOut, 'nothing ends while it asks').toEqual([]);
   });
 
+  it('[REGRESSION] a browser save lost while signed out is not named at the next account ending: a settle starts the list', async () => {
+    localStorage.setItem(TOS_KEY, TOS_VERSION);
+    await mount(); // Firebase's first report is nobody: signed out, on this browser
+    expect(getSessionStore().getState().status, 'precondition: signed out').toBe('signedOut');
+    await sendEdit();
+    await act(async () => { q.answers[0].reject(Object.assign(new Error('full'), { name: 'StorageQuotaError' })); });
+    await flush();
+    expect(lostSaves().map((e) => e.code), 'precondition: recorded while signed out').toEqual(['StorageQuotaError']);
+    await report(ADA); // Ada signs in here
+    expect(getSessionStore().getState().status, 'precondition: Ada is settled').toBe('signedIn');
+    await end('choice');
+    expect(screen.queryByText(UNSENT_PROMPT), 'nothing of Ada\'s session is unsent or lost').toBeNull();
+    expect(h.atSignOut, 'the ending ran to the end').toHaveLength(1);
+  });
+
   it('[REGRESSION] a Terms ending settles nobody: a browser save lost before it, signed out, is not named', async () => {
     await startFor('terms');
     await sendEdit();
