@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   google: vi.fn(),
   microsoft: vi.fn(),
   signOut: vi.fn(),
+  setupFailed: null as null | (() => void),
 }));
 vi.mock('@/features/account/lib/sessionRuntime', async () => {
   const React = await import('react');
@@ -32,7 +33,7 @@ vi.mock('@/features/account/lib/sessionRuntime', async () => {
       (l: () => void) => { h.listeners.add(l); return () => { h.listeners.delete(l); }; },
       () => h.session,
     ),
-    onSetupFailed: () => () => {},
+    onSetupFailed: (l: () => void) => { h.setupFailed = l; return () => { h.setupFailed = null; }; },
   };
 });
 vi.mock('@/components/AuthProvider', () => ({
@@ -98,6 +99,26 @@ describe('AccountDialog', () => {
     mount();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: SIGN_IN_WITH_GOOGLE })); });
     expect(screen.getByRole('alert').textContent).toBe(plainText(signInErrorMessage('auth/popup-blocked', 'google', APP_WORDS)!));
+  });
+
+  it('[FAILS-TODAY] signed in, the Terms record then fails: the approved setup-failed line shows in an alert (the blind PR reviews\' P-02; contract §6.3)', async () => {
+    mount();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: SIGN_IN_WITH_GOOGLE })); });
+    setSession({ status: 'signedIn', user: ADA }); // the popup reported Ada; the dialog stays open, signed in
+    expect(screen.getByRole('dialog', { name: ACCOUNT_SIGNED_IN_TITLE }), 'precondition: the signed-in view').toBeTruthy();
+    expect(screen.queryByRole('alert'), 'no alert before the failure').toBeNull();
+    act(() => { h.setupFailed!(); }); // the acceptance-record write fails after the settle (unawaited)
+    expect(screen.getByRole('alert').textContent).toBe(plainText(signInErrorMessage('spert/setup-failed', 'google', APP_WORDS)!));
+  });
+
+  it('[REGRESSION] a failed attempt\'s error does not follow the person into the signed-in view', async () => {
+    h.google.mockRejectedValue(Object.assign(new Error('x'), { code: 'auth/popup-blocked' }));
+    mount();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: SIGN_IN_WITH_GOOGLE })); });
+    expect(screen.getByRole('alert'), 'precondition: the signed-out alert').toBeTruthy();
+    setSession({ status: 'signedIn', user: ADA }); // signed in elsewhere; this dialog stayed open
+    expect(screen.getByRole('dialog', { name: ACCOUNT_SIGNED_IN_TITLE }), 'precondition: the signed-in view').toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('with no acceptance, the Terms dialog opens first and no popup', async () => {

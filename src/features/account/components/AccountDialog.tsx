@@ -41,7 +41,7 @@ const AVATAR_FILL = '#0070f3'; // the chip's avatar fill (4.55 : 1 under the whi
 export function AccountDialog({ onClose }: { onClose: () => void }) {
   const { firebaseAvailable, signOut } = useAuth();
   const session = useSession();
-  const { handleSignIn, showTosModal, handleTosAccepted, handleTosCancel, signInError, signingIn } = useSignInWithTosGate();
+  const { handleSignIn, showTosModal, handleTosAccepted, handleTosCancel, signInError, setupFailed, signingIn } = useSignInWithTosGate();
   const [signingOut, setSigningOut] = useState(false);
   const titleId = useId();
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -167,6 +167,11 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
                 {signingOut ? SIGNING_OUT : SIGN_OUT}
               </button>
               <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400"><Segments value={signOutHint(APP_WORDS)} /></p>
+              {setupFailed && (
+                <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
+                  <Segments value={setupFailed} />
+                </p>
+              )}
             </>
           )}
         </div>

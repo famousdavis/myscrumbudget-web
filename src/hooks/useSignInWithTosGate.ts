@@ -31,19 +31,31 @@ export function useSignInWithTosGate(): {
   handleTosAccepted: () => void;
   handleTosCancel: () => void;
   signInError: Segments | null;
+  /**
+   * The setup-failed line alone, for the dialog's signed-in view (contract §6.3; the blind PR reviews' P-02): it fires
+   * after the settle, when the signed-out view is gone. Kept apart from `signInError` so an earlier attempt's error is
+   * never shown to a person who has since signed in. Cleared when a sign-in starts.
+   */
+  setupFailed: Segments | null;
   signingIn: Provider | null;
 } {
   const { signInWithGoogle, signInWithMicrosoft } = useAuth();
 
   const [signInError, setSignInError] = useState<Segments | null>(null);
+  const [setupFailed, setSetupFailed] = useState<Segments | null>(null);
   const [pendingProvider, setPendingProvider] = useState<Provider | null>(null);
   const [showTosModal, setShowTosModal] = useState(false);
   const [signingIn, setSigningIn] = useState<Provider | null>(null);
 
-  useEffect(() => onSetupFailed(() => setSignInError(signInErrorMessage(SETUP_FAILED, 'google', APP_WORDS))), []);
+  useEffect(() => onSetupFailed(() => {
+    const line = signInErrorMessage(SETUP_FAILED, 'google', APP_WORDS);
+    setSignInError(line);
+    setSetupFailed(line);
+  }), []);
 
   const doSignIn = useCallback(async (provider: Provider) => {
     setSignInError(null);
+    setSetupFailed(null);
     setSigningIn(provider);
     try {
       await (provider === 'google' ? signInWithGoogle() : signInWithMicrosoft());
@@ -78,5 +90,5 @@ export function useSignInWithTosGate(): {
     setPendingProvider(null);
   }, []);
 
-  return { handleSignIn, showTosModal, handleTosAccepted, handleTosCancel, signInError, signingIn };
+  return { handleSignIn, showTosModal, handleTosAccepted, handleTosCancel, signInError, setupFailed, signingIn };
 }
