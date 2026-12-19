@@ -5,6 +5,17 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import type { ResolverFunction } from 'vite';
+
+const SRC = path.resolve(__dirname, './src');
+const OLD_ROOT = path.resolve(__dirname, './testdata/v0.49.3') + path.sep;
+const OLD_SRC = path.resolve(__dirname, './testdata/v0.49.3/src');
+
+/** An `@/` import from a file under `testdata/v0.49.3/` resolves in that tree; any other, in `src/`. */
+const oldTreeResolver: ResolverFunction = function (id, importer, options) {
+  const target = importer?.startsWith(OLD_ROOT) ? OLD_SRC + id.slice(SRC.length) : id;
+  return this.resolve(target, importer, { ...options, skipSelf: true });
+};
 
 export default defineConfig({
   plugins: [react()],
@@ -30,8 +41,14 @@ export default defineConfig({
     server: { deps: { inline: ['@vercel/analytics'] } },
   },
   resolve: {
-    alias: {
-      '@': path.resolve(__dirname, './src'),
-    },
+    alias: [
+      {
+        find: '@',
+        replacement: SRC,
+        // C11 (SPEC §16 [E4]): `testdata/v0.49.3/` holds v0.49.3's own files, byte for byte. Their `@/` imports resolve
+        // inside that tree, so the old tab runs v0.49.3's code beside v0.50.0's. Every other importer resolves as before.
+        customResolver: oldTreeResolver,
+      },
+    ],
   },
 });
