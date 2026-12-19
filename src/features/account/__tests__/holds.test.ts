@@ -4,7 +4,7 @@
 
 /** Holds (§9) and upload records (§7.1): written whole; a refused write is reported; a record is read back. */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { writeHolds, readHolds, removeHold, writeUploadRecord, readUploadRecord } from '../lib/holds';
+import { writeHolds, readHolds, removeHold, writeUploadRecord, readUploadRecord, keptBrowserIds } from '../lib/holds';
 import { projectFingerprint } from '../lib/fingerprint';
 
 const PROJECT = { id: 'p1', name: 'Lantern Example', reforecasts: [] };
@@ -39,5 +39,15 @@ describe('upload records (§7.1)', () => {
   it('a write that does not stick is not a record: the move must not start', () => {
     const lossy = { setItem: () => {}, getItem: () => null } as unknown as Storage;
     expect(writeUploadRecord(lossy, 'ada', 'p1', rec)).toBe(false);
+  });
+  it('kept copies (contract §7.4): every browser id with a `kept` record of any account, and no other', () => {
+    writeUploadRecord(localStorage, 'ada', 'p1', { ...rec, state: 'kept' });
+    writeUploadRecord(localStorage, 'bea', 'p2', { ...rec, state: 'kept' }); // another account's record
+    writeUploadRecord(localStorage, 'ada', 'p:3', { ...rec, state: 'kept' }); // a browser id with a colon
+    writeUploadRecord(localStorage, 'ada', 'p4', { ...rec, state: 'moved' });
+    writeUploadRecord(localStorage, 'ada', 'p5', rec); // pending
+    localStorage.setItem('msb:acct:upload:ada:p6', '{not json');
+    localStorage.setItem('msb:projects', '{"p7":{"state":"kept"}}');
+    expect([...keptBrowserIds(localStorage)].sort()).toEqual(['p1', 'p2', 'p:3']);
   });
 });

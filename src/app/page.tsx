@@ -4,7 +4,7 @@
 
 'use client';
 
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
 import { useProjects } from '@/features/projects/hooks/useProjects';
 import { useSettings } from '@/features/settings/hooks/useSettings';
@@ -19,6 +19,7 @@ import type { AppState } from '@/types/domain';
 import { useRepository } from '@/components/RepositoryProvider';
 import { useAuth } from '@/components/AuthProvider';
 import { flushAll } from '@/lib/storage/pendingSaveRegistry';
+import { keptBrowserIds } from '@/features/account/lib/holds';
 import {
   canLeaveProject,
   runLeave,
@@ -73,6 +74,13 @@ export default function DashboardPage() {
   const { pool } = useTeamPool();
   const { repository, isCloud } = useRepository();
   const { user } = useAuth();
+  // Contract §7.4: signed out, a copy kept after a move carries the marker. Read after hydration, as the moved line is:
+  // the server render and the first client render show none. Signed in the list is the account's, and none is marked.
+  const [keptIds, setKeptIds] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setKeptIds(isCloud ? new Set() : keptBrowserIds(localStorage));
+  }, [isCloud, projects]);
   const { addToast } = useToast();
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   // v0.47.7: Leave on a member's tile, in Delete's place. The flow is v0.47.6's.
@@ -448,6 +456,7 @@ export default function DashboardPage() {
               settings={settings}
               pool={pool}
               isShared={((project as unknown as Record<string, unknown>)._memberCount as number) > 1}
+              kept={keptIds.has(project.id)}
               onDelete={(id) => {
                 const p = projects.find((pr) => pr.id === id);
                 if (p) setDeleteTarget({ id, name: p.name });

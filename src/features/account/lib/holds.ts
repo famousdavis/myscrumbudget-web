@@ -92,6 +92,28 @@ export function removeUploadRecord(s: Storage, uid: string, browserId: string): 
   try { s.removeItem(uploadKey(uid, browserId)); } catch { /* ignore */ }
 }
 
+/**
+ * The browser ids that carry a `kept` record of ANY account (contract §7.4: a kept copy is shown signed out with the
+ * marker). Content is not compared: an edited copy is a candidate again, but it is still a copy whose changes do not reach
+ * the account, which is what the marker says. Unreadable storage marks nothing.
+ */
+export function keptBrowserIds(s: Storage): Set<string> {
+  const out = new Set<string>();
+  try {
+    for (let i = 0; i < s.length; i++) {
+      const key = s.key(i);
+      if (!key || !key.startsWith(ACCT_PREFIX.upload)) continue;
+      const rest = key.slice(ACCT_PREFIX.upload.length);
+      const sep = rest.indexOf(':'); // a uid has no colon; a browser id may
+      if (sep <= 0) continue;
+      const uid = rest.slice(0, sep);
+      const browserId = rest.slice(sep + 1);
+      if (readUploadRecord(s, uid, browserId)?.state === 'kept') out.add(browserId);
+    }
+  } catch { /* unreadable: no marker */ }
+  return out;
+}
+
 export function readUploadRecord(s: Storage, uid: string, browserId: string): UploadRecord | null {
   try {
     const v = JSON.parse(s.getItem(uploadKey(uid, browserId)) ?? 'null') as UploadRecord | null;

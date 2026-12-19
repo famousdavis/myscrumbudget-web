@@ -668,3 +668,44 @@ describe('DashboardPage — an unreadable project list (v0.49.1)', () => {
     spy.mockRestore();
   });
 });
+
+describe('DashboardPage — kept copies are marked signed out (contract §7.4, v0.50.0)', () => {
+  const MARKER = "Copy · changes here don't reach your account";
+  const record = (state: 'kept' | 'moved' | 'pending') => ({ accountId: 'acc', at: '2026-12-18', fp: 'sent-fp', state, name: 'x' });
+
+  it('signed out: a kept copy of any account is marked, edited or not; a moved or pending record, or none, is not', async () => {
+    const { writeUploadRecord } = await import('@/features/account/lib/holds');
+    await repo.saveProject(makeProject('a', 'Apollo'));
+    await repo.saveProject(makeProject('b', 'Borealis'));
+    await repo.saveProject(makeProject('c', 'Cassini'));
+    await repo.saveProject(makeProject('d', 'Dawn'));
+    writeUploadRecord(localStorage, 'ada', 'a', record('kept')); // its fp is not the copy's: an edited kept copy
+    writeUploadRecord(localStorage, 'bea', 'b', record('kept')); // another account's record
+    writeUploadRecord(localStorage, 'ada', 'c', record('moved'));
+    renderDashboard();
+    await waitFor(() => expect(within(cardFor('Apollo')).queryByText(MARKER)).not.toBeNull());
+    expect(within(cardFor('Borealis')).queryByText(MARKER), 'another account').not.toBeNull();
+    expect(within(cardFor('Cassini')).queryByText(MARKER), 'a moved record').toBeNull();
+    expect(within(cardFor('Dawn')).queryByText(MARKER), 'no record').toBeNull();
+  });
+
+  it('signed in: no tile is marked, though this browser holds a kept record for the same id', async () => {
+    const { writeUploadRecord } = await import('@/features/account/lib/holds');
+    const { useRepository } = await import('@/components/RepositoryProvider');
+    const ctx = useRepository() as unknown as { isCloud: boolean };
+    await repo.saveProject(makeProject('a', 'Apollo'));
+    writeUploadRecord(localStorage, 'ada', 'a', record('kept'));
+    ctx.isCloud = true;
+    try {
+      const { unmount } = renderDashboard();
+      await waitFor(() => expect(screen.getByText('Apollo')).toBeInTheDocument());
+      await new Promise((r) => setTimeout(r, 0)); // the effect that would mark it has run
+      expect(screen.queryByText(MARKER), 'signed in').toBeNull();
+      unmount();
+    } finally {
+      ctx.isCloud = false;
+    }
+    renderDashboard(); // control: the same browser, signed out, marks it
+    await waitFor(() => expect(within(cardFor('Apollo')).queryByText(MARKER), 'signed out').not.toBeNull());
+  });
+});
