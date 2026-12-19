@@ -29,6 +29,7 @@ import type { AppState, Project, PoolMember, Settings } from '@/types/domain';
 import type { MoveProvenance, Repository } from '@/lib/storage/repository';
 import { STORAGE_KEYS } from '@/types/storage';
 import { DATA_VERSION } from '@/lib/storage/migrations';
+import { createLocalStorageRepository, StorageIntegrityError } from '@/lib/storage/localStorage';
 import { flushAllAndWait } from '@/lib/storage/pendingSaveRegistry';
 import { getChangeLog, getOriginRef, getWorkspaceId } from '@/lib/storage/fingerprint';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
@@ -135,6 +136,7 @@ function settingDiffers(project: Project, browser: { pool: PoolMember[]; setting
 
 function reasonOf(err: unknown): MoveReason {
   if (err instanceof WaitTimeoutError || err instanceof SessionEndedError) return REASON_UNREACHABLE;
+  if (err instanceof StorageIntegrityError) return REASON_UNREADABLE; // this browser's settings could not be read (F2)
   const code = (err as { code?: string })?.code;
   return code === 'unavailable' || code === 'deadline-exceeded' ? REASON_UNREACHABLE : REASON_FAILED;
 }
@@ -241,9 +243,13 @@ async function steps(r: Run, items: MoveItem[]): Promise<void> {
     if (exists !== null) work.push({ w, exists });
   }
   if (work.length === 0) return;
-  // 3. The settings merge, over this browser's settings and pool and the projects being moved.
+  // 3. The settings merge, over this browser's settings and pool and the projects being moved. This browser's settings
+  // are read as the app reads them, through the local repository (`window.localStorage`): absent, the defaults the app
+  // prices with; unreadable or of the wrong shape, a `StorageIntegrityError`, and the move fails with "couldn't be read
+  // in this browser" (the blind PR reviews' L2: a raw read with `{}` crashed the merge for a browser that never saved
+  // Settings).
   const browser = {
-    settings: readJson<Settings>(r.s, STORAGE_KEYS.settings, {} as Settings),
+    settings: await createLocalStorageRepository().getSettings(),
     pool: readJson<PoolMember[]>(r.s, STORAGE_KEYS.teamPool, []),
   };
   const state = {

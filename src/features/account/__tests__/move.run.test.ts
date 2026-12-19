@@ -56,6 +56,7 @@ import { MoveDialog } from '@/features/account/components/MoveDialog';
 import { AccountDialog } from '@/features/account/components/AccountDialog';
 import { createElement } from 'react';
 import { readUploadRecord, writeUploadRecord } from '@/features/account/lib/holds';
+import { DEFAULT_SETTINGS } from '@/lib/storage/localStorage';
 import { projectFingerprint } from '@/features/account/lib/fingerprint';
 
 const fire = () => h.fire!;
@@ -482,6 +483,55 @@ describe('the move\'s run (§7.4)', () => {
 
 // The dialog's three M-R names (DELETED-TESTS: the Modal's "'Cancel' changes nothing", the Section's covering while the
 // upload ran, and its Sign out disabled while an upload ran). The third is the Account dialog's, in AccountDialog.move.test.tsx.
+// ── F2 (the blind PR reviews' L2): the move reads this browser's settings through the local repository ─────────────────
+describe('F2: the move reads this browser\'s settings as the app does (the blind PR reviews\' L2)', () => {
+  const BA = { id: 'pm-bea', name: 'Bea', role: 'BA' };
+  /** A browser that never saved Settings: its projects and pool, and no `msb:settings` (the app prices it with the defaults). */
+  function seedNoSettings(p: Project) {
+    localStorage.setItem('msb:projects', JSON.stringify([p]));
+    localStorage.setItem('msb:teamPool', JSON.stringify([BA]));
+  }
+  const withBea = (p: Project): Project => ({
+    ...p,
+    reforecasts: p.reforecasts.map((rf) => ({ ...rf, assignments: [{ id: 'as1', poolMemberId: BA.id }] })),
+  });
+
+  it.each([
+    ['an account with people and no rate for the role', { laborRates: [ENGINEER], teamPool: [{ id: 'pm-zed', name: 'Zed', role: 'Engineer' }] },
+      [ENGINEER, { role: 'BA', hourlyRate: 75 }]],
+    ['an account with no settings saved', {}, DEFAULT_SETTINGS.laborRates],
+  ] as const)('[FAILS-TODAY] no msb:settings, %s: the move succeeds, and the merge takes the default rate for the role (R3)', async (_label, doc, rates) => {
+    const p1 = withBea(project('p1', 'Plan'));
+    seedNoSettings(p1);
+    fire().set('myscrumbudget_settings/ada', doc);
+    expect(localStorage.getItem('msb:settings'), 'precondition: this browser never saved Settings').toBeNull();
+    const result = await runMove([item(p1)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    expect(result.failed).toEqual([]);
+    expect(result.moved.map((m) => m.accountId)).toEqual(['acc-1']);
+    expect(Object.keys(accountProjects())).toEqual(['acc-1']);
+    expect(accountSettings()?.laborRates).toEqual(rates);
+    expect(localStorage.getItem('msb:settings'), 'the move writes no settings into this browser').toBeNull();
+  });
+
+  it.each([
+    ['not JSON', '{"laborRates": ['],
+    ['the wrong shape', JSON.stringify({ laborRates: 'none' })],
+  ])('[FAILS-TODAY] msb:settings unreadable (%s): the move fails with "couldn\'t be read in this browser", and writes nothing', async (_label, raw) => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    localStorage.setItem('msb:settings', raw);
+    const before = browserSnapshot();
+    const settingsBefore = accountSettings();
+    const result = await runMove([item(p1)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    expect(result.failed).toEqual([{ key: 'p1', name: 'Plan', reason: REASON_UNREADABLE }]);
+    expect(result.moved).toEqual([]);
+    expect(Object.keys(accountProjects()), 'no project reached the account').toEqual([]);
+    expect(accountSettings(), 'the account\'s settings are untouched').toEqual(settingsBefore);
+    expect(browserSnapshot(), 'this browser is untouched').toEqual(before);
+  });
+});
+
+
 describe('the move\'s dialog (§7.3, §7.4)', () => {
   const allKeys = () => Object.fromEntries(Object.keys(localStorage).sort().map((k) => [k, localStorage.getItem(k)]));
 
