@@ -14,6 +14,7 @@ import { ProjectForm } from '@/features/projects/components/ProjectForm';
 import { BaseDialog, dialogButtonStyles } from '@/components/BaseDialog';
 import { Skeleton } from '@/components/Skeleton';
 import { HeadingRow } from '@/components/HeadingRow';
+import { UnreachableBody } from '@/features/account/components/UnreachableBody';
 import {
   computeSingleReforecastTimelineChangeSummary,
   summaryHasChanges,
@@ -31,7 +32,7 @@ export default function EditProjectPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  const { project, loading, updateProject, flush } = useProject(id);
+  const { project, loading, loadState, retryLoad, updateProject, flush } = useProject(id);
   const {
     activeReforecast,
     commitReforecastStartDate,
@@ -42,6 +43,17 @@ export default function EditProjectPage({
 
   const [pendingSave, setPendingSave] = useState<PendingSave | null>(null);
   const rejectRef = useRef<(() => void) | null>(null);
+
+  // v0.50.0 (§6.2; changelog C.6): the first load failed. Never "Project not found."; the hook keeps trying (every 15 s
+  // and on `online`), and nothing that writes is rendered (the blind PR reviews' P-03).
+  if (loadState === 'unreachable') {
+    return (
+      <div>
+        <HeadingRow>Edit Project</HeadingRow>
+        <UnreachableBody onRetry={() => { void retryLoad(); }} />
+      </div>
+    );
+  }
 
   // FRAME26 (v0.45.0): every state keeps the frame's heading row; only the body shows loading (contract §7).
   if (loading) {
