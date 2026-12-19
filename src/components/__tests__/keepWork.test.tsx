@@ -1193,3 +1193,65 @@ describe('Clear Local Data removes only what the account has (R4)', () => {
     expect(h.reloads, 'no reload (T9)').toBe(0);
   });
 });
+
+// v0.50.0 item 5 (T3, I8; ACCOUNT-CONTRACT §14): after an account load, no account project id is left in this browser
+// outside the places named to hold one. Upload records (`accountId`), holds (`sourceId`) and dismissals are named; the
+// sign-in's own diagnostics (`session:{uid}`) are named while signed in and removed at every ending (I8), so they are
+// NOT named here. Each case first records a signed-in operation on the account's project, so the session record holds
+// its id: the ending must take it away.
+describe('T3 (I8): no account id outside the named places, at each ending and at a cold boot that settles signed out', () => {
+  const NAMED = ['msb:acct:upload:', 'msb:acct:unsent:', 'msb:acct:dismissed:'];
+  const ACCOUNT_ID = 'acct-p1';
+  /** Every key of both stores, outside the named places, whose name or value carries `id`. */
+  function strays(id: string): string[] {
+    const out: string[] = [];
+    for (const [where, store] of [['local', localStorage], ['session', sessionStorage]] as const) {
+      for (let i = 0; i < store.length; i++) {
+        const k = store.key(i)!;
+        if (NAMED.some((p) => k.startsWith(p))) continue;
+        if (k.includes(id) || (store.getItem(k) ?? '').includes(id)) out.push(`${where}:${k}`);
+      }
+    }
+    return out;
+  }
+  async function loadAndRecord(): Promise<void> {
+    seedAccount([project(ACCOUNT_ID, 'Cloud One')]);
+    await openApp(ADA, 'projects');
+    await press('Archive project');
+    await waitFor(() => expect(localStorage.getItem('msb:acct:session:ada') ?? '', 'precondition: the session record holds the account id')
+      .toContain(ACCOUNT_ID));
+  }
+
+  it('control: the enumeration reports an account id planted outside the named places, and skips a named one', () => {
+    localStorage.setItem('msb:acct:upload:ada:p9', JSON.stringify({ accountId: ACCOUNT_ID }));
+    expect(strays(ACCOUNT_ID)).toEqual([]);
+    localStorage.setItem('msb:somewhere', JSON.stringify({ id: ACCOUNT_ID }));
+    sessionStorage.setItem('msb:elsewhere', ACCOUNT_ID);
+    expect(strays(ACCOUNT_ID).sort()).toEqual(['local:msb:somewhere', 'session:msb:elsewhere']);
+  });
+
+  it.each(['by choice', 'elsewhere', 'Terms', 'a change of person', 'a cold boot that settles signed out'])(
+    '%s', async (kind) => {
+      await loadAndRecord();
+      if (kind === 'by choice') {
+        await signOutFromTheChip();
+        await waitFor(() => expect(h.session).toBeNull());
+      } else if (kind === 'elsewhere') {
+        await live(() => { h.auth.currentUser = null; h.session = null; h.listener?.(null); });
+        await waitFor(() => screen.getByRole('button', { name: 'Sign in' }));
+      } else if (kind === 'Terms') {
+        await openApp(ADA, 'projects', { hint: false, acceptance: 'an older edition' });
+        await waitFor(() => expect(h.session, 'the check signed them out').toBeNull());
+      } else if (kind === 'a change of person') {
+        await live(() => { signIn(person('bea')); });
+        await waitFor(() => screen.getByRole('button', { name: /^Signed in as bea/ }));
+      } else {
+        h.session = null;
+        await openApp(null, 'projects');
+        await waitFor(() => screen.getByRole('button', { name: 'Sign in' }));
+      }
+      expect(localStorage.getItem('msb:acct:session:ada'), 'Ada\'s session record is gone (I8)').toBeNull();
+      expect(strays(ACCOUNT_ID)).toEqual([]);
+    },
+  );
+});
