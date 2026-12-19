@@ -270,6 +270,9 @@ describe('ImportPreviewSection', () => {
         {...noopProps()}
       />,
     );
+    // Presence first (DELETED-TESTS I2-1/2): the section rendered, with the incoming project the line used to sit above.
+    expect(screen.getByText('Projects (1 incoming)')).toBeInTheDocument();
+    expect(screen.getByText('Demo')).toBeInTheDocument();
     expect(screen.queryByText(/If you just enabled cloud sync/i)).toBeNull();
     expect(screen.queryByText(/may still be loading/i)).toBeNull();
     expect(screen.queryByText(/dashboard/i)).toBeNull();

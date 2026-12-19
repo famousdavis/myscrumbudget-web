@@ -385,6 +385,27 @@ describe('the endings in the page (W4; DELETED-TESTS W4 rows)', () => {
     expect(h.atSignOut, 'nothing ends while it asks').toEqual([]);
   });
 
+  it('by choice with a save that never lands: after the 5 s question and Sign out anyway, the kept keys are byte-identical (DELETED-TESTS W4 #6(i))', async () => {
+    seedBrowser();
+    await startFor('choice');
+    const before = keptValues();
+    expect(before.every(([, v]) => v !== null), 'precondition: every kept key is seeded').toBe(true);
+    w.holdUnsent = true;
+    w.flushNever = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(screen.getByText('test sign out'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+      expect(screen.getByText(UNSENT_PROMPT), 'precondition: the flush ran out and the question is up').toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+    fireEvent.click(screen.getByText(SIGN_OUT_ANYWAY));
+    await flush();
+    expect(h.atSignOut, 'the ending ran to the end').toHaveLength(1);
+    expect(keptValues()).toEqual(before);
+  });
+
   it('a signOut that rejects still leaves the page signed out on this browser\'s data', async () => {
     await startFor('choice');
     h.signOutRejects = true;

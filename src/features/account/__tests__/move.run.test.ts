@@ -278,6 +278,53 @@ describe('the move\'s run (§7.4)', () => {
     expect(log).toContain('prefs:acc-9');
   });
 
+  // DELETED-TESTS M3 #3 (v0.49.3's "makes a new id and looks nothing up", ×4): whatever already sits at the browser id in
+  // the account, the move mints its own id, never reads the browser id, and leaves that document as it was.
+  it.each([
+    ['the person\'s own project', { name: 'Plan (account)', owner: 'ada', members: { ada: 'owner' }, reforecasts: [] }],
+    ['someone else\'s project', { name: 'Theirs', owner: 'bea', members: { bea: 'owner' }, reforecasts: [] }],
+    ['a document with no members map', { name: 'Odd', owner: 'ada', reforecasts: [] }],
+    ['no document', null],
+  ] as const)('a document at the browser id (%s) is never looked up or written; the project arrives under a minted id', async (_what, atBrowserId) => {
+    const p1 = project('p1', 'Plan');
+    seedBrowser([p1]);
+    if (atBrowserId) fire().set('myscrumbudget_projects/p1', atBrowserId);
+    const before = fire().get('myscrumbudget_projects/p1');
+    fire().state.projectGets.length = 0;
+    const result = await runMove([item(p1)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    expect(result.moved.map((m) => m.accountId), 'precondition: it moved').toEqual(['acc-1']);
+    expect(fire().get('myscrumbudget_projects/acc-1')?.name, 'under the minted id').toBe('Plan');
+    expect(fire().state.projectGets, 'the browser id is never read').not.toContain('p1');
+    expect(fire().get('myscrumbudget_projects/p1'), 'the document at the browser id is as it was').toEqual(before);
+  });
+
+  // DELETED-TESTS M3 #8 [P25]: an UNSEEDED account. The seed's view excludes the moved ids (`excludeFromSeed`), so each
+  // joins the END in tick order. Ordered by document id without it, 'acc-1' would sort before the account's own 'e1'.
+  it('an unseeded account: the seed leaves the moved ids out and they join the end in tick order (P25)', async () => {
+    const [p1, p2] = [project('p1', 'First'), project('p2', 'Second')];
+    seedBrowser([p1, p2]);
+    fire().set('myscrumbudget_projects/e1', { name: 'Existing', owner: 'ada', members: { ada: 'owner' }, reforecasts: [] });
+    expect(accountSettings()?.projectPrefsSeed, 'precondition: the account is unseeded').toBeUndefined();
+    await runMove([item(p1), item(p2)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    const settings = accountSettings()!;
+    expect(settings.projectPrefsSeed).toBe(1);
+    expect(settings.projectOrder).toEqual(['e1', 'acc-1', 'acc-2']);
+  });
+
+  // DELETED-TESTS M3 #9 [P26]: a SEEDED account, two moved ids, appended in tick order (not by id or name).
+  it('a seeded account: two moved projects join the end in the order they were ticked (P26)', async () => {
+    const [p1, p2] = [project('p1', 'First'), project('p2', 'Second')];
+    seedBrowser([p1, p2]);
+    fire().set('myscrumbudget_settings/ada', {
+      discountRateAnnual: 0.05, laborRates: [ENGINEER], holidays: [], teamPool: [],
+      projectPrefsSeed: 1, projectPrefs: {}, projectOrder: ['x'],
+    });
+    await runMove([item(p2), item(p1)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    const order = accountSettings()!.projectOrder as string[];
+    expect(order).toEqual(['x', 'acc-1', 'acc-2']);
+    expect(order.slice(1).map((id) => fire().get(`myscrumbudget_projects/${id}`)?.name), 'the tick order').toEqual(['Second', 'First']);
+  });
+
   it('a retried `pending` record whose project exists is completed, not created again (I7)', async () => {
     const p1 = project('p1', 'Plan');
     seedBrowser([p1]);

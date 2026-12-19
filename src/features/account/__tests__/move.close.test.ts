@@ -197,6 +197,8 @@ describe('Close (§7.5)', () => {
   it('Close with no server answer in 10 s leaves the copy and the record', async () => {
     const p1 = project('p1', 'Plan');
     seedBrowser([p1]);
+    const before = keptSnapshot();
+    expect(Object.values(before).every((v) => v !== null), 'precondition: the pool, settings and the rest are seeded').toBe(true);
     const m = moved(p1, 'acc-1');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let done: number | null = null;
@@ -207,6 +209,7 @@ describe('Close (§7.5)', () => {
     expect(done).toBe(0);
     expect(browserIds()).toEqual(['p1']);
     expect(readUploadRecord(localStorage, 'ada', 'p1')?.state).toBe('moved');
+    expect(keptSnapshot(), 'DELETED-TESTS localUpload #8: the pool, settings and per-device keys stay').toEqual(before);
   });
 
   it('the account answers that the project is absent: the record is dropped and the copy stays', async () => {
