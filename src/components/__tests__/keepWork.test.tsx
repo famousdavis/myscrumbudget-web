@@ -25,7 +25,9 @@ import type { Repository } from '@/lib/storage/repository';
 import { createFakeFirestore } from '@/test/fakeFirestore';
 import { TOS_VERSION } from '@/lib/tos/tosConstants';
 import { ACCT } from '@/features/account/lib/keys';
-import { termsSignOutNotice } from '@/lib/spert-account';
+import {
+  termsSignOutNotice, UNSENT_PROMPT, STAY_SIGNED_IN, KEEP_AND_SIGN_OUT, SIGN_OUT_ANYWAY, unsentChangesTo,
+} from '@/lib/spert-account';
 import { APP_WORDS } from '@/features/account/lib/words';
 
 type SessionUser = { uid: string; displayName: string; email: string; providerData: { providerId: string }[] };
@@ -1254,4 +1256,83 @@ describe('T3 (I8): no account id outside the named places, at each ending and at
       expect(strays(ACCOUNT_ID)).toEqual([]);
     },
   );
+});
+
+// v0.50.0 item 5 (Build-ACCT-MSB13): T14, ACCOUNT-CONTRACT §14 (I9, D12), at page level on this harness. The account's
+// project writes are held (offline: `holdProjectWrites = 0`, a write the SDK never answers), so the open project page's
+// edit is unsent. The 5 s bound is waited out with REAL timers: the whole app runs here (debounces, the fake's round
+// trips, React's scheduling), and faking setTimeout would move all of them with it. Measured instead: the question is
+// absent at 4.5 s and present by the time the wait ends, after at least 5 s.
+describe('T14 (I9): a sign-out with an unsent change offers three choices; Keep holds it for that account', () => {
+  const unsentOf = (uid: string) => Object.keys(localStorage).filter((k) => k.startsWith(`msb:acct:unsent:${uid}:`));
+  const accountCopy = () => account.get('myscrumbudget_projects/a1')!;
+  const lanterns = () => projectsOf('ada').filter(([, d]) => d.name === 'Lantern');
+
+  /** Ada, signed in on Lantern's page, types a note the account never receives. */
+  async function anUnsentEdit(): Promise<void> {
+    seedAccount([project('a1', 'Lantern')]);
+    await openApp(ADA, 'project:a1');
+    await press(/^Notes/);
+    account.state.holdProjectWrites = 0;
+    await live(() => { fireEvent.change(notesBox(), { target: { value: 'unsent change' } }); }, 700);
+    expect(notesOf(accountCopy()), 'precondition: the account has not received it').toBeUndefined();
+  }
+
+  /** Ada signs in again with the account reachable, and opens the move from the Account dialog. */
+  async function adaReviews(): Promise<void> {
+    account.state.holdProjectWrites = null;
+    await live(() => { signIn(ADA); });
+    await settledAtHome();
+    await reviewFromTheAccountDialog();
+    await waitFor(() => screen.getByText(unsentChangesTo('Lantern')));
+  }
+
+  it('by choice, offline: three choices after the 5 s bound; Keep holds it; at the next sign-in a candidate, written only when ticked, as a new project', async () => {
+    await anUnsentEdit();
+    await press(/^Signed in as/);
+    const t0 = performance.now();
+    await press('Sign out', 0);
+    await sleep(Math.max(0, 4500 - (performance.now() - t0)));
+    expect(screen.queryByText(UNSENT_PROMPT), 'not before the 5 s bound').toBeNull();
+    await waitFor(() => screen.getByText(UNSENT_PROMPT), { timeout: 4000 });
+    expect(performance.now() - t0, 'the question waited out the bound').toBeGreaterThanOrEqual(5000);
+    for (const choice of [STAY_SIGNED_IN, KEEP_AND_SIGN_OUT, SIGN_OUT_ANYWAY]) {
+      expect(screen.getByRole('button', { name: choice }), choice).toBeInTheDocument();
+    }
+
+    await press(KEEP_AND_SIGN_OUT);
+    await waitFor(() => screen.getByRole('button', { name: 'Sign in' }));
+    const held = unsentOf('ada');
+    expect(held, 'one hold, for Ada').toHaveLength(1);
+    expect(notesOf(stored(held[0]).project), 'the hold carries the unsent change').toBe('unsent change');
+
+    await adaReviews();
+    expect(screen.getByRole('checkbox', { name: 'Select all' }), 'nothing is ticked at first').not.toBeChecked();
+    expect(lanterns().map(([id]) => id), 'nothing written to the account while it is only offered').toEqual(['a1']);
+    expect(notesOf(accountCopy()), 'the account’s own copy is untouched').toBeUndefined();
+
+    await moveEveryRow();
+    const ids = lanterns().map(([id]) => id);
+    expect(ids, 'ticked: written as a new project beside the account’s own').toHaveLength(2);
+    const added = ids.find((id) => id !== 'a1')!;
+    expect(notesOf(account.get(`myscrumbudget_projects/${added}`)!), 'the new project carries the change').toBe('unsent change');
+    expect(notesOf(accountCopy()), 'the account’s own copy is still untouched').toBeUndefined();
+    await closeTheMove();
+    expect(unsentOf('ada'), 'the moved hold goes at Close').toEqual([]);
+  }, 30_000);
+
+  it('a change of person holds the first person’s unsent edit for the first person, and offers it at their next sign-in', async () => {
+    await anUnsentEdit();
+    await live(() => { signIn(person('bea')); });
+    await waitFor(() => screen.getByRole('button', { name: /^Signed in as bea/ }));
+    const held = unsentOf('ada');
+    expect(held, 'held for Ada').toHaveLength(1);
+    expect(notesOf(stored(held[0]).project)).toBe('unsent change');
+    expect(unsentOf('bea'), 'never for Bea').toEqual([]);
+    expect(projectsOf('bea'), 'nothing sent under Bea’s session').toEqual([]);
+    expect(notesOf(accountCopy()), 'nor to Ada’s project').toBeUndefined();
+
+    await adaReviews();
+    expect(lanterns().map(([id]) => id), 'offered, not written').toEqual(['a1']);
+  }, 30_000);
 });
