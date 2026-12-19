@@ -8,7 +8,7 @@
  * `move.run.test.ts`. Every word comes from `spert-account.ts` or MSB's approved B.1 / B.2 (`words.ts`).
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react';
 import type { PoolMember, Project } from '@/types/domain';
 
 const h = vi.hoisted(() => ({
@@ -154,6 +154,42 @@ describe('the move dialog: the list (§7.3)', () => {
     open('review');
     await screen.findByText('Plan');
     expect(screen.queryByText(/now shows your account's projects whenever you're signed in\./)).toBeNull();
+  });
+});
+
+describe('the page under the dialog (RULING-ITEM3 observation 1; v0.49.3\'s PageShortcutsOff)', () => {
+  it('while the dialog is open, no key reaches the page\'s own shortcuts; Escape keeps the dialog\'s rules', async () => {
+    seed([project('p1', 'Plan')]);
+    // The page's shortcuts listen on `document` (useKeyboardShortcut), as Ctrl+Z / Ctrl+Shift+Z / Ctrl+? do.
+    const page = vi.fn();
+    document.addEventListener('keydown', page);
+    try {
+      const onClose = open();
+      await screen.findByText('Plan');
+      const keys = () => {
+        fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+        fireEvent.keyDown(document, { key: 'Z', ctrlKey: true, shiftKey: true });
+        fireEvent.keyDown(document, { key: '?', ctrlKey: true, shiftKey: true });
+      };
+      keys();
+      expect(page, 'the list: no key reaches the page').not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Move 1 project' }));
+      await waitFor(() => expect(document.querySelector('[data-msb="move-result"]')).not.toBeNull());
+      keys();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(page, 'the result screen: no key reaches the page').not.toHaveBeenCalled();
+      expect(onClose, 'Escape does not close the result screen (its own rule)').not.toHaveBeenCalled();
+      cleanup();
+      seed([project('p2', 'Pilot')]);
+      const onClose2 = open();
+      await screen.findByText('Pilot');
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(onClose2, 'Escape closes the list (its own rule)').toHaveBeenCalledTimes(1);
+      expect(page).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('keydown', page);
+    }
   });
 });
 

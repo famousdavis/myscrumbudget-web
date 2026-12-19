@@ -470,7 +470,11 @@ describe('signing out keeps this browser’s work (R1)', () => {
     await waitFor(() => expect(inAccount().projects).toEqual(['One']));
     expect(browserStores(), 'the run itself changes nothing in this browser (I4)').toEqual(before);
 
-    // The tab closes: its held write never lands, and the browser releases its locks.
+    // The tab closes: its held write never lands, nothing in it runs again, and the browser releases its locks. A
+    // closed tab's JavaScript stops; here its module graph lives on, so its session is ended (the run races that end
+    // and stops). Without this, its 30 s wait runs out during a later case and its third create lands there.
+    await live(() => { h.listener?.(null); });
+    await waitFor(() => expect(inAccount().projects, 'the stopped run sends nothing more').toEqual(['One']));
     account.state.holdProjectWrites = null;
     Object.defineProperty(navigator, 'locks', { value: locksFake(), configurable: true });
     await openApp(ADA, 'projects');
@@ -950,7 +954,9 @@ describe('the app never changes storage under an open page (X1)', () => {
     expect(h.reloads).toBe(0);
   });
 
-  it('[P2] Ctrl+Z at the result screen never reaches this browser’s copy of the project under it', async () => {
+  // RULING-ITEM3 observation 1 (M8): while the move dialog is open, the page's shortcuts are off, as v0.49.3's
+  // PageShortcutsOff kept them under the upload. The person cannot see the project behind the dialog.
+  it('[P2] Ctrl+Z while moving and at the result screen leaves the account project the page shows unchanged', async () => {
     await seedBoth([project('c1', 'Old backup')]);
     const browser = browserStores();
     await openApp(ADA, 'project:c1');
@@ -970,13 +976,23 @@ describe('the app never changes storage under an open page (X1)', () => {
     await undo();
     await accountNotes('first', 'control: the shortcut works on this page');
 
-    await moveFromTheChip();
+    await reviewFromTheAccountDialog();
+    await waitFor(() => screen.getByRole('checkbox', { name: 'Select all' }));
+    await live(() => { fireEvent.click(screen.getByRole('checkbox', { name: 'Select all' })); });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    account.state.roundTrip = () => held;
+    await live(() => { fireEvent.click(screen.getByRole('button', { name: /^Move \d+ projects?$/ })); });
+    await waitFor(() => screen.getByText('Moving…'));
+    await undo(); // while moving: every account write is held here, so its effect is read after the release, below
+    await live(() => { account.state.roundTrip = async () => {}; release(); });
+    await waitFor(() => expect(moveResult()).not.toBeNull());
     await undo();
-    // Measured: the move dialog does not stop the page's shortcuts, so the undo acts on the account's project the page
-    // shows (its history's previous state), as it would with any other dialog open. It never reaches this browser.
-    await accountNotes(undefined, 'the undo acted on the account project the page shows');
+    await accountNotes('first', 'neither the undo while moving nor the one at the result screen reached the project');
     expect(browserStores(), 'this browser’s copy is untouched (I4)').toEqual(browser);
-    expect(h.reloads).toBe(0);
+    await closeTheMove();
+    await undo();
+    await accountNotes(undefined, 'control: once the dialog has gone, the shortcut works again');
   });
 
   it('a failed move leaves the page open, editable, and writing to the account', async () => {

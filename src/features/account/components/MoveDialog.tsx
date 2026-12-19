@@ -70,10 +70,18 @@ export function MoveDialog({ uid, email, repository, reason, onClose }: {
 
   useEffect(() => { titleRef.current?.focus(); }, [phase.kind]);
 
+  // While the dialog is open, no key reaches the page's own shortcuts (Ctrl+Z, Ctrl+Shift+Z, the grid's keys): they
+  // listen on `document`, and this listens on `window` in the capture phase, which comes first. The person cannot see
+  // the page behind the dialog, so an undo there would change a project unseen. v0.49.3's PageShortcutsOff did the same
+  // under the upload (RULING-ITEM3 observation 1). Tab, Enter and Space keep working: they are the browser's. Escape
+  // keeps the dialog's own rule: it closes the list, never a run or the result screen.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy && phase.kind !== 'result') onClose(); };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    const onKey = (e: KeyboardEvent) => {
+      e.stopPropagation();
+      if (e.key === 'Escape' && !busy && phase.kind !== 'result') onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose, busy, phase.kind]);
 
   const list = phase.kind === 'choose' || phase.kind === 'moving' ? phase.list : [];
