@@ -462,33 +462,49 @@ describe('signing out keeps this browser’s work (R1)', () => {
     expect(localStorage.getItem('msb:storageMode'), 'never written').toBeNull();
   });
 
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip('[B] the tab closes after the first of three projects has uploaded', async () => {
+  // v0.50.0 item 3 (M7b; REWRITE-MAP table 2, B23): the tab closes mid-move. The first create has landed; the second
+  // never does. The record of the first is still `pending` (the run writes `moved` only at its end), so the next settle's
+  // record pass completes it and takes its copy out of this browser on a fingerprint match, with no result screen (D21).
+  // The others stay in this browser, offered again; the account holds the first once.
+  it('[B] the tab closes after the first of three projects has moved', async () => {
     await seedBrowser([project('p1', 'One'), project('p2', 'Two'), project('p3', 'Three')]);
-    await open(ADA);
-    await chooseCloud();
+    const before = browserStores();
+    await openApp(ADA, 'projects');
+    await reviewFromTheAccountDialog();
     account.state.holdProjectWrites = 1;
-    await press('Upload to Cloud');
-    expect(inAccount().projects).toEqual(['One']);
+    await waitFor(() => screen.getByRole('checkbox', { name: 'Select all' }));
+    await live(() => { fireEvent.click(screen.getByRole('checkbox', { name: 'Select all' })); });
+    await live(() => { fireEvent.click(screen.getByRole('button', { name: /^Move \d+ projects?$/ })); });
+    await waitFor(() => expect(inAccount().projects).toEqual(['One']));
+    expect(browserStores(), 'the run itself changes nothing in this browser (I4)').toEqual(before);
 
+    // The tab closes: its held write never lands, and the browser releases its locks.
     account.state.holdProjectWrites = null;
-    await open(ADA); // reopened: still in local storage, with all three
-    expect(isCloud).toBe(false);
-    expect((await repository.getProjects()).map((p) => p.name)).toEqual(['One', 'Two', 'Three']);
+    Object.defineProperty(navigator, 'locks', { value: locksFake(), configurable: true });
+    await openApp(ADA, 'projects');
+    await waitFor(() => expect(inBrowser().projects, 'the settle completed One and took its copy, on a fingerprint match')
+      .toEqual(['Three', 'Two']));
+    expect(moveResult(), 'no result screen for a resumed move (D21)').toBeNull();
+    expect(inAccount().projects, 'One is in the account once').toEqual(['One']);
+    expect(browserStores().slice(1), 'this browser\'s settings and pool stay (I4)').toEqual(before.slice(1));
 
-    await signOut();
-    await open(null);
-    expect(inBrowser().projects).toEqual(['One', 'Three', 'Two']);
+    await signOutFromTheChip();
+    expect(inBrowser()).toEqual({ projects: ['Three', 'Two'], pool: ['Ann'], rates: ANALYST });
   });
 
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip('[B, control] the upload completes: all three are in the account', async () => {
+  // v0.50.0 item 3 (M7b; REWRITE-MAP table 2): the move completes. The result screen replaces v0.49.3's toast; the copies
+  // go at its Close, and nothing else does (I4).
+  it('[B, control] the move completes: all three are in the account', async () => {
     await seedBrowser([project('p1', 'One'), project('p2', 'Two'), project('p3', 'Three')]);
-    await open(ADA);
-    await chooseCloud();
-    await upload();
+    const before = browserStores();
+    await openApp(ADA, 'projects');
+    await reviewFromTheAccountDialog();
+    await moveEveryRow();
     expect(inAccount()).toEqual({ projects: ['One', 'Three', 'Two'], pool: ['Ann'], rates: ANALYST });
-    expect(h.toasts).toEqual(['3 projects uploaded to cloud.']);
+    expect(screen.getByText('Moved 3 projects into ada@example.com.')).toBeTruthy();
+    expect(browserStores(), 'nothing leaves this browser before Close').toEqual(before);
+    await closeTheMove();
+    expect(inBrowser()).toEqual({ projects: [], pool: ['Ann'], rates: ANALYST });
   });
 
   // v0.50.0 (W7, REWRITE-MAP row 2): the stored mode is read by the boot only (§4.1); signed out always means this
@@ -511,19 +527,18 @@ describe('signing out keeps this browser’s work (R1)', () => {
     expect(inAccount().projects).toEqual(['In the account']);
   });
 
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip('[D] a project another tab, still in local storage, makes after this tab’s upload', async () => {
+  // v0.50.0 item 3 (M7b; REWRITE-MAP table 2): another tab, signed out, makes a project while this tab's result screen is
+  // open. Close re-reads this browser's list in one synchronous block and removes only the moved copy (§7.5).
+  it('[D] a project another tab, signed out, makes after this tab’s move', async () => {
     await seedBrowser([project('p1', 'One')]);
-    await open(ADA);
-    const otherTab = repository;
-    await chooseCloud();
-    await upload();
-    await otherTab.createProject(project('p2', 'From the other tab'));
-
-    await open(ADA);
-    await signOut();
-    await open(null);
-    expect(inBrowser().projects).toEqual(['From the other tab', 'One']);
+    await openApp(ADA, 'projects');
+    await reviewFromTheAccountDialog();
+    await moveEveryRow();
+    const { createLocalStorageRepository } = await import('@/lib/storage/localStorage');
+    await createLocalStorageRepository().createProject(project('p2', 'From the other tab'));
+    await closeTheMove();
+    await signOutFromTheChip();
+    expect(inBrowser().projects).toEqual(['From the other tab']);
   });
 
   // v0.50.0 (W7, REWRITE-MAP table 2): the box keeps the focus up to the click. Signed out, what commits it is §4.6
@@ -617,10 +632,11 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect((await costs())['In the account'], 'and its project costs what it did').toBe(33600);
   });
 
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip('[H] a backup uploaded again arrives as a new project; the live shared one is untouched', async () => {
+  // v0.50.0 item 3 (M7b; REWRITE-MAP table 2, R2): a backup moved again arrives as a new project (D9). Its id equals an
+  // account project's with other content, so it is listed "May already be in your account", uncounted (§7.6); ticked, it
+  // is created under a minted id, and the live shared project is never looked up or written.
+  it('[H] a backup moved again arrives as a new project; the live shared one is untouched', async () => {
     seedAccount([project('c1', 'Plan as backed up')]);
-    localStorage.setItem('msb:storageMode', 'cloud');
     await open(ADA);
     const { _teamSnapshot: _drop, ...backup } = (await repository.exportAll()).projects[0];
     void _drop;
@@ -630,23 +646,25 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     await open(null);
     await repository.createProject(backup); // a local import keeps the project's id
 
-    await open(ADA);
-    await chooseCloud();
+    await openApp(ADA, 'projects');
+    await reviewFromTheAccountDialog();
+    await waitFor(() => screen.getByText('May already be in your account'));
     account.state.projectGets.length = 0;
-    await upload();
+    await moveEveryRow();
     expect(account.get('myscrumbudget_projects/c1')).toEqual(later);
     expect(inAccount().projects).toEqual(['Later work', 'Plan as backed up']);
-    expect(account.state.projectGets, 'no existing project is looked up by its id').toEqual([]);
+    expect(account.state.projectGets, 'the live project is never looked up by its id').not.toContain('c1');
   });
 
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip('[K1] the account has rates and no people: the uploaded project costs what it did', async () => {
+  // v0.50.0 item 3 (M7b; REWRITE-MAP table 2): the same, through the move (R3 adds the rate the moved project uses).
+  it('[K1] the account has rates and no people: the moved project costs what it did', async () => {
     seedAccount([], settings({ Engineer: 200 }), []);
     await seedBrowser([project('p1', 'New')]);
     expect(await costs()).toEqual({ New: 16800 });
-    await open(ADA);
-    await chooseCloud();
-    await upload();
+    await openApp(ADA, 'projects');
+    await reviewFromTheAccountDialog();
+    await moveEveryRow();
+    await closeTheMove();
     expect(await costs()).toEqual({ New: 16800 });
     expect(inAccount().rates).toEqual([...ENGINEER, ...ANALYST]);
   });
@@ -749,19 +767,25 @@ describe('an upload keeps what the account has (R2, R3)', () => {
     expect(await costs()).toEqual({ New: 16800, Second: 16800 });
   });
 
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip('a failed first upload leaves the person in local storage with everything', async () => {
+  // v0.50.0 item 3 (M7b; REWRITE-MAP table 2): the move stops before its first project when the account's settings cannot
+  // be merged. Signed in throughout (no mode to fall back to); this browser and the account are as they were (I4).
+  it('a failed first move stops before its first project, and changes nothing in this browser or the account', async () => {
     seedAccount([], { ...settings({ Engineer: 200 }), laborRates: 'not a list' as never });
-    const before = structuredClone(settingsOf());
     await seedBrowser([project('p1', 'New')]);
-    await open(ADA);
-    await chooseCloud();
-    await press('Upload to Cloud');
-    expect(isCloud).toBe(false);
-    expect(inBrowser()).toEqual({ projects: ['New'], pool: ['Ann'], rates: ANALYST });
+    const browserBefore = browserStores();
+    await openApp(ADA, 'projects');
+    // Read once Projects has loaded and written its preference seed (`projectPrefsSeed`, `projectOrder`), which is not the move's.
+    await waitFor(() => expect((settingsOf() as Record<string, unknown> | undefined)?.projectPrefsSeed).toBe(1));
+    const before = structuredClone(settingsOf());
+    await reviewFromTheAccountDialog();
+    await moveEveryRow();
+    expect(screen.getByText("1 project couldn't be moved. It is still in this browser:")).toBeTruthy();
+    expect(isCloud, 'still signed in to the account').toBe(true);
     expect(projectsOf(), 'it stops before its first project').toEqual([]);
     expect(settingsOf()).toEqual(before);
-    expect(h.toasts[0]).toMatch(/^Upload failed: /);
+    await closeTheMove();
+    expect(browserStores(), 'this browser is as it was (I4)').toEqual(browserBefore);
+    expect(inBrowser()).toEqual({ projects: ['New'], pool: ['Ann'], rates: ANALYST });
   });
 });
 
@@ -1114,39 +1138,46 @@ describe('the question before an upload has a third answer (R2)', () => {
 });
 
 describe('Clear Local Data removes only what the account has (R4)', () => {
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip('[G] an entry that could not be read was never uploaded, so it stays, with the people and rates', async () => {
+  // v0.50.0 item 3 (M7b; REWRITE-MAP table 2, R4 → Close): an unreadable entry is never listed or moved (§7.3), and
+  // Close removes only the moved copy; the people and rates stay (I4).
+  it('[G] an entry that could not be read was never moved, so it stays, with the people and rates', async () => {
     await seedBrowser([project('p1', 'One')]);
     localStorage.setItem('msb:projects', JSON.stringify([...stored('msb:projects'), { name: 'Damaged but there' }]));
-    await open(ADA);
-    await chooseCloud();
-    await upload();
-    await press('Clear Local Data');
+    await openApp(ADA, 'projects');
+    await reviewFromTheAccountDialog();
+    await moveEveryRow();
+    expect(screen.getByText('Moved 1 project into ada@example.com.')).toBeTruthy();
+    await closeTheMove();
     expect(inBrowser()).toEqual({ projects: ['Damaged but there'], pool: ['Ann'], rates: ANALYST });
   });
 
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip('[M7] a project another tab made meanwhile keeps the people and rates it is priced with', async () => {
+  // v0.50.0 item 3 (M7b; REWRITE-MAP table 2, R4 → Close): Close never takes the people or rates, so another tab's
+  // project costs what it did.
+  it('[M7] a project another tab made meanwhile keeps the people and rates it is priced with', async () => {
     await seedBrowser([project('p1', 'One')]);
-    await open(ADA);
-    const otherTab = repository;
-    await chooseCloud();
-    await upload();
-    await otherTab.createProject(project('p3', 'Three'));
-    await press('Clear Local Data');
+    await openApp(ADA, 'projects');
+    await reviewFromTheAccountDialog();
+    await moveEveryRow();
+    const { createLocalStorageRepository } = await import('@/lib/storage/localStorage');
+    await createLocalStorageRepository().createProject(project('p3', 'Three'));
+    await closeTheMove();
     expect(await localCosts()).toEqual({ Three: 16800 });
   });
 
-  // REWRITE-IN-PLACE (v0.50.0, Build-ACCT-MSB3 2026-12-18): a v0.49.3 upload flow (chooseCloud/upload/Clear Local Data), broken by W6, which deletes the upload. REWRITE-MAP table 2: rewritten with the move (item 3); the release refuses while any marker remains (REWRITE_IN_PLACE_MAX).
-  it.skip('[control] with nothing left behind, every copy the account has is removed', async () => {
+  // v0.50.0 item 3 (M7b; REWRITE-MAP table 2, R4 → Close). CHANGED from v0.49.3, whose Clear Local Data also removed
+  // the pool, settings, log and origin: Close removes every moved copy and nothing else (C.2, §7.5, I4), with no reload.
+  it('[control] Close removes every moved copy, and nothing else', async () => {
     await seedBrowser([project('p1', 'One')]);
-    await open(ADA);
-    await chooseCloud();
-    await upload();
-    await press('Clear Local Data');
-    expect(inBrowser()).toEqual({ projects: null, pool: null, rates: null });
-    expect(localStorage.getItem('msb:originRef')).toBeNull();
-    expect(localStorage.getItem('msb:changeLog')).toBeNull();
-    expect(h.reloads).toBeGreaterThan(0);
+    await openApp(ADA, 'projects');
+    // Read once the page has loaded: the local migration's export gives a browser with no origin the workspace id at its
+    // first load (pre-existing; SPEC §14, "the migration's side effects"), and this seed never loaded the app.
+    const keep = ['msb:settings', 'msb:teamPool', 'msb:originRef', 'msb:changeLog'].map((k) => localStorage.getItem(k));
+    await reviewFromTheAccountDialog();
+    await moveEveryRow();
+    await closeTheMove();
+    expect(inBrowser()).toEqual({ projects: [], pool: ['Ann'], rates: ANALYST });
+    expect(['msb:settings', 'msb:teamPool', 'msb:originRef', 'msb:changeLog'].map((k) => localStorage.getItem(k)),
+      'the pool, settings, log and origin are byte-unchanged').toEqual(keep);
+    expect(h.reloads, 'no reload (T9)').toBe(0);
   });
 });
