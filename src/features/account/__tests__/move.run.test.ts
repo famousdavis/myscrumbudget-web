@@ -299,11 +299,14 @@ describe('the move\'s run (§7.4)', () => {
   });
 
   // DELETED-TESTS M3 #8 [P25]: an UNSEEDED account. The seed's view excludes the moved ids (`excludeFromSeed`), so each
-  // joins the END in tick order. Ordered by document id without it, 'acc-1' would sort before the account's own 'e1'.
+  // joins the END in tick order. Unordered documents sort by `createdAt`: 'e1' is newer than the move (made in another
+  // tab or on another device while the move ran), so without the exclusion the seed would place 'acc-1' BEFORE it, and
+  // the append, finding 'acc-1' present, would leave it there. (First written with no `createdAt` on 'e1', which sorts
+  // first either way: G1-F4 measured 0, and this fixture replaced it.)
   it('an unseeded account: the seed leaves the moved ids out and they join the end in tick order (P25)', async () => {
     const [p1, p2] = [project('p1', 'First'), project('p2', 'Second')];
     seedBrowser([p1, p2]);
-    fire().set('myscrumbudget_projects/e1', { name: 'Existing', owner: 'ada', members: { ada: 'owner' }, reforecasts: [] });
+    fire().set('myscrumbudget_projects/e1', { name: 'Existing', owner: 'ada', members: { ada: 'owner' }, reforecasts: [], createdAt: '9999-12-31T00:00:00.000Z' });
     expect(accountSettings()?.projectPrefsSeed, 'precondition: the account is unseeded').toBeUndefined();
     await runMove([item(p1), item(p2)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
     const settings = accountSettings()!;
