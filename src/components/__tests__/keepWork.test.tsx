@@ -1336,3 +1336,78 @@ describe('T14 (I9): a sign-out with an unsent change offers three choices; Keep 
     expect(lanterns().map(([id]) => id), 'offered, not written').toEqual(['a1']);
   }, 30_000);
 });
+
+// v0.50.0 item 5 (Build-ACCT-MSB13, RULING-MAP-msb13): contract §14's T6 in the one state where running §8's step 4 at a
+// change of person would show: the SECOND person's acceptance write still pending (a `tosPending` naming Bea), with an
+// unsent edit of the first person's. The account's project writes are held (offline) so Ada's edit is unsent; every
+// other write fails (`roundTrip` rejects), so Bea's acceptance record cannot land and her pending write stays pending.
+describe('T6 (§8.4): a change of person with the second person’s acceptance write pending', () => {
+  it('Bea stays signed in with the hint, her acceptance and her pending write; Ada’s edit is held for Ada; no notice', async () => {
+    seedAccount([project('a1', 'Lantern')]);
+    await openApp(ADA, 'project:a1');
+    await press(/^Notes/);
+    account.state.holdProjectWrites = 0;
+    await live(() => { fireEvent.change(notesBox(), { target: { value: 'unsent change' } }); }, 700);
+    const pending = JSON.stringify({ uid: 'bea', version: TOS_VERSION });
+    localStorage.setItem(ACCT.tosPending, pending);
+    account.state.roundTrip = async () => { throw Object.assign(new Error('unavailable'), { code: 'unavailable' }); };
+
+    await live(() => { signIn(person('bea')); });
+    await waitFor(() => screen.getByRole('button', { name: /^Signed in as bea/ }));
+    expect(localStorage.getItem(ACCT.hint), 'the hint is in place').toBe('1');
+    expect(localStorage.getItem('spert_tos_accepted_version'), 'Bea’s acceptance is in place').toBe(TOS_VERSION);
+    expect(localStorage.getItem(ACCT.tosPending), 'Bea’s pending acceptance write is not removed').toBe(pending);
+    const held = Object.keys(localStorage).filter((k) => k.startsWith('msb:acct:unsent:'));
+    expect(held.map((k) => k.split(':')[3]), 'Ada’s edit is held, for Ada only').toEqual(['ada']);
+    expect(notesOf(stored(held[0]).project)).toBe('unsent change');
+    expect(document.querySelector('[data-msb="ending-notice"]'), 'a change of person shows no notice').toBeNull();
+
+    account.state.roundTrip = async () => {};
+    account.state.holdProjectWrites = null;
+    await live(() => {}, 600);
+    expect(projectsOf('bea'), 'nothing is sent under Bea’s session').toEqual([]);
+    expect(notesOf(account.get('myscrumbudget_projects/a1')!), 'nor to Ada’s project').toBeUndefined();
+  }, 30_000);
+});
+
+// v0.50.0 item 5 (Build-ACCT-MSB13, RULING-MAP-msb13): contract §14's T2 row as one sequence. A post-adoption state (the
+// boot has run; the browser holds the current model's projects with their per-item preferences, its settings and pool,
+// and its per-browser keys). Sign in, sign out, sign in, sign out, then restore: every key byte-unchanged, except ONLY the
+// row's named list, by name (the acceptance and its pending write; the hint; upload records; D10's recorded old mode;
+// dismissal flags; the change-log and origin bookkeeping, incl. the sign-in's log). MSB has no lock fallback key (R-MSB-11).
+describe('T2 (I4): sign in, sign out, sign in, sign out, restore leaves this browser’s keys unchanged', () => {
+  const EXCLUDED = (k: string) => k === 'spert_tos_accepted_version' || k === ACCT.tosPending || k === ACCT.hint
+    || k === ACCT.oldMode || k === 'msb:changeLog' || k === 'msb:originRef'
+    || ['msb:acct:upload:', 'msb:acct:dismissed:', 'msb:acct:session:'].some((p) => k.startsWith(p));
+  const kept = () => Object.fromEntries(Object.keys(localStorage).filter((k) => !EXCLUDED(k)).sort().map((k) => [k, localStorage.getItem(k)]));
+
+  it('the five steps', async () => {
+    await seedBrowser([
+      { ...project('p1', 'Lantern'), color: 'blue' },
+      { ...project('p2', 'Copper'), archived: true },
+    ]);
+    localStorage.setItem(ACCT.attribution, JSON.stringify({ name: 'Ada', id: 'A-1' }));
+    localStorage.setItem(ACCT.ratesReviewed, '1');
+    localStorage.setItem('msb:theme', 'dark');
+    localStorage.setItem('msb:suppressLocalStorageWarning', 'true');
+    localStorage.setItem('spert_firstRun_seen', 'true');
+    await openApp(null, 'projects');
+    const before = kept();
+    expect(Object.keys(before), 'precondition: the post-adoption keys are seeded').toEqual(expect.arrayContaining([
+      ACCT.boot, ACCT.attribution, ACCT.ratesReviewed, 'msb:projects', 'msb:settings', 'msb:teamPool', 'msb:theme',
+      'msb-workspace-id', 'msb:suppressLocalStorageWarning', 'spert_firstRun_seen',
+    ]));
+    expect(stored('msb:projects').map((p: Project) => [p.color ?? null, p.archived ?? null]), 'precondition: the preferences')
+      .toEqual([['blue', null], [null, true]]);
+
+    for (let round = 1; round <= 2; round++) {
+      await live(() => { signIn(ADA); });
+      await settledAtHome();
+      await signOutFromTheChip();
+      expect(kept(), `after sign-out ${round}`).toEqual(before);
+    }
+    await openApp(ADA, 'projects');
+    expect(isCloud, 'the restore signed Ada in').toBe(true);
+    expect(kept(), 'after the restore').toEqual(before);
+  }, 30_000);
+});
