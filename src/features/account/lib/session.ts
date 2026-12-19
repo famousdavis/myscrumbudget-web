@@ -200,6 +200,10 @@ export function createSessionStore(deps: SessionDeps): SessionStore {
   };
 
   const onUser = async (user: SessionUser, interactive: boolean): Promise<void> => {
+    // §4.2 / contract §9.1 C1: the person chose to continue without signing in; a report that arrives after that click
+    // settles nobody (the blind PR reviews' P-01). A report already reading Terms when Continue came is stopped by the
+    // generation check after that read (T8).
+    if (state.ending === 'continue') return;
     const settled = state.status === 'signedIn' ? state.user : null;
     if (settled && settled.uid === user.uid) return; // a token refresh, or our own settle's echo
     if (settled) {

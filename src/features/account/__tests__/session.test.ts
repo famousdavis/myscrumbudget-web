@@ -185,6 +185,30 @@ describe('the serial chain (C1, T8)', () => {
     await reported;
     expect(store.getState().status).toBe('signedOut');
   });
+  it('[FAILS-TODAY] T8, a report AFTER Continue: the ended restore never settles, and the SDK sign-out runs (the blind PR reviews\' P-01, M29; contract §9.1 C1)', async () => {
+    localStorage.setItem('msb:acct:hint', '1');
+    const ready = deferred<void>();
+    let current: SessionUser | null = null;
+    const statuses: string[] = [];
+    // The SDK's order: the person is reported, authStateReady resolves, and signOut notifies null before it resolves.
+    const signOut = vi.fn(async () => { current = null; void store.report(null); });
+    const d = deps({ authStateReady: () => ready.promise, currentUser: () => current, signOut });
+    const store = createSessionStore(d); // signOut, above, runs only after this
+    store.subscribe(() => statuses.push(store.getState().status));
+    expect(store.getState().status, 'precondition: restoring').toBe('restoring');
+    const cont = store.continueWithoutSigningIn(); // past the 8 s bound; auth has not answered yet
+    current = ADA;
+    void store.report(ADA);
+    ready.resolve();
+    await cont;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(statuses, 'Ada is never settled').not.toContain('signedIn');
+    expect(d.afterSettle, 'no claim, no profile writes').not.toHaveBeenCalled();
+    expect(signOut, 'the SDK sign-out ran').toHaveBeenCalledTimes(1);
+    expect(store.getState().status).toBe('signedOut');
+    expect(localStorage.getItem('msb:acct:hint'), 'the hint is gone').toBeNull();
+  });
+
   it('reports run one at a time, in order', async () => {
     const read = deferred<string | null>();
     const d = deps({ readAcceptance: vi.fn().mockReturnValueOnce(read.promise).mockResolvedValue(V) });
