@@ -141,7 +141,11 @@ function reasonOf(err: unknown): MoveReason {
   return code === 'unavailable' || code === 'deadline-exceeded' ? REASON_UNREACHABLE : REASON_FAILED;
 }
 
-interface Work { item: MoveItem; key: string; project: Project; record: UploadRecord; retried: boolean }
+interface Work {
+  item: MoveItem; key: string; project: Project; record: UploadRecord; retried: boolean;
+  /** A retried `pending` record whose browser copy no longer matches the fingerprint it was recorded with (P1). */
+  edited: boolean;
+}
 
 /** The run's context, shared by its steps. */
 interface Run {
@@ -172,13 +176,15 @@ function prepare(r: Run, item: MoveItem): Work | null {
   const record: UploadRecord = {
     accountId: retried ? prior.accountId : r.newId(),
     at: r.now().toISOString(),
-    fp,
+    // Contract §7.1 (P1): a retry keeps the fingerprint its record was written with, so a copy edited since is never
+    // taken for what the account holds, nor removed at Close (the blind PR reviews' P-07, L5).
+    fp: retried ? prior.fp : fp,
     state: 'pending',
     name: project.name,
   };
   if (!writeUploadRecord(r.s, r.uid, key, record)) { fail(r, key, project.name, REASON_FAILED); return null; }
   r.started.push({ key, name: project.name });
-  return { item, key, project, record, retried };
+  return { item, key, project, record, retried, edited: retried && prior.fp !== fp };
 }
 
 /** Step 2 for one item: does its account id exist? null when the account could not say (it stays `pending`). */
@@ -240,7 +246,15 @@ async function steps(r: Run, items: MoveItem[]): Promise<void> {
   const work: { w: Work; exists: boolean }[] = [];
   for (const w of prepared) {
     const exists = await existence(r, w);
-    if (exists !== null) work.push({ w, exists });
+    if (exists === null) continue;
+    if (!exists && w.edited) {
+      // P1: no account item exists, and the copy no longer matches its record: the record is dropped, nothing is
+      // created, and the copy stays a candidate.
+      removeUploadRecord(r.s, r.uid, w.key);
+      fail(r, w.key, w.project.name, REASON_FAILED);
+      continue;
+    }
+    work.push({ w, exists });
   }
   if (work.length === 0) return;
   // 3. The settings merge, over this browser's settings and pool and the projects being moved. This browser's settings

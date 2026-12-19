@@ -532,6 +532,52 @@ describe('F2: the move reads this browser\'s settings as the app does (the blind
 });
 
 
+// ── F7 (the blind PR reviews' P-07; contract §7.1 P1) ──────────────────────────────────────────────────────────────
+describe('F7: a re-ticked `pending` item keeps the fingerprint it was recorded with (contract §7.1 P1)', () => {
+  /** A `pending` record from an interrupted move of `recorded`, and this browser's copy edited since to `now`. */
+  function interrupted(recorded: Project, now: Project) {
+    seedBrowser([now]);
+    writeUploadRecord(localStorage, 'ada', 'p1', { accountId: 'acc-7', at: 'x', fp: projectFingerprint(recorded), state: 'pending', name: recorded.name });
+  }
+
+  it('[FAILS-TODAY] refused read (absent), copy edited since: nothing is created, the record is dropped, the item fails and stays', async () => {
+    const recorded = project('p1', 'Plan');
+    const edited = project('p1', 'Plan', { name: 'Plan (edited)' });
+    interrupted(recorded, edited);
+    const before = browserSnapshot();
+    const result = await runMove([item(edited)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    expect(Object.keys(accountProjects()), 'P1: no create from a copy that no longer matches').toEqual([]);
+    expect(readUploadRecord(localStorage, 'ada', 'p1'), 'P1: the record is dropped').toBeNull();
+    expect(result.moved).toEqual([]);
+    expect(result.failed).toEqual([{ key: 'p1', name: 'Plan (edited)', reason: REASON_FAILED }]);
+    expect(browserSnapshot(), 'the copy stays, a candidate').toEqual(before);
+  });
+
+  it('[REGRESSION] control: refused read, copy unchanged: created under the recorded id (I7)', async () => {
+    const recorded = project('p1', 'Plan');
+    interrupted(recorded, recorded);
+    const result = await runMove([item(recorded)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    expect(Object.keys(accountProjects())).toEqual(['acc-7']);
+    expect(result.moved).toEqual([{ key: 'p1', accountId: 'acc-7', name: 'Plan', fp: projectFingerprint(recorded) }]);
+  });
+
+  it('[FAILS-TODAY] the account holds it, copy edited since: completed as recorded, and Close leaves the newer copy in place', async () => {
+    const recorded = project('p1', 'Plan');
+    const edited = project('p1', 'Plan', { name: 'Plan (edited)' });
+    interrupted(recorded, edited);
+    fire().set('myscrumbudget_projects/acc-7', { name: 'Plan', owner: 'ada', members: { ada: 'owner' }, createdAt: 'first' });
+    const result = await runMove([item(edited)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    expect(Object.keys(accountProjects())).toEqual(['acc-7']);
+    expect(accountProjects()['acc-7'].createdAt, 'not created again (I7)').toBe('first');
+    expect(result.moved.map((m) => m.fp), 'the record keeps its own fingerprint').toEqual([projectFingerprint(recorded)]);
+    expect(readUploadRecord(localStorage, 'ada', 'p1')).toMatchObject({ accountId: 'acc-7', state: 'moved', fp: projectFingerprint(recorded) });
+    const before = browserSnapshot();
+    await closeMove(result.moved, { uid: 'ada', repository: wrapped([]) });
+    expect(browserSnapshot()['msb:projects'], 'the edited copy stays').toEqual(before['msb:projects']);
+    expect(readUploadRecord(localStorage, 'ada', 'p1'), 'the record is dropped: the copy is a candidate again').toBeNull();
+  });
+});
+
 describe('the move\'s dialog (§7.3, §7.4)', () => {
   const allKeys = () => Object.fromEntries(Object.keys(localStorage).sort().map((k) => [k, localStorage.getItem(k)]));
 
