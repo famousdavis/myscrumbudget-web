@@ -115,7 +115,7 @@ import { resetEndingStepsForTests } from '@/features/account/lib/endingSteps';
 import { cancelAll } from '@/lib/storage/pendingSaveRegistry';
 import { TOS_VERSION } from '@/lib/tos/tosConstants';
 import { TOS_KEY } from '@/features/account/lib/keys';
-import { SIGN_OUT, UNSENT_LOST_ADDENDUM, UNSENT_PROMPT } from '@/lib/spert-account';
+import { SIGN_OUT, KEEP_AND_SIGN_OUT, UNSENT_LOST_ADDENDUM, UNSENT_PROMPT } from '@/lib/spert-account';
 import { ExportAttribution } from '@/features/settings/components/ExportAttribution';
 
 const ADA = { uid: 'ada', displayName: 'ada', email: 'ada@example.com', providerData: [{ providerId: 'google.com' }] };
@@ -181,12 +181,14 @@ describe('J1: the signed-in Export Attribution write is tracked by the endings',
     await act(async () => { await vi.advanceTimersByTimeAsync(200); });
     const prompt = screen.queryByText(UNSENT_PROMPT);
     const lostLine = screen.queryByText(UNSENT_LOST_ADDENDUM);
+    const keep = screen.queryByRole('button', { name: KEEP_AND_SIGN_OUT });
     vi.useRealTimers();
     expect(writes, 'the ending\'s blur committed the box').toEqual(['Ada Lovelace']);
     expect(askedEarly, 'not before 5 s').toBe(false);
     expect(signedOutEarly, 'nothing ends while it waits').toEqual([]);
     expect(prompt, 'after 5 s it asks').not.toBeNull();
     expect(lostLine, 'and names the attribution with the lost line').not.toBeNull();
+    expect(keep, 'no Keep: nothing holdable is unsent (B10; the blind PR reviews\' P-05, M55)').toBeNull();
     expect(h.atSignOut, 'nothing ends while it asks').toEqual([]);
   });
 

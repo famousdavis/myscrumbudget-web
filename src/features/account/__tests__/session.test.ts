@@ -44,6 +44,21 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); });
 
 describe('§4.2 the first status', () => {
+  it('the restore wait is bounded at 8 s, read as a literal (the blind PR reviews\' P-05, M30)', () => {
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem('msb:acct:hint', '1');
+      const store = createSessionStore(deps());
+      expect(store.getState().status, 'precondition: restoring').toBe('restoring');
+      vi.advanceTimersByTime(7999);
+      expect(store.getState().restoreTimedOut, 'not at 7.999 s').toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(store.getState().restoreTimedOut, 'at 8 s').toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('restoring with a hint and Firebase configured', () => {
     localStorage.setItem('msb:acct:hint', '1');
     expect(createSessionStore(deps()).getState().status).toBe('restoring');

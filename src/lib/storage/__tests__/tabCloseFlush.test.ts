@@ -74,6 +74,16 @@ describe('the close flush sends to the repository in use, whatever the stored mo
     expect(calls).toEqual([1, 2]);
   });
 
+  it('[REGRESSION] a value already QUEUED behind the save in flight goes too (the blind PR reviews\' P-04, M74)', () => {
+    const calls: number[] = [];
+    const { result } = renderHook(() => useDebouncedSave<number>((v) => { calls.push(v); return new Promise<void>(() => {}); }));
+    act(() => { result.current.save(1); vi.advanceTimersByTime(500); });
+    act(() => { result.current.save(2); vi.advanceTimersByTime(500); });
+    expect(calls, 'precondition: 2 left the debounce and waits behind 1 in flight').toEqual([1]);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(calls).toEqual([1, 2]);
+  });
+
   it('a focused draft that commits on blur is blurred first, then sent', () => {
     function Field() {
       const { save } = useBrowserSave();

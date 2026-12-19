@@ -43,6 +43,7 @@ vi.mock('@/components/Toast', () => ({
 import SettingsPage from '../page';
 import { useTeamPool } from '@/features/team/hooks/useTeamPool';
 import { getChangeLog } from '@/lib/storage/fingerprint';
+import { anyUnsent, unholdableUnsent } from '@/lib/storage/pendingSaveRegistry';
 
 const RATES = [
   { role: 'BA', hourlyRate: 75 },
@@ -165,6 +166,28 @@ describe('role rename cascade — the pool moves with the rate', () => {
     await waitFor(() => expect(screen.queryByText('Business Analyst')).not.toBeNull());
     expect(screen.queryByText('BA')).toBeNull();
     expect(settingsOnlySpy).not.toHaveBeenCalled();
+  });
+
+  it('[REGRESSION] while its write is in flight the rename is unsent and unholdable, so an ending waits for it and names it (the blind PR reviews\' P-04, M121)', async () => {
+    let land!: () => void;
+    const real = repo.saveSettingsAndTeamPool.bind(repo);
+    vi.spyOn(repo, 'saveSettingsAndTeamPool').mockImplementation((st, pl) => new Promise<void>((resolve) => {
+      land = () => { void real(st, pl).then(resolve); };
+    }));
+    render(<SettingsPage />);
+    await openRates();
+    expect(unholdableUnsent(), 'precondition: nothing unsent before the rename').toBe(false);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    fireEvent.change(
+      screen.getAllByRole('textbox').find((e) => (e as HTMLInputElement).name === 'editLaborRoleName')!,
+      { target: { value: 'Business Analyst' } },
+    );
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(unholdableUnsent(), 'the ending\'s snapshot reads the rename as unholdable unsent').toBe(true);
+    expect(anyUnsent(), 'Leave and the endings wait for it').toBe(true);
+    await act(async () => { land(); });
+    await waitFor(() => expect(unholdableUnsent()).toBe(false));
+    expect((await repo.getTeamPool()).find((m) => m.id === 'pm1')!.role, 'then it lands').toBe('Business Analyst');
   });
 
   it('writes ONE change-log entry carrying N, and sets _originRef', async () => {

@@ -74,6 +74,15 @@ beforeEach(async () => {
 });
 
 describe('§8.1 by choice', () => {
+  it('[REGRESSION] a `lost` entry alone opens the question, and the notice counts it lost (the blind PR reviews\' P-04, M57)', async () => {
+    const LOST_ONLY: EndingSnapshot = { holds: [], unholdable: false, lost: [{ key: 'p1', code: 'permission-denied', at: 1, generation: 1 }] };
+    const ask = vi.fn(async () => 'anyway' as const);
+    const d = deps({ snapshot: vi.fn(() => LOST_ONLY), takeLost: vi.fn(() => LOST_ONLY.lost), ask });
+    expect(await endByChoice(d, ADA)).toBe('ended');
+    expect(ask).toHaveBeenCalledWith(LOST_ONLY);
+    expect(outcomes).toEqual([{ kind: 'choice', outcome: { kept: 0, lost: true, refused: 0 } }]);
+  });
+
   it('nothing unsent: no question; the shared steps in order, signOut last; signed out; keys removed', async () => {
     const d = deps();
     expect(await endByChoice(d, ADA)).toBe('ended');
