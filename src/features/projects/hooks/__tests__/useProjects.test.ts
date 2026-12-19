@@ -32,6 +32,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/storage/pendingSaveRegistry', () => ({
   cancelByKey: mocks.cancelByKey,
   register: vi.fn(() => () => {}),
+  // v0.50.0 (§5.3): the hook tracks every write; tracking passes the promise through.
+  trackSave: <T,>(p: Promise<T>) => p,
 }));
 // ⚠️ The returned value must be REFERENTIALLY STABLE across renders. `reload`
 // is memoised on `repository`, and the mount effect is memoised on `reload`, so
@@ -56,12 +58,13 @@ vi.mock('@/components/RepositoryProvider', () => {
       writeProjectPrefs: mocks.writeProjectPrefs,
       ensureProjectPrefsSeeded: mocks.ensureProjectPrefsSeeded,
     },
-    mode: 'local' as const,
     // ⚠️ MUTATED PER TEST by the cloud cases below (the seed trigger is gated on
     // it), and reset in beforeEach. The object itself must stay the SAME
     // reference — see the stability note above.
     isCloud: false,
-    switchMode: vi.fn(),
+    // v0.50.0 (R2): `uid` is the context's own field (null = signed out). Without it an operation's record was
+    // dropped as an ended session's (provenance.ts).
+    uid: null,
   };
   return { useRepository: () => repositoryContext.value };
 });
@@ -182,10 +185,14 @@ describe('useProjects', () => {
       expect(result.current.loading).toBe(false);
     });
 
-    it('[REGRESSION] any other load failure keeps the connection toast, character for character', async () => {
-      mocks.getProjects.mockRejectedValueOnce(new Error('Network unavailable'));
-      renderHook(() => useProjects());
+    // v0.50.0 (§6.2), REWRITTEN IN PLACE: the kept toast is a LATER reload's; a first load that fails is unreachable.
+    it('[REGRESSION, rewritten v0.50.0] a later load failure keeps the connection toast, character for character', async () => {
+      mocks.getProjects.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('Network unavailable'));
+      const { result } = renderHook(() => useProjects());
       await act(async () => {});
+      expect(mocks.addToastGlobal).not.toHaveBeenCalled();
+      await act(async () => { await result.current.reload(); });
+      expect(result.current.loadState, 'what loaded is kept').toBe('loaded');
 
       expect(mocks.addToastGlobal).toHaveBeenCalledTimes(1);
       expect(mocks.addToastGlobal).toHaveBeenCalledWith(

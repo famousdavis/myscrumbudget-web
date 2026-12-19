@@ -1,0 +1,70 @@
+{
+  "tag": "v0.49.3",
+  "commit": "218482cf60cbdb3272e6876ff6dcb63ed70b7320",
+  "files": [
+    {
+      "path": "src/components/AuthProvider.tsx",
+      "blob": "89d8393495015bd4ef679f88cae4c649c2e3ed49"
+    },
+    {
+      "path": "src/lib/auth/signOutCleanup.ts",
+      "blob": "397770a9a9ff2ffbf6575eae5e26dbfc24981dfd"
+    },
+    {
+      "path": "src/lib/featureFlags.ts",
+      "blob": "a15283326429685a893e9f35f2ba46aecf97bf95"
+    },
+    {
+      "path": "src/lib/firebase/auth.ts",
+      "blob": "3b78f14cb70eb937a700aeeeee1cb27b1b3cde0f"
+    },
+    {
+      "path": "src/lib/firebase/claimPendingInvitations.ts",
+      "blob": "44f28aa3cc302e1d805fb9fb027799d53b781a56"
+    },
+    {
+      "path": "src/lib/firebase/collections.ts",
+      "blob": "bec8d93d2b84a37bb37497f73be084250cf80db2"
+    },
+    {
+      "path": "src/lib/firebase/config.ts",
+      "blob": "4a8f434fc688a0be4cad561ea408093fac034ef1"
+    },
+    {
+      "path": "src/lib/firebase/invitation-types.ts",
+      "blob": "0713be9f96cb8a6cdffa0cced1bed3ec994e9fb6"
+    },
+    {
+      "path": "src/lib/firebase/profileWrites.ts",
+      "blob": "faadc6c721a53124514b2ce9199b24a05a79635c"
+    },
+    {
+      "path": "src/lib/storage/fingerprint.ts",
+      "blob": "e1f3de917abe08f0b13461337aaafd7527cca5b3"
+    },
+    {
+      "path": "src/lib/storage/pendingSaveRegistry.ts",
+      "blob": "9c6ee5aaa7b37ca1802894d01d154ad2d78eacd4"
+    },
+    {
+      "path": "src/lib/storage/storageMode.ts",
+      "blob": "1d63345421a5c2ffa9243f7b95c1aa9d498ed5e5"
+    },
+    {
+      "path": "src/lib/tos/tosConstants.ts",
+      "blob": "6d2fd5054cd32a5ca75faf06852a895b06171865"
+    },
+    {
+      "path": "src/lib/tos/tosHelpers.ts",
+      "blob": "4a7d633ce8db038a6912b127297ece4a6cec34a3"
+    },
+    {
+      "path": "src/lib/utils/getFirstName.ts",
+      "blob": "773b8882507b2d31ee7522da6309cd6ac518df76"
+    },
+    {
+      "path": "src/types/storage.ts",
+      "blob": "c0c95dbf4049cc05fc1e4c10329af6c19f451590"
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import { validateAppState } from '@/lib/utils/validation';
 import { parseImportJson } from '@/lib/utils/safeJsonParse';
 import { sanitizeAppState } from '@/lib/utils/sanitizeImport';
 import { describeStorageError, StorageIntegrityError } from '@/lib/storage/localStorage';
+import { trackSave } from '@/lib/storage/pendingSaveRegistry';
 import {
   buildMergePreview,
   applyImportMerge,
@@ -60,7 +61,8 @@ export interface UseImportStateReturn {
 export function useImportState(
   fileInputRef: React.RefObject<HTMLInputElement | null>,
 ): UseImportStateReturn {
-  const { repository, mode } = useRepository();
+  const { repository, isCloud } = useRepository();
+  const mode = isCloud ? 'cloud' : 'local'; // the preview's place: signed in = the account (SPEC §1)
   const [phase, setPhase] = useState<ImportPhase>({ phase: 'idle' });
   const [fileError, setFileError] = useState<string | null>(null);
 
@@ -254,12 +256,16 @@ export function useImportState(
 
     // Sign-out mid-apply: the repository is handed to applyImportMerge as an
     // argument and captured for the call, so a sign-out cannot redirect a
-    // half-applied import to a different store (v0.37.0). Writes still complete
-    // or fail at the transport level; sign-out implies abandonment of in-flight
-    // work, not writes landing somewhere else.
+    // half-applied import to a different store (v0.37.0).
+    //
+    // v0.50.0 (J4; William: "Fold the import fix into v0.50.0"): the whole Apply is ONE tracked save, so an ending waits
+    // for it (the 5 s bound) and, if it has not landed, names it with the lost line (an import is unholdable, §9). One
+    // `trackSave` around the whole promise, not one per write: applyImportMerge awaits each write in turn, so offline the
+    // first never settles and the later ones are never sent; tracking each write would see only the first, and the
+    // import's unsent remainder would be dropped unnamed. Signed out, the writes are this browser's and settle at once.
     let result: ImportMergeResult;
     try {
-      result = await applyImportMerge(preview, repository);
+      result = await trackSave(applyImportMerge(preview, repository));
     } catch (err) {
       result = {
         addedCount: 0,

@@ -1,0 +1,22 @@
+{
+  "release": "v0.21.0-65e722e",
+  "scenario": "S1",
+  "notes": [
+    "signed out, local, Firebase not configured; edits via the release's own hooks; msb-workspace-id pre-seeded fixed UUID"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:changeLog": "[{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"a4a56299-0c4a-487d-9db2-0aab5f402aa1\",\"t\":1797548816},{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"7a9e8ed2-aa88-4581-bc2f-d35c0bf7a5a3\",\"t\":1797548816},{\"op\":\"add\",\"entity\":\"project\",\"id\":\"dbe6545e-d9dc-404f-b37f-b7c34ff74309\",\"t\":1797548817}]",
+    "msb:exportAttribution": "{\"name\":\"Wren Example S1\",\"id\":\"WE-0001\"}",
+    "msb:originRef": "11111111-2222-4333-8444-555555555555",
+    "msb:projects": "[{\"name\":\"Lantern S1\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-03-31\",\"id\":\"dbe6545e-d9dc-404f-b37f-b7c34ff74309\",\"assignments\":[{\"id\":\"ab0677e7-de4a-47a0-9247-b9b1b1dcd8ca\",\"poolMemberId\":\"a4a56299-0c4a-487d-9db2-0aab5f402aa1\"}],\"reforecasts\":[{\"id\":\"938487f0-3458-44bc-a6b3-eea28f5c5225\",\"name\":\"Baseline\",\"createdAt\":\"2026-12-17T23:06:57.556Z\",\"startDate\":\"2027-01\",\"reforecastDate\":\"2026-12-17\",\"allocations\":[{\"memberId\":\"ab0677e7-de4a-47a0-9247-b9b1b1dcd8ca\",\"month\":\"2027-01\",\"allocation\":0.5}],\"productivityWindows\":[],\"actualCost\":0,\"baselineBudget\":50000}],\"activeReforecastId\":\"938487f0-3458-44bc-a6b3-eea28f5c5225\"}]",
+    "msb:ratesReviewed": "1",
+    "msb:settings": "{\"discountRateAnnual\":0.03,\"laborRates\":[{\"role\":\"Orbit Planner\",\"hourlyRate\":110},{\"role\":\"Quill Analyst\",\"hourlyRate\":95}],\"holidays\":[],\"trafficLightThresholds\":{\"amberPercent\":5,\"redPercent\":15}}",
+    "msb:suppressLocalStorageWarning": "true",
+    "msb:teamPool": "[{\"id\":\"a4a56299-0c4a-487d-9db2-0aab5f402aa1\",\"name\":\"Wren Example\",\"role\":\"Orbit Planner\"},{\"id\":\"7a9e8ed2-aa88-4581-bc2f-d35c0bf7a5a3\",\"name\":\"Ash Sample\",\"role\":\"Quill Analyst\"}]",
+    "msb:theme": "dark",
+    "spert_firstRun_seen": "true",
+    "spert_tos_accepted_version": "04-05-2026"
+  },
+  "sessionStorage": {}
+}

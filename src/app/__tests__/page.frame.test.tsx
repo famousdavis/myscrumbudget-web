@@ -14,6 +14,7 @@ import type { ReactNode } from 'react';
 import DashboardPage from '../page';
 import { ToastProvider } from '@/components/Toast';
 import type { Project } from '@/types/domain';
+import { clearStoredKeys } from '@/test/clearStoredKeys';
 
 const { repo } = await vi.hoisted(async () => {
   const { createLocalStorageRepository } = await import('@/lib/storage/localStorage');
@@ -25,7 +26,9 @@ vi.mock('@/components/AuthProvider', () => {
   return { useAuth: () => value };
 });
 vi.mock('@/components/RepositoryProvider', () => {
-  const value = { repository: repo, mode: 'local' as const, isCloud: false, switchMode: vi.fn() };
+  // v0.50.0 (R2): `uid` is the context's own field (null = signed out). Without it an operation's record was dropped as
+  // an ended session's (provenance.ts).
+  const value = { repository: repo, isCloud: false, uid: null };
   return { useRepository: () => value };
 });
 vi.mock('next/link', () => ({
@@ -53,7 +56,7 @@ const one = (c: HTMLElement, name: string) => c.querySelectorAll<HTMLElement>(`[
 
 beforeEach(async () => {
   localStorage.clear();
-  await repo.clear();
+  clearStoredKeys();
 });
 
 describe('Projects on the frame: the heading row', () => {

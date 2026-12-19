@@ -1,0 +1,22 @@
+{
+  "release": "v0.49.3-218482c",
+  "scenario": "S1",
+  "notes": [
+    "signed out, local mode; edits through useProjects/useTeamPool/useSettings/useTheme/useProject/useTeam/useReforecast; caution via LocalStorageWarningToggle; first-run via FirstRunBanner \"Got it\"; Terms via setTosAcceptedVersion (TosConsentModal path); msb:ratesReviewed by opening the Labor Rate Table section of the Settings page; msb-workspace-id pre-seeded with a fixed UUID (the app mints crypto.randomUUID)"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:changeLog": "[{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"5a460790-a6b6-4195-b159-a26a3aac2a7b\",\"t\":1797548573},{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"c743bcff-5615-4eca-9611-3e1ae8d71e82\",\"t\":1797548573},{\"op\":\"add\",\"entity\":\"project\",\"id\":\"db3c1c04-bd3f-4693-8289-6b9c68ae7519\",\"t\":1797548573}]",
+    "msb:exportAttribution": "{\"name\":\"Wren Example S1\",\"id\":\"WE-0001\"}",
+    "msb:originRef": "11111111-2222-4333-8444-555555555555",
+    "msb:projects": "[{\"name\":\"Lantern S1\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-03-31\",\"id\":\"db3c1c04-bd3f-4693-8289-6b9c68ae7519\",\"reforecasts\":[{\"id\":\"b70f0670-efd0-4397-9491-6585b0831828\",\"name\":\"Baseline\",\"createdAt\":\"2026-12-17T23:02:53.963Z\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-03-31\",\"reforecastDate\":\"2026-12-17\",\"assignments\":[{\"id\":\"99cb170f-ab87-4ee8-9259-87ce59d1e6c7\",\"poolMemberId\":\"5a460790-a6b6-4195-b159-a26a3aac2a7b\"}],\"allocations\":[{\"memberId\":\"99cb170f-ab87-4ee8-9259-87ce59d1e6c7\",\"month\":\"2027-01\",\"allocation\":0.5}],\"productivityWindows\":[],\"actualCost\":0,\"baselineBudget\":50000}],\"activeReforecastId\":\"b70f0670-efd0-4397-9491-6585b0831828\"}]",
+    "msb:ratesReviewed": "1",
+    "msb:settings": "{\"discountRateAnnual\":0.03,\"laborRates\":[{\"role\":\"Orbit Planner\",\"hourlyRate\":110},{\"role\":\"Quill Analyst\",\"hourlyRate\":95}],\"holidays\":[],\"trafficLightThresholds\":{\"amberPercent\":5,\"redPercent\":15,\"violetPercent\":20}}",
+    "msb:suppressLocalStorageWarning": "true",
+    "msb:teamPool": "[{\"id\":\"5a460790-a6b6-4195-b159-a26a3aac2a7b\",\"name\":\"Wren Example\",\"role\":\"Orbit Planner\"},{\"id\":\"c743bcff-5615-4eca-9611-3e1ae8d71e82\",\"name\":\"Ash Sample\",\"role\":\"Quill Analyst\"}]",
+    "msb:theme": "dark",
+    "spert_firstRun_seen": "true",
+    "spert_tos_accepted_version": "10-26-2026"
+  },
+  "sessionStorage": {}
+}

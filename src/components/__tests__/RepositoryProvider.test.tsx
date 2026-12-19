@@ -26,6 +26,10 @@
  * Here the assertions are identity assertions against what the REAL factory
  * returned, plus the uid it was called with.
  *
+ * ⚠️ v0.50.0: the derivation's input is the SESSION, not a stored mode (SPEC §1). The session and the switch gate are
+ * driven from here (`useSession`, `useGate` mocked over the real module); every case that flipped `msb:storageMode`
+ * now flips the session, and the stored key is set against the answer to show it is no longer read.
+ *
  * ⚠️ `db` is null under vitest (no `.env.local`), and
  * `createFirestoreRepository` opens with `if (!db) throw` — so the config mock
  * below is load-bearing, not decorative. Same trap as firestoreRepo.test.ts.
@@ -33,11 +37,16 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useEffect, useRef } from 'react';
-import { render, screen, act } from '@testing-library/react';
-import { setStorageMode } from '@/lib/storage/storageMode';
+import { render, screen } from '@testing-library/react';
 
-const auth = vi.hoisted(() => ({
-  state: { user: null as { uid: string } | null, loading: false },
+const sess = vi.hoisted(() => ({
+  state: {
+    session: { status: 'signedOut', user: null, generation: 0, restoreTimedOut: false, ending: null, nullDuringEnding: false } as {
+      status: 'restoring' | 'signedOut' | 'signedIn'; user: { uid: string; displayName: null; email: null } | null;
+      generation: number; restoreTimedOut: boolean; ending: null; nullDuringEnding: boolean;
+    },
+    gate: { closed: false },
+  },
 }));
 
 vi.mock('@/lib/firebase/config', () => ({ db: {} }));
@@ -49,9 +58,10 @@ vi.mock('firebase/firestore', async (importOriginal) => {
   const actual = await importOriginal<typeof import('firebase/firestore')>();
   return { ...actual, doc: (_db: unknown, col: string, id: string) => ({ __doc: `${col}/${id}` }) };
 });
-vi.mock('@/components/AuthProvider', () => ({
-  useAuth: () => ({ user: auth.state.user, loading: auth.state.loading }),
-}));
+vi.mock('@/features/account/lib/sessionRuntime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/account/lib/sessionRuntime')>();
+  return { ...actual, useSession: () => sess.state.session, useGate: () => sess.state.gate };
+});
 vi.mock('@/lib/storage/firestoreRepo', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/storage/firestoreRepo')>();
   return { createFirestoreRepository: vi.fn(actual.createFirestoreRepository) };
@@ -61,13 +71,26 @@ vi.mock('@/lib/storage/localStorage', async (importOriginal) => {
   return { ...actual, createLocalStorageRepository: vi.fn(actual.createLocalStorageRepository) };
 });
 
-import { RepositoryProvider, RepositoryGate, useRepository } from '../RepositoryProvider';
+import {
+  RepositoryProvider, RepositoryGate, PageGate, useRepository, resetRepositoryProviderForTests,
+} from '../RepositoryProvider';
 import { createFirestoreRepository } from '@/lib/storage/firestoreRepo';
 import { createLocalStorageRepository } from '@/lib/storage/localStorage';
+import { isWriteTargetClosed } from '@/lib/storage/sentinelRepo';
 import type { Repository } from '@/lib/storage/repository';
 
 const makeCloud = vi.mocked(createFirestoreRepository);
 const makeLocal = vi.mocked(createLocalStorageRepository);
+
+function signedIn(uid: string) {
+  sess.state.session = { ...sess.state.session, status: 'signedIn', user: { uid, displayName: null, email: null } };
+}
+function signedOut() {
+  sess.state.session = { ...sess.state.session, status: 'signedOut', user: null };
+}
+function restoring() {
+  sess.state.session = { ...sess.state.session, status: 'restoring', user: null };
+}
 
 /**
  * What the last consumer COMMIT saw.
@@ -78,13 +101,12 @@ const makeLocal = vi.mocked(createLocalStorageRepository);
  * of an outer object, not just reassigning a binding. `render()` and `act()`
  * both flush effects, so every assertion below still reads the current commit.
  *
- * `instance` is a per-mount ref identity. Comparing it across a mode flip is a
- * direct test of "the component did not remount", where a render counter would
- * only be circumstantial — a remount also increments a counter.
+ * `instance` is a per-mount ref identity. Comparing it across a session change
+ * is a direct test of "the component did not remount", where a render counter
+ * would only be circumstantial — a remount also increments a counter.
  */
 const capture = {
-  seen: null as { repository: Repository; mode: string; isCloud: boolean } | null,
-  switchMode: null as ((m: 'local' | 'cloud') => void) | null,
+  seen: null as { repository: Repository; isCloud: boolean } | null,
   instance: null as object | null,
   commits: 0,
 };
@@ -93,8 +115,7 @@ function Probe() {
   const ctx = useRepository();
   const instanceRef = useRef({});
   useEffect(() => {
-    capture.seen = { repository: ctx.repository, mode: ctx.mode, isCloud: ctx.isCloud };
-    capture.switchMode = ctx.switchMode;
+    capture.seen = { repository: ctx.repository, isCloud: ctx.isCloud };
     capture.instance = instanceRef.current;
     capture.commits += 1;
   });
@@ -125,10 +146,10 @@ function lastLocalResult() {
 
 beforeEach(() => {
   localStorage.clear();
-  auth.state.user = null;
-  auth.state.loading = false;
+  signedOut();
+  sess.state.gate = { closed: false };
+  resetRepositoryProviderForTests();
   capture.seen = null;
-  capture.switchMode = null;
   capture.instance = null;
   capture.commits = 0;
   makeCloud.mockClear();
@@ -137,7 +158,6 @@ beforeEach(() => {
 
 describe('mock self-check — nothing below means anything without this', () => {
   it('the two factories are distinguishable and both are really invoked', () => {
-    setStorageMode('local');
     mount();
     expect(makeLocal).toHaveBeenCalledTimes(1);
     expect(makeCloud).not.toHaveBeenCalled();
@@ -148,12 +168,11 @@ describe('mock self-check — nothing below means anything without this', () => 
 });
 
 describe('RepositoryProvider — derivation on a FRESH MOUNT', () => {
-  it('cloud mode + authenticated user yields the Firestore repository', () => {
-    // ⚠️ THE REGRESSION GUARD. No mode-switch action has run in this test —
-    // this is a boot, exactly the path where the old module global was
-    // localStorage and stayed localStorage.
-    setStorageMode('cloud');
-    auth.state.user = { uid: 'uid-boot-1' };
+  it('signed in yields the Firestore repository, whatever msb:storageMode says', () => {
+    // ⚠️ THE REGRESSION GUARD, on the session. A boot with a settled person uses
+    // the account; the legacy key, set against it here, is not read (SPEC §1).
+    localStorage.setItem('msb:storageMode', 'local');
+    signedIn('uid-boot-1');
 
     mount();
 
@@ -167,9 +186,8 @@ describe('RepositoryProvider — derivation on a FRESH MOUNT', () => {
     expect(makeLocal).not.toHaveBeenCalled();
   });
 
-  it('local mode yields the localStorage repository', () => {
-    setStorageMode('local');
-    auth.state.user = { uid: 'uid-boot-1' };
+  it('signed out yields the localStorage repository, whatever msb:storageMode says', () => {
+    localStorage.setItem('msb:storageMode', 'cloud');
 
     mount();
 
@@ -178,26 +196,23 @@ describe('RepositoryProvider — derivation on a FRESH MOUNT', () => {
     expect(makeCloud).not.toHaveBeenCalled();
   });
 
-  it('cloud mode with NO user yields localStorage and never builds a Firestore repo', () => {
-    // A Firestore repository has no meaning without a uid. Deriving one anyway
-    // would be constructing a store nobody can read.
-    setStorageMode('cloud');
-    auth.state.user = null;
+  it('a closed switch gate yields the sentinel, which refuses writes, and never the target', async () => {
+    // §4.6 step 2 / §8 step 2: while the gate is closed no write reaches either store.
+    signedIn('uid-gated');
+    sess.state.gate = { closed: true };
 
     mount();
 
-    expect(capture.seen!.repository).toBe(lastLocalResult());
-    expect(capture.seen!.isCloud).toBe(false);
-    expect(makeCloud).not.toHaveBeenCalled();
+    expect(capture.seen!.repository).not.toBe(lastCloudResult());
+    await expect(capture.seen!.repository.saveSettings({} as never)).rejects.toSatisfy(isWriteTargetClosed);
+    await expect(capture.seen!.repository.saveProject({} as never)).rejects.toSatisfy(isWriteTargetClosed);
   });
 
-  it('gates rendering while auth is still resolving in cloud mode', () => {
-    // Deriving localStorage during the auth-restore window and flipping a tick
-    // later would put the boot-state question back in play — every data hook
+  it('gates rendering while a restore with the hint is unsettled', () => {
+    // Deriving localStorage during the restore and flipping a tick later
+    // would put the boot-state question back in play — every data hook
     // fetches on mount.
-    setStorageMode('cloud');
-    auth.state.loading = true;
-    auth.state.user = null;
+    restoring();
 
     mount();
 
@@ -205,48 +220,41 @@ describe('RepositoryProvider — derivation on a FRESH MOUNT', () => {
     expect(makeCloud).not.toHaveBeenCalled();
   });
 
-  it('does NOT gate local mode — there is no auth to wait for', () => {
-    setStorageMode('local');
-    auth.state.loading = true;
-
+  it('does NOT gate signed out — there is no restore to wait for', () => {
     mount();
 
     expect(screen.getByTestId('probe')).toBeTruthy();
   });
 });
 
-describe('RepositoryProvider — mode changes are provider actions', () => {
-  it('a mode change flips the yielded repository WITHOUT a remount', () => {
-    setStorageMode('local');
-    auth.state.user = { uid: 'uid-flip' };
+describe('RepositoryProvider — the session changes the repository', () => {
+  it('a sign-in settling flips the yielded repository WITHOUT a remount of a gate consumer', () => {
     mount();
 
     expect(capture.seen!.repository).toBe(lastLocalResult());
     const instanceBefore = capture.instance;
     const commitsBefore = capture.commits;
 
-    act(() => capture.switchMode!('cloud'));
+    signedIn('uid-flip');
+    render(tree(), { container: document.body.firstElementChild as HTMLElement });
 
     expect(makeCloud).toHaveBeenCalledWith('uid-flip');
     expect(capture.seen!.repository).toBe(lastCloudResult());
-    expect(capture.seen!.mode).toBe('cloud');
+    expect(capture.seen!.isCloud).toBe(true);
     // It re-rendered...
     expect(capture.commits).toBeGreaterThan(commitsBefore);
-    // ...and it is the SAME component instance, so no remount occurred. The
-    // page reload the mode-switch handlers still perform is therefore belt and
-    // braces, not the mechanism.
+    // ...and it is the SAME component instance: a `RepositoryGate` consumer
+    // outside `PageGate` (the invitation banner) lives through the change.
     expect(capture.instance).toBe(instanceBefore);
   });
 
-  it('a mode change persists the mode so the NEXT boot derives the same way', () => {
-    // The half the old code got right and the reload then discarded.
-    setStorageMode('local');
-    auth.state.user = { uid: 'uid-persist' };
+  it('a session change writes no msb:storageMode (there is no mode to persist)', () => {
     mount();
 
-    act(() => capture.switchMode!('cloud'));
+    signedIn('uid-persist');
+    render(tree(), { container: document.body.firstElementChild as HTMLElement });
 
-    expect(localStorage.getItem('msb:storageMode')).toBe('cloud');
+    expect(localStorage.getItem('msb:storageMode')).toBeNull();
   });
 });
 
@@ -256,8 +264,7 @@ describe('RepositoryProvider — identity stability', () => {
     // repository and their mount effect on `reload`, so an unstable identity is
     // an unbounded re-fetch loop rather than a visible failure. Found the hard
     // way while migrating useProjects' tests.
-    setStorageMode('cloud');
-    auth.state.user = { uid: 'uid-stable' };
+    signedIn('uid-stable');
     const { rerender } = mount();
     const first = capture.seen!.repository;
 
@@ -269,16 +276,38 @@ describe('RepositoryProvider — identity stability', () => {
   });
 
   it('rebuilds when the user identity changes', () => {
-    setStorageMode('cloud');
-    auth.state.user = { uid: 'uid-a' };
+    signedIn('uid-a');
     const { rerender } = mount();
     const first = capture.seen!.repository;
 
-    auth.state.user = { uid: 'uid-b' };
+    signedIn('uid-b');
     rerender(tree());
 
     expect(capture.seen!.repository).not.toBe(first);
     expect(makeCloud).toHaveBeenLastCalledWith('uid-b');
+  });
+});
+
+describe('PageGate', () => {
+  it('shows "Loading…" and mounts no page while the switch gate is closed', () => {
+    sess.state.gate = { closed: true };
+    render(<RepositoryProvider><PageGate><Probe /></PageGate></RepositoryProvider>);
+
+    expect(screen.queryByTestId('probe')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Loading…');
+  });
+
+  it('starts the page again when the session names another store, keyed by the session', () => {
+    const { rerender } = render(<RepositoryProvider><PageGate><Probe /></PageGate></RepositoryProvider>);
+    const before = capture.instance;
+
+    signedIn('uid-key');
+    rerender(<RepositoryProvider><PageGate><Probe /></PageGate></RepositoryProvider>);
+
+    expect(capture.instance).not.toBe(before);
+    const again = capture.instance;
+    rerender(<RepositoryProvider><PageGate><Probe /></PageGate></RepositoryProvider>);
+    expect(capture.instance).toBe(again); // the same store: no restart
   });
 });
 
@@ -291,9 +320,8 @@ describe('useRepository outside the provider', () => {
 
   it('[FALSIFY-AFTER] throws under the provider but outside a RepositoryGate, too (v0.45.0)', () => {
     // The provider wraps the whole frame since v0.45.0 and never blanks. If it handed out the context itself, a
-    // consumer placed in the frame without a gate would read a localStorage repository while a cloud session's auth
-    // resolves — the v0.37.0 defect again. The context comes from the gate, so that placement fails loudly instead.
-    setStorageMode('local');
+    // consumer placed in the frame without a gate would read a repository before a restore settles — the v0.37.0
+    // defect again. The context comes from the gate, so that placement fails loudly instead.
     expect(() => render(<RepositoryProvider><Probe /></RepositoryProvider>)).toThrow(/under a RepositoryGate/);
   });
 });

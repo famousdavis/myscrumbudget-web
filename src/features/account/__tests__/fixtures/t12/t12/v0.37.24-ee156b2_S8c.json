@@ -1,0 +1,17 @@
+{
+  "release": "v0.37.24-ee156b2",
+  "scenario": "S8c",
+  "notes": [
+    "older Terms string, signed out, local; FirstRunBanner visible again (not current)"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:originRef": "11111111-2222-4333-8444-555555555555",
+    "msb:projects": "[{\"id\":\"p1\",\"name\":\"Browser Plan\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-01-31\",\"activeReforecastId\":\"rf\",\"reforecasts\":[{\"id\":\"rf\",\"name\":\"Baseline\",\"createdAt\":\"2026-12-01T00:00:00.000Z\",\"reforecastDate\":\"2026-12-01\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-01-31\",\"productivityWindows\":[],\"actualCost\":0,\"baselineBudget\":1000,\"assignments\":[{\"id\":\"a-ann\",\"poolMemberId\":\"ann\"}],\"allocations\":[{\"memberId\":\"a-ann\",\"month\":\"2027-01\",\"allocation\":1}]}]}]",
+    "msb:settings": "{\"discountRateAnnual\":0.03,\"laborRates\":[{\"role\":\"Analyst\",\"hourlyRate\":100}],\"holidays\":[],\"trafficLightThresholds\":{\"amberPercent\":5,\"redPercent\":15,\"violetPercent\":20}}",
+    "msb:teamPool": "[{\"id\":\"ann\",\"name\":\"Ann\",\"role\":\"Analyst\"}]",
+    "msb:theme": "system",
+    "spert_tos_accepted_version": "10-05-2026"
+  },
+  "sessionStorage": {}
+}

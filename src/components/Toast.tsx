@@ -19,6 +19,7 @@ type ToastVariant = 'success' | 'error' | 'info';
 let _globalAddToast: ((message: string, variant?: ToastVariant) => void) | null = null;
 
 export function addToastGlobal(message: string, variant: ToastVariant = 'info'): void {
+  if (message === '') return; // v0.50.0: describeWriteError's answer for a silent refusal (sentinelRepo.ts)
   if (_globalAddToast) {
     _globalAddToast(message, variant);
   } else {

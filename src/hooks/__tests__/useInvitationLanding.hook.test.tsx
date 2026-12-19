@@ -34,23 +34,13 @@ import type { InviteClaimSettledDetail } from '@/lib/firebase/invitation-types';
 type FakeUser = { uid: string; email: string | null; emailVerified: boolean };
 
 const auth = vi.hoisted(() => ({ user: null as FakeUser | null }));
-const repo = vi.hoisted(() => ({
-  mode: 'local' as 'local' | 'cloud',
-  switchMode: vi.fn(),
-}));
 const callableImpl = vi.hoisted(() => vi.fn());
 
 vi.mock('@/components/AuthProvider', () => ({
   useAuth: () => ({ user: auth.user, loading: false }),
 }));
-vi.mock('@/components/RepositoryProvider', () => ({
-  useRepository: () => ({
-    mode: repo.mode,
-    switchMode: repo.switchMode,
-    isCloud: repo.mode === 'cloud',
-    repository: null,
-  }),
-}));
+// v0.50.0 (W6, D8): the hook no longer reads the repository (its storage-mode auto-flip is deleted), so no
+// RepositoryProvider mock: a reintroduced read would throw here rather than pass on a dead key.
 vi.mock('firebase/functions', async () => {
   const actual = await vi.importActual<typeof import('firebase/functions')>('firebase/functions');
   return { ...actual, httpsCallable: vi.fn(() => callableImpl) };
@@ -97,8 +87,6 @@ beforeEach(() => {
   localStorage.clear();
   window.history.replaceState({}, '', '/');
   auth.user = null;
-  repo.mode = 'local';
-  repo.switchMode.mockReset();
   callableImpl.mockReset();
   callableImpl.mockResolvedValue({ data: { claimed: [] } });
 });
@@ -119,16 +107,20 @@ describe('useInvitationLanding — state machine', () => {
     expect(b.result.current.state).toBe('pre_auth');
   });
 
-  it('[REGRESSION] pre_auth → claiming when the user resolves, and the zero-local-projects cloud flip fires once', async () => {
+  it('pre_auth → claiming when the user resolves; no storage key changes (v0.50.0: the auto-flip is deleted)', async () => {
+    // Rewritten in place (W6): v0.49.3 switched the stored mode to Cloud here when this browser held no project. There
+    // is no storage mode any more (C§3.1, D1); a signed-in landing uses the account through the session.
+    localStorage.setItem('msb:projects', '[]');
+    const before = JSON.stringify({ ...localStorage });
     sessionStorage.setItem(INVITE_SESSION_KEY, 'tok');
     const h = renderHook(() => useInvitationLanding());
     expect(h.result.current.state).toBe('pre_auth');
     auth.user = STUDENT;
     h.rerender();
     expect(h.result.current.state).toBe('claiming');
-    await waitFor(() => expect(repo.switchMode).toHaveBeenCalledWith('cloud'));
-    h.rerender();
-    expect(repo.switchMode, 'one flip attempt per mount').toHaveBeenCalledTimes(1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(JSON.stringify({ ...localStorage }), 'no storage key written, the mode included').toBe(before);
+    expect(localStorage.getItem('msb:storageMode')).toBeNull();
   });
 
   it('[REGRESSION] claiming → claimed on spert:models-changed with an MSB row; token consumed', () => {

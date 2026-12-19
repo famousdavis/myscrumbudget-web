@@ -112,4 +112,16 @@ describe('AppShell: the frame', () => {
     expect(hook(app, 'headrow')[0]!.parentElement).toBe(app.querySelector('main'));
     cleanup();
   });
+
+  // J5: the ending's live region is after .sf-app, and `.sf-sr` (vendored) has no `top`. Without `top: 0` at the element
+  // its static place is below the footer, and the page is 1 px taller than the footer (frame-check `footer.position`,
+  // FAIL at f3556ff on every screen). jsdom has no layout, so this pins the placement; frame-check measures the page.
+  it('the ending live region sits at the top of the page, not below the footer', async () => {
+    const app = await renderShell();
+    const region = document.querySelector<HTMLElement>('[data-msb="ending-announcement"]');
+    expect(region, 'the live region is rendered').not.toBeNull();
+    expect(app.contains(region), 'it is outside the frame, as the toast container is').toBe(false);
+    expect(region!.classList.contains('sf-sr')).toBe(true);
+    expect(region!.style.top, 'top: 0 at the element').toBe('0px');
+  });
 });

@@ -10,7 +10,7 @@ import { useRepository } from '@/components/RepositoryProvider';
 import { useToast } from '@/components/Toast';
 import { describeStorageError } from '@/lib/storage/localStorage';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
-import { ensureOriginRef, appendToChangeLog } from '@/lib/storage/fingerprint';
+import { recordOperation } from '@/features/account/lib/provenance';
 import { cascadeRoleRename } from '@/features/settings/lib/cascadeRoleRename';
 import type { RoleRenameRequest } from '@/features/settings/components/RateTable';
 import { useSettings } from '@/features/settings/hooks/useSettings';
@@ -20,14 +20,16 @@ import { HolidayTable } from '@/features/settings/components/HolidayTable';
 import { ThresholdSettings } from '@/features/settings/components/ThresholdSettings';
 import { DataPortability } from '@/features/settings/components/DataPortability';
 import { ExportAttribution } from '@/features/settings/components/ExportAttribution';
-import { CloudStorageSection } from '@/features/settings/components/CloudStorageSection';
 import { LocalStorageWarningToggle } from '@/features/settings/components/LocalStorageWarningToggle';
 import { Skeleton } from '@/components/Skeleton';
 import { HeadingRow } from '@/components/HeadingRow';
+import { trackSave } from '@/lib/storage/pendingSaveRegistry';
+import { UnreachableBody } from '@/features/account/components/UnreachableBody';
 
 export default function SettingsPage() {
-  const { settings, loading, updateSettings, flush } = useSettings();
-  const { repository } = useRepository();
+  const { settings, loading, loadState, retryLoad, updateSettings, flush } = useSettings();
+  // `uid`: where the rename writes, so where it is recorded (provenance.ts, B21).
+  const { repository, uid } = useRepository();
   const { addToast } = useToast();
   const [renameError, setRenameError] = useState<string | null>(null);
 
@@ -92,14 +94,13 @@ export default function SettingsPage() {
         const { pool: nextPool, renamed, archivedRenamed } =
           cascadeRoleRename(storedPool, oldRole, newRole);
 
-        await repository.saveSettingsAndTeamPool(nextSettings, nextPool);
+        await trackSave(repository.saveSettingsAndTeamPool(nextSettings, nextPool));
 
         // Only after BOTH halves are durable. The hook's state is now stale because this
         // write bypassed `updateSettings`; the settings emit is what refreshes the table.
         cloudSyncBus.emit('settings');
         cloudSyncBus.emit('teamPool');
-        ensureOriginRef();
-        appendToChangeLog({ op: 'update', entity: 'pool-member', count: renamed });
+        recordOperation(uid, { op: 'update', entity: 'pool-member', count: renamed }, { origin: true });
         addToast(
           renamed === 0
             ? `Renamed to "${newRole}". No team members held the old role.`
@@ -115,7 +116,7 @@ export default function SettingsPage() {
         return false;
       }
     },
-    [addToast, flush, repository],
+    [addToast, flush, repository, uid],
   );
 
   /**
@@ -181,6 +182,16 @@ export default function SettingsPage() {
     );
   }
 
+  // v0.50.0 (§6.2): the first load failed; nothing that writes settings is shown, and the hook keeps trying.
+  if (loadState === 'unreachable') {
+    return (
+      <>
+        <HeadingRow>Settings</HeadingRow>
+        <UnreachableBody onRetry={() => { void retryLoad(); }} />
+      </>
+    );
+  }
+
   if (loading || !settings) {
     return (
       <>
@@ -228,8 +239,6 @@ export default function SettingsPage() {
           </h3>
           <LocalStorageWarningToggle />
         </div>
-        <hr className="border-zinc-200 dark:border-zinc-800" />
-        <CloudStorageSection />
         <hr className="border-zinc-200 dark:border-zinc-800" />
         <ExportAttribution />
         <hr className="border-zinc-200 dark:border-zinc-800" />

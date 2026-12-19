@@ -10,8 +10,7 @@ import {
   onSnapshot, type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/config';
-import { useAuth } from '@/components/AuthProvider';
-import { useRepository } from '@/components/RepositoryProvider';
+import { isCurrentSessionUid, useListenerKey, useSession } from '@/features/account/lib/sessionRuntime';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { PROJECTS_COL, SETTINGS_COL } from '@/lib/firebase/collections';
 import { addToastGlobal } from '@/components/Toast';
@@ -28,14 +27,16 @@ import { addToastGlobal } from '@/components/Toast';
  * in the dependency array below.
  */
 export function useCloudSync(): void {
-  const { user } = useAuth();
-  const { mode } = useRepository();
+  // v0.50.0 (G37): keyed by the SESSION and the listener key an ending bumps (`stopListeners`), never a stored mode.
+  const session = useSession();
+  const listenerKey = useListenerKey();
+  const sessionUid = session.status === 'signedIn' ? session.user?.uid ?? null : null;
   const unsubscribersRef = useRef<Unsubscribe[]>([]);
 
   useEffect(() => {
-    if (mode !== 'cloud' || !user || !db) return;
+    if (!sessionUid || !db) return;
 
-    const uid = user.uid;
+    const uid = sessionUid;
 
     // Suppress duplicate toasts when both listeners fail in the same tick
     // (e.g., a permission rule change or full network drop). Cleared on
@@ -80,6 +81,8 @@ export function useCloudSync(): void {
         // v0.28.2 (M6): log only the error code. The full FirestoreError
         // object can serialize document paths / project IDs into the
         // browser console, which a malicious extension could harvest.
+        // G37: a listener of a person who is no longer this page's says nothing (an ending is under way).
+        if (!isCurrentSessionUid(uid)) return;
         const code = (err as { code?: string })?.code ?? 'unknown';
         console.error('[useCloudSync] projects listener error:', code);
         if (code === 'permission-denied') {
@@ -108,6 +111,7 @@ export function useCloudSync(): void {
         // Listener has terminated. No automatic resubscribe — full reconnect
         // mechanism is deferred; user must reload or re-sign-in.
         // v0.28.2 (M6): log only the error code (see projects listener above).
+        if (!isCurrentSessionUid(uid)) return; // G37, as above
         const code = (err as { code?: string })?.code ?? 'unknown';
         console.error('[useCloudSync] settings listener error:', code);
         if (code === 'permission-denied') {
@@ -129,5 +133,5 @@ export function useCloudSync(): void {
       unsubscribersRef.current.forEach((unsub) => unsub());
       unsubscribersRef.current = [];
     };
-  }, [user, mode]);
+  }, [sessionUid, listenerKey]);
 }

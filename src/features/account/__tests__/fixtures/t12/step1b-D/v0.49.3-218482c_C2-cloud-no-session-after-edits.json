@@ -1,0 +1,113 @@
+{
+  "release": "v0.49.3-218482c",
+  "scenario": "C2-cloud-no-session-after-edits",
+  "notes": [
+    "C1, then signed out: createProject + addPoolMember through the hooks (land in msb:projects/teamPool via the derived local repository) and setExportAttribution typed signed out; mode still cloud"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:changeLog": "[{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"98c667ea-4d60-4d5d-8c5f-9290dee51599\",\"t\":1797553359},{\"op\":\"add\",\"entity\":\"project\",\"id\":\"bb95ca45-ca98-463d-8057-34ce4d9d33d9\",\"t\":1797553359},{\"op\":\"add\",\"entity\":\"reforecast\",\"id\":\"c46f5225-cdfe-4545-98de-cc9a7ed47d35\",\"t\":1797553360},{\"op\":\"archive\",\"entity\":\"project\",\"id\":\"bb95ca45-ca98-463d-8057-34ce4d9d33d9\",\"t\":1797553360},{\"op\":\"add\",\"entity\":\"project\",\"id\":\"945de864-885d-4569-9c84-9dcfd4635a36\",\"t\":1797553360},{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"5961a8c9-ffe3-4d7e-80f9-eb3065a1d63e\",\"t\":1797553360}]",
+    "msb:exportAttribution": "{\"name\":\"Typed Signed Out C\",\"id\":\"TSO-C\"}",
+    "msb:hasUploadedToCloud": "true",
+    "msb:originRef": "ada",
+    "msb:projects": "[{\"name\":\"Made Signed Out C\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-01-31\",\"id\":\"945de864-885d-4569-9c84-9dcfd4635a36\",\"reforecasts\":[{\"id\":\"a7ffb1f8-89f5-42a6-af0e-88384b9075c4\",\"name\":\"Baseline\",\"createdAt\":\"2026-12-18T00:22:40.467Z\",\"startDate\":\"2027-01-01\",\"endDate\":\"2027-01-31\",\"reforecastDate\":\"2026-12-18\",\"assignments\":[],\"allocations\":[],\"productivityWindows\":[],\"actualCost\":0,\"baselineBudget\":1000}],\"activeReforecastId\":\"a7ffb1f8-89f5-42a6-af0e-88384b9075c4\"}]",
+    "msb:storageMode": "cloud",
+    "msb:teamPool": "[{\"id\":\"5961a8c9-ffe3-4d7e-80f9-eb3065a1d63e\",\"name\":\"Lone Example C\",\"role\":\"Developer\"}]",
+    "msb:theme": "system",
+    "spert_firstRun_seen": "true",
+    "spert_tos_accepted_version": "10-26-2026"
+  },
+  "sessionStorage": {},
+  "account": {
+    "myscrumbudget_projects": {
+      "bb95ca45-ca98-463d-8057-34ce4d9d33d9": {
+        "name": "Harbor A1",
+        "startDate": "2027-02-01",
+        "endDate": "2027-04-30",
+        "reforecasts": [
+          {
+            "id": "b64c1d0b-72d7-4c12-a071-9a8d0da5c893",
+            "name": "Baseline",
+            "createdAt": "2026-12-18T00:22:39.745Z",
+            "startDate": "2027-02-01",
+            "endDate": "2027-04-30",
+            "reforecastDate": "2026-12-18",
+            "assignments": [],
+            "allocations": [],
+            "productivityWindows": [],
+            "actualCost": 0,
+            "baselineBudget": 30000
+          },
+          {
+            "id": "c46f5225-cdfe-4545-98de-cc9a7ed47d35",
+            "name": "What-if A1",
+            "createdAt": "2026-12-18T00:22:40.005Z",
+            "startDate": "2027-02-01",
+            "endDate": "2027-04-30",
+            "reforecastDate": "2026-12-18",
+            "assignments": [],
+            "allocations": [],
+            "productivityWindows": [],
+            "actualCost": 0,
+            "baselineBudget": 0
+          }
+        ],
+        "activeReforecastId": "c46f5225-cdfe-4545-98de-cc9a7ed47d35",
+        "owner": "ada",
+        "members": {
+          "ada": "owner"
+        },
+        "_teamSnapshot": {},
+        "_costSnapshot": null,
+        "_originRef": "ada",
+        "_changeLog": [],
+        "createdAt": "2026-12-18T00:22:39.745Z",
+        "updatedAt": "2026-12-18T00:22:40.062Z",
+        "schemaVersion": 2
+      }
+    },
+    "myscrumbudget_settings": {
+      "ada": {
+        "projectOrder": [],
+        "projectPrefsSeed": 1,
+        "schemaVersion": 2,
+        "teamPool": [
+          {
+            "id": "98c667ea-4d60-4d5d-8c5f-9290dee51599",
+            "name": "Kit Sample A1",
+            "role": "Developer"
+          }
+        ],
+        "projectPrefs": {
+          "bb95ca45-ca98-463d-8057-34ce4d9d33d9": {
+            "archived": true
+          }
+        }
+      }
+    },
+    "users": {
+      "ada": {
+        "acceptedAt": "2026-12-17T00:00:00.000Z",
+        "tosVersion": "10-26-2026",
+        "privacyPolicyVersion": "10-26-2026",
+        "appId": "myscrumbudget",
+        "authProvider": "google.com"
+      }
+    },
+    "spertsuite_profiles": {
+      "ada": {
+        "displayName": "ada",
+        "email": "ada@example.com",
+        "photoURL": null,
+        "updatedAt": "2026-12-17T00:00:00.000Z"
+      }
+    },
+    "myscrumbudget_profiles": {
+      "ada": {
+        "displayName": "ada",
+        "email": "ada@example.com",
+        "lastLogin": "2026-12-18T00:22:39.529Z"
+      }
+    }
+  }
+}

@@ -8,7 +8,7 @@
  * the Cloud Storage modal):
  *   - `MigrationGuard` renders nothing until `MigrationProvider` has run the storage migrations — ONCE, however many
  *     guards there are;
- *   - `RepositoryGate` renders nothing while a cloud session's auth is resolving, and is what provides the repository.
+ *   - `RepositoryGate` renders nothing while a restore with the hint is unsettled, and is what provides the repository.
  * `RepositoryProvider.test.tsx` holds the gate's derivation; this holds the split.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -16,6 +16,19 @@ import { render, screen, act } from '@testing-library/react';
 
 const auth = vi.hoisted(() => ({ state: { user: null as { uid: string } | null, loading: false } }));
 vi.mock('@/components/AuthProvider', () => ({ useAuth: () => auth.state }));
+// v0.50.0: the gate follows the SESSION (a restore with the hint is `restoring`), derived here from the same state.
+vi.mock('@/features/account/lib/sessionRuntime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/account/lib/sessionRuntime')>();
+  const session = () => {
+    const s = auth.state as { user: { uid: string } | null; loading: boolean };
+    return {
+      status: s.loading ? 'restoring' : s.user ? 'signedIn' : 'signedOut',
+      user: s.user ? { uid: s.user.uid, displayName: null, email: null } : null,
+      generation: 0, restoreTimedOut: false, ending: null, nullDuringEnding: false,
+    };
+  };
+  return { ...actual, useSession: session, useGate: () => ({ closed: false }) };
+});
 vi.mock('@/lib/storage/localStorage', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/storage/localStorage')>();
   return { ...actual, createLocalStorageRepository: vi.fn(actual.createLocalStorageRepository) };
@@ -65,8 +78,7 @@ describe('MigrationProvider and MigrationGuard', () => {
 });
 
 describe('RepositoryProvider and RepositoryGate', () => {
-  it('the provider never blanks; the gate blanks while a cloud session is resolving, then opens', () => {
-    localStorage.setItem('msb:storageMode', 'cloud');
+  it('the provider never blanks; the gate blanks while a restore with the hint is unsettled, then opens', () => {
     auth.state = { user: null, loading: true };
     const tree = () => (
       <RepositoryProvider>
@@ -81,8 +93,8 @@ describe('RepositoryProvider and RepositoryGate', () => {
     expect(screen.getByText('gated')).toBeInTheDocument();
   });
 
-  it('local mode is never gated, even while auth loads', () => {
-    auth.state = { user: null, loading: true };
+  it('signed out is never gated', () => {
+    auth.state = { user: null, loading: false };
     render(<RepositoryProvider><RepositoryGate><span>gated</span></RepositoryGate></RepositoryProvider>);
     expect(screen.getByText('gated')).toBeInTheDocument();
   });

@@ -108,11 +108,14 @@ describe('useDebouncedSave', () => {
     await Promise.resolve();
 
     expect(saveFn).toHaveBeenCalledTimes(1);
+    // v0.50.0: a flush sends through the hook's queue, which logs every failed send with one line.
     expect(consoleSpy).toHaveBeenCalledWith(
-      '[useDebouncedSave] flush failed:',
+      '[useDebouncedSave] save failed:',
       expect.any(Error),
     );
 
+    // The failure waits for its retry (2 s); cancel it so it does not run into the next test.
+    act(() => result.current.cancel());
     consoleSpy.mockRestore();
   });
 

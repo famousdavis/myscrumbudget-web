@@ -1,0 +1,16 @@
+{
+  "release": "v0.41.0-69c7f06",
+  "scenario": "S6-pre-auth",
+  "notes": [
+    "empty browser, ?invite= captured by captureInviteTokenFromUrl, app open signed out"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:originRef": "11111111-2222-4333-8444-555555555555",
+    "msb:theme": "system",
+    "spert_tos_accepted_version": "04-05-2026"
+  },
+  "sessionStorage": {
+    "msb:invite-session": "tok-123"
+  }
+}

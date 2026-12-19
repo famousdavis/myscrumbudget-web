@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createLocalStorageRepository } from '@/lib/storage/localStorage';
 import type { Project } from '@/types/domain';
+import { clearStoredKeys } from '@/test/clearStoredKeys';
 
 const repo = createLocalStorageRepository();
 
@@ -36,7 +37,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 
 describe('Project CRUD', () => {
   beforeEach(async () => {
-    await repo.clear();
+    clearStoredKeys();
   });
 
   it('returns empty array when no projects exist', async () => {

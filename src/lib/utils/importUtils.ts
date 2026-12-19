@@ -6,7 +6,7 @@ import type { AppState, Project, PoolMember, ProjectPrefPatch, Settings, LaborRa
 import type { StorageMode } from '@/lib/storage/storageMode';
 import type { Repository } from '@/lib/storage/repository';
 import { generateId } from '@/lib/utils/id';
-import { appendToChangeLog } from '@/lib/storage/fingerprint';
+import { placeNow, recordOperation } from '@/features/account/lib/provenance';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { StorageIntegrityError } from '@/lib/storage/localStorage';
 
@@ -499,10 +499,11 @@ export function buildBannerText(result: ImportMergeResult): string {
  * has no read step. Pitfall #63 does not apply.
  * NOTE: _teamSnapshot IS written by saveProject (regenerated from current pool).
  *
- * appendToChangeLog writes to the workspace-level localStorage key
- * (STORAGE_KEYS.changeLog via fingerprint.ts). This is intentional and
- * consistent with how firestoreRepo.importAll handles it — the per-document
- * Firestore _changeLog is separate and not updated here.
+ * The import is recorded where it wrote (v0.50.0, provenance.ts): signed out,
+ * this browser's export pipeline diagnostics (STORAGE_KEYS.changeLog); signed
+ * in, that sign-in's own (B21: this browser's pair is never written while
+ * signed in). The per-document Firestore _changeLog is separate and not updated
+ * here.
  */
 /*
  * ───────────────────────────────────────────────────────────────────────────
@@ -618,6 +619,9 @@ export async function applyImportMerge(
     teamPoolDecision,
     mode,
   } = preview;
+  // Where these writes go, read before the first one: the import is recorded there (provenance.ts, B21). The Apply runs
+  // on a page under `PageGate`, so this is the place `repository` writes to.
+  const place = placeNow();
 
   let addedCount = 0;
   let replacedCount = 0;
@@ -823,11 +827,10 @@ export async function applyImportMerge(
   // ── 4. Changelog ──
   // Gate: log only when at least one write succeeded (pitfall #46).
   // Named success flags — not arithmetic — to include all write types correctly.
-  // appendToChangeLog writes to workspace-level localStorage (fingerprint.ts),
-  // consistent with firestoreRepo.importAll. Per-document Firestore _changeLog
-  // is not updated here.
+  // Recorded where it wrote (`place`, above; provenance.ts). Per-document
+  // Firestore _changeLog is not updated here.
   if (addedCount + replacedCount > 0 || settingsWritten || teamPoolWritten) {
-    appendToChangeLog({
+    recordOperation(place, {
       op: 'import',
       entity: 'dataset',
       source: 'file',

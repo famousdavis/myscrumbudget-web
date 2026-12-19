@@ -1,0 +1,66 @@
+{
+  "release": "v0.36.15-2b3b098",
+  "scenario": "cloud-same-load",
+  "notes": [
+    "empty browser, Terms accepted, signed in as ada; CloudStorageModal: choose Cloud (switchToCloudDirect: switchRepoImpl(cloud), mode cloud, hasUploaded, originRef=uid, reload mocked); in that same page load: setExportAttribution, addPoolMember, createProject through v0.36.15 hooks (repo delegates to the Firestore fake)"
+  ],
+  "localStorage": {
+    "msb-workspace-id": "11111111-2222-4333-8444-555555555555",
+    "msb:changeLog": "[{\"op\":\"add\",\"entity\":\"pool-member\",\"id\":\"81e7b61d-64d2-4b38-b351-096f0965c003\",\"t\":1797553318},{\"op\":\"add\",\"entity\":\"project\",\"id\":\"85593c2d-7bb9-40ad-a378-989577e1b89c\",\"t\":1797553318}]",
+    "msb:exportAttribution": "{\"name\":\"Cloud Person 036\",\"id\":\"CP-036\"}",
+    "msb:hasUploadedToCloud": "true",
+    "msb:originRef": "ada",
+    "msb:storageMode": "cloud",
+    "spert_tos_accepted_version": "04-05-2026"
+  },
+  "sessionStorage": {},
+  "account": {
+    "myscrumbudget_projects": {
+      "85593c2d-7bb9-40ad-a378-989577e1b89c": {
+        "name": "Harbor 036",
+        "startDate": "2027-02-01",
+        "endDate": "2027-04-30",
+        "reforecasts": [
+          {
+            "id": "7b5daef3-ad25-48f5-bd3e-38f398c4a98a",
+            "name": "Baseline",
+            "createdAt": "2026-12-18T00:21:58.464Z",
+            "startDate": "2027-02-01",
+            "endDate": "2027-04-30",
+            "reforecastDate": "2026-12-18",
+            "assignments": [],
+            "allocations": [],
+            "productivityWindows": [],
+            "actualCost": 0,
+            "baselineBudget": 30000
+          }
+        ],
+        "activeReforecastId": "7b5daef3-ad25-48f5-bd3e-38f398c4a98a",
+        "color": null,
+        "archived": null,
+        "owner": "ada",
+        "members": {
+          "ada": "owner"
+        },
+        "order": 0,
+        "_teamSnapshot": {},
+        "_originRef": "ada",
+        "_changeLog": [],
+        "createdAt": "2026-12-18T00:21:58.464Z",
+        "updatedAt": "2026-12-18T00:21:58.464Z",
+        "schemaVersion": 2
+      }
+    },
+    "myscrumbudget_settings": {
+      "ada": {
+        "teamPool": [
+          {
+            "id": "81e7b61d-64d2-4b38-b351-096f0965c003",
+            "name": "Kit Sample 036",
+            "role": "Developer"
+          }
+        ]
+      }
+    }
+  }
+}

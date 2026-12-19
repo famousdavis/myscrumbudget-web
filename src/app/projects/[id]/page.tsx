@@ -45,6 +45,7 @@ import { SkeletonProjectDetail } from '@/components/Skeleton';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useCloudLoadNotice } from '@/features/projects/hooks/useCloudLoadNotice';
 import { ForecastWindowNotice } from '@/features/projects/components/ForecastWindowNotice';
+import { UnreachableBody } from '@/features/account/components/UnreachableBody';
 import { ICON_REST } from '@/components/icons/iconRest';
 
 /**
@@ -98,6 +99,8 @@ function ProjectDetail({ id }: { id: string }) {
     canRedo,
     beginUndoGroup,
     endUndoGroup,
+    loadState,
+    retryLoad,
   } = useProject(id);
 
   useEffect(() => () => { flush(); }, [flush]);
@@ -127,7 +130,7 @@ function ProjectDetail({ id }: { id: string }) {
   }, [project]);
   const { deleteProject } = useProjects();
   const { settings } = useSettings();
-  const { pool, addPoolMember, unarchivePoolMember } = useTeamPool();
+  const { pool, loadState: poolLoadState, addPoolMember, unarchivePoolMember } = useTeamPool();
   const { members, addAssignment, removeAssignment, reorderAssignments, sortAssignments } = useTeam({
     project,
     updateProject,
@@ -219,6 +222,16 @@ function ProjectDetail({ id }: { id: string }) {
 
   // FRAME26 (v0.45.0): every state keeps the frame's heading row; only the body shows loading (contract §7). With no
   // project to name, the `h1` reads "Project".
+  // v0.50.0 (§6.2): the first load failed. Never "Project not found."; the hook keeps trying.
+  if (loadState === 'unreachable') {
+    return (
+      <div>
+        <UnnamedProjectHeading />
+        <UnreachableBody onRetry={() => { void retryLoad(); }} />
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div>
@@ -433,7 +446,9 @@ function ProjectDetail({ id }: { id: string }) {
             decided, and it costs nothing to defer: no snapshot exists in this
             release, so the site is inert either way. OPEN QUESTION for v0.40.0,
             when a writer exists. */}
-        {activeReforecast && settings && (
+        {/* v0.50.0 (LIVE-01): the Excel import writes the team pool, so it is not rendered until the account's pool
+            has loaded; an import built on the empty display pool replaced the account's pool at 218482c. */}
+        {activeReforecast && settings && poolLoadState === 'loaded' && (
           <ResourcePlanExcelPanel
             project={project}
             activeReforecast={activeReforecast}

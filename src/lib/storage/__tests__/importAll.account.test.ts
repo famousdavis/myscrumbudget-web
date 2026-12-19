@@ -19,7 +19,7 @@ import type { AppState, PoolMember, Project, Settings } from '@/types/domain';
 import { calculateProjectMetrics } from '@/lib/calc';
 import { resolveAssignments, getActiveReforecast } from '@/lib/utils/teamResolution';
 import { createFakeFirestore } from '@/test/fakeFirestore';
-import { register, trackSave } from '../pendingSaveRegistry';
+import { flushAllAndWait, register, trackSave } from '../pendingSaveRegistry';
 
 const h = vi.hoisted(() => ({ fire: null as null | import('@/test/fakeFirestore').FakeFirestore }));
 vi.mock('@/lib/firebase/config', () => ({ db: {} }));
@@ -88,7 +88,24 @@ function seed(settings: Record<string, unknown>, existing?: Project) {
   const { id, ...data } = existing;
   account.set(`myscrumbudget_projects/${id}`, { ...data, owner: 'ada', members: { ada: 'owner' }, _teamSnapshot: {}, createdAt: '2026-12-01' });
 }
-const importAll = (state = upload()) => createFirestoreRepository('ada').importAll(state);
+/**
+ * v0.50.0 item 3 (M3; REWRITE-MAP table 3): `importAll` is deleted (G2). Its merge is the move's steps 3 and 6
+ * (`mergeIntoAccount`, the same transaction), so every case here keeps its assertion and runs those steps instead, with
+ * the projects created between them as the move creates them (a new id each, `createMovedProject`): a flush, the merge,
+ * the creates with their prefs entries (steps 4–5), a flush, the second pass. The run's own order is held by move.run.test.ts.
+ */
+async function move(state: AppState = upload()): Promise<void> {
+  const repo = createFirestoreRepository('ada');
+  await flushAllAndWait();
+  const { pool, putIn } = await repo.mergeIntoAccount(state);
+  for (const p of state.projects) {
+    const id = crypto.randomUUID();
+    await repo.createMovedProject(id, p, pool, { originRef: 'ws', changeLog: [] });
+    await repo.writeMovedPrefs(id, { color: p.color, archived: p.archived });
+  }
+  await flushAllAndWait();
+  await repo.mergeIntoAccount(state, putIn);
+}
 
 beforeEach(() => {
   account.reset();
@@ -97,7 +114,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
-describe('importAll — which fields are the account’s own (R3)', () => {
+describe('the move\'s merge — which fields are the account’s own (R3)', () => {
   // A field × absent / empty / present, with nobody and with somebody in the
   // account's pool. `written` is what the document holds afterwards.
   type Row = [field: string, state: string, people: boolean, stored: unknown, after: unknown];
@@ -146,7 +163,7 @@ describe('importAll — which fields are the account’s own (R3)', () => {
       ...(people ? { teamPool: [there] } : {}),
     }, people ? project('c1', 'Existing', ['cy']) : undefined);
     const before = (await costs()).Existing;
-    await importAll();
+    await move();
     expect(doc()[field]).toEqual(after);
     expect((await costs()).Existing, 'the project already there costs what it did').toBe(before);
     if (people) expect(before).toBe(existingCost(field, stored));
@@ -156,7 +173,7 @@ describe('importAll — which fields are the account’s own (R3)', () => {
   it.each([['absent', undefined], ['empty', []]])('a team pool that is %s takes this browser’s whole', async (_state, stored) => {
     const unused = { id: 'zed', name: 'Zed', role: 'Tester' };
     seed({ laborRates: [ENGINEER], ...(stored ? { teamPool: stored } : {}) });
-    await importAll(upload({
+    await move(upload({
       teamPool: [ANN, unused], settings: { ...BROWSER, laborRates: [ANALYST, { role: 'Tester', hourlyRate: 50 }] },
     }));
     expect(pool()).toEqual([ANN, unused]);
@@ -167,18 +184,18 @@ describe('importAll — which fields are the account’s own (R3)', () => {
   it('an empty rate list takes this browser’s whole list, the unused role too', async () => {
     const tester = { role: 'Tester', hourlyRate: 50 };
     seed({ laborRates: [], teamPool: [CY] });
-    await importAll(upload({ settings: { ...BROWSER, laborRates: [ANALYST, tester] } }));
+    await move(upload({ settings: { ...BROWSER, laborRates: [ANALYST, tester] } }));
     expect(rates()).toEqual([ANALYST, tester]);
   });
 
   it('an empty holiday list is the account’s own: this browser’s holidays stay out', async () => {
     seed({ holidays: [] });
-    await importAll(upload({ settings: { ...BROWSER, holidays: [SHUTDOWN] } }));
+    await move(upload({ settings: { ...BROWSER, holidays: [SHUTDOWN] } }));
     expect(doc().holidays).toEqual([]);
   });
 
   it('a brand-new account takes this browser’s everything', async () => {
-    await importAll();
+    await move();
     const { projectPrefsSeed: _s, projectOrder: _o, projectPrefs: _p, ...settings } = doc();
     void [_s, _o, _p];
     expect(settings).toEqual({ ...BROWSER, teamPool: [ANN], schemaVersion: 2 });
@@ -186,20 +203,20 @@ describe('importAll — which fields are the account’s own (R3)', () => {
 
   it('this browser’s empty lists replace nothing', async () => {
     seed({ laborRates: [], teamPool: [] });
-    await importAll(upload({ settings: { ...BROWSER, laborRates: [] }, teamPool: [], projects: [project('p1', 'Uploaded', [])] }));
+    await move(upload({ settings: { ...BROWSER, laborRates: [] }, teamPool: [], projects: [project('p1', 'Uploaded', [])] }));
     expect(doc().laborRates).toEqual([]);
     expect(doc().teamPool).toEqual([]);
   });
 });
 
-describe('importAll — the people and rates it adds (R3)', () => {
+describe('the move\'s merge — the people and rates it adds (R3)', () => {
   const ACCOUNT = { discountRateAnnual: 0.03, laborRates: [ENGINEER], holidays: [], trafficLightThresholds: THRESHOLDS, schemaVersion: 2, teamPool: [CY] };
   const EXISTING = project('c1', 'Existing', ['cy']);
 
   it('[F] adds who is used and their rate, changes nothing else, and no existing cost moves', async () => {
     seed({ ...ACCOUNT, someOtherField: 'kept' }, EXISTING);
     expect(await costs()).toEqual({ Existing: 33600 });
-    await importAll();
+    await move();
     const { projectPrefsSeed: _s, projectOrder: _o, projectPrefs: _p, ...settings } = doc();
     void [_s, _o, _p];
     expect(settings).toEqual({ ...ACCOUNT, laborRates: [ENGINEER, ANALYST], teamPool: [CY, ANN], someOtherField: 'kept' });
@@ -209,7 +226,7 @@ describe('importAll — the people and rates it adds (R3)', () => {
   it('writes nothing to the rates or the pool when the account already has both', async () => {
     const full = { ...ACCOUNT, laborRates: [ENGINEER, ANALYST], teamPool: [CY, ANN], projectPrefsSeed: 1 };
     seed(full, EXISTING);
-    await importAll();
+    await move();
     const { projectPrefs: _p, projectOrder: _o, ...rest } = doc();
     void [_p, _o];
     expect(rest).toEqual(full);
@@ -218,14 +235,14 @@ describe('importAll — the people and rates it adds (R3)', () => {
   it('[K2] an account with people that never saved its settings keeps the defaults its projects are priced with', async () => {
     seed({ teamPool: [{ ...CY, role: 'BA' }] }, EXISTING);
     expect(await costs()).toEqual({ Existing: 12600 });
-    await importAll(upload({ settings: { ...BROWSER, laborRates: [ANALYST, { role: 'BA', hourlyRate: 999 }], holidays: [SHUTDOWN] } }));
+    await move(upload({ settings: { ...BROWSER, laborRates: [ANALYST, { role: 'BA', hourlyRate: 999 }], holidays: [SHUTDOWN] } }));
     expect(await costs()).toEqual({ Existing: 12600, Uploaded: 16800 });
     expect(Object.keys(doc()).sort()).toEqual(['laborRates', 'projectOrder', 'projectPrefs', 'projectPrefsSeed', 'schemaVersion', 'teamPool']);
   });
 
   it('[K2] and the defaults are written out only when a rate is added to them', async () => {
     seed({ teamPool: [{ ...CY, role: 'BA' }] }, EXISTING);
-    await importAll(upload({ teamPool: [{ ...ANN, role: 'Manager' }], settings: { ...BROWSER, laborRates: [{ role: 'Manager', hourlyRate: 10 }] } }));
+    await move(upload({ teamPool: [{ ...ANN, role: 'Manager' }], settings: { ...BROWSER, laborRates: [{ role: 'Manager', hourlyRate: 10 }] } }));
     expect('laborRates' in doc()).toBe(false);
     expect('schemaVersion' in doc(), 'no settings field was written, so neither is this').toBe(false);
     expect(await costs()).toEqual({ Existing: 12600, Uploaded: 25200 });
@@ -233,7 +250,7 @@ describe('importAll — the people and rates it adds (R3)', () => {
 
   it('someone no uploaded project uses is not added, and nor is their rate', async () => {
     seed(ACCOUNT, EXISTING);
-    await importAll(upload({
+    await move(upload({
       teamPool: [ANN, { id: 'zed', name: 'Zed', role: 'Tester' }],
       settings: { ...BROWSER, laborRates: [ANALYST, { role: 'Tester', hourlyRate: 50 }] },
     }));
@@ -244,7 +261,7 @@ describe('importAll — the people and rates it adds (R3)', () => {
   it('[K5] someone used only in another reforecast is added, archived or not', async () => {
     const bob = { id: 'bob', name: 'Bob', role: 'Old', archived: true };
     seed(ACCOUNT, EXISTING);
-    await importAll(upload({
+    await move(upload({
       teamPool: [ANN, bob], projects: [project('p1', 'Uploaded', ['ann'], ['bob'])],
       settings: { ...BROWSER, laborRates: [ANALYST, { role: 'Old', hourlyRate: 10 }] },
     }));
@@ -254,34 +271,34 @@ describe('importAll — the people and rates it adds (R3)', () => {
 
   it('a role listed twice here adds its first rate, the one the app prices with', async () => {
     seed(ACCOUNT, EXISTING);
-    await importAll(upload({ settings: { ...BROWSER, laborRates: [ANALYST, { role: 'Analyst', hourlyRate: 999 }] } }));
+    await move(upload({ settings: { ...BROWSER, laborRates: [ANALYST, { role: 'Analyst', hourlyRate: 999 }] } }));
     expect(rates()).toEqual([ENGINEER, ANALYST]);
   });
 
   it('"analyst" in the account is not a rate for "Analyst"', async () => {
     const lower = { role: 'analyst', hourlyRate: 1 };
     seed({ ...ACCOUNT, laborRates: [ENGINEER, lower] }, EXISTING);
-    await importAll();
+    await move();
     expect(rates()).toEqual([ENGINEER, lower, ANALYST]);
     expect(await costs()).toEqual({ Existing: 33600, Uploaded: 16800 });
   });
 
   it('a role with no rate on either side adds nothing', async () => {
     seed(ACCOUNT, EXISTING);
-    await importAll(upload({ teamPool: [{ ...ANN, role: 'Nobody' }] }));
+    await move(upload({ teamPool: [{ ...ANN, role: 'Nobody' }] }));
     expect(rates()).toEqual([ENGINEER]);
   });
 
   it('[M6] someone already in the account, in a role it has no rate for, gets the rate', async () => {
     seed({ ...ACCOUNT, teamPool: [ANN] });
-    await importAll();
+    await move();
     expect(pool()).toEqual([ANN]);
     expect(await costs()).toEqual({ Uploaded: 16800 });
   });
 
   it('[K4] the same person with another role: the account’s entry stays, and it is that role that needs a rate', async () => {
     seed({ ...ACCOUNT, teamPool: [{ ...ANN, name: 'Ann (account)', role: 'Lead' }] });
-    await importAll(upload({ settings: { ...BROWSER, laborRates: [ANALYST, { role: 'Lead', hourlyRate: 300 }] } }));
+    await move(upload({ settings: { ...BROWSER, laborRates: [ANALYST, { role: 'Lead', hourlyRate: 300 }] } }));
     expect(pool()).toEqual([{ ...ANN, name: 'Ann (account)', role: 'Lead' }]);
     expect(rates(), 'a rate for Lead, not for the role this browser has her in')
       .toEqual([ENGINEER, { role: 'Lead', hourlyRate: 300 }]);
@@ -290,14 +307,14 @@ describe('importAll — the people and rates it adds (R3)', () => {
   });
 });
 
-describe('importAll — when the account is not what was expected (R3)', () => {
+describe('the move\'s merge — when the account is not what was expected (R3)', () => {
   it.each([
     ['laborRates', { BA: 75 }], ['laborRates', null], ['holidays', 'none'], ['teamPool', { ann: ANN }],
     ['trafficLightThresholds', []], ['trafficLightThresholds', null], ['discountRateAnnual', '0.03'],
   ])('%s = %j: the upload fails before its first project and overwrites nothing', async (field, value) => {
     const before = { [field]: value };
     seed(before);
-    await expect(importAll()).rejects.toThrow(field);
+    await expect(move()).rejects.toThrow(field);
     expect(doc()).toEqual(before);
     expect(projects()).toEqual([]);
   });
@@ -305,7 +322,7 @@ describe('importAll — when the account is not what was expected (R3)', () => {
   it('[M5] entries are not checked, and a missing violet threshold is fine', async () => {
     const old = { amberPercent: 5, redPercent: 15 };
     seed({ laborRates: [ENGINEER, { odd: true }], teamPool: [CY, { odd: true }], trafficLightThresholds: old });
-    await importAll();
+    await move();
     expect(rates()).toEqual([ENGINEER, { odd: true }, ANALYST]);
     expect(pool()).toEqual([CY, { odd: true }, ANN]);
     expect(doc().trafficLightThresholds).toEqual(old);
@@ -315,13 +332,13 @@ describe('importAll — when the account is not what was expected (R3)', () => {
     seed({ laborRates: [ENGINEER], teamPool: [CY] });
     const tester = { role: 'Tester', hourlyRate: 50 };
     account.state.beforeCommit = () => account.set(SETTINGS, { laborRates: [ENGINEER, tester], teamPool: [CY, { id: 'zed', name: 'Zed', role: 'Tester' }] });
-    await importAll();
+    await move();
     expect(rates()).toEqual([ENGINEER, tester, ANALYST]);
     expect(pool()!.map((m) => m.id)).toEqual(['cy', 'zed', 'ann']);
   });
 });
 
-describe('importAll — beside this tab’s own unsaved edits (K7)', () => {
+describe('the move\'s merge — beside this tab’s own unsaved edits (K7)', () => {
   const START = { laborRates: [ENGINEER], teamPool: [CY] };
   /** The old lists, whole, as a Settings or Team Pool save writes them. */
   const staleSave = () => createFirestoreRepository('ada').saveSettingsAndTeamPool(
@@ -333,7 +350,7 @@ describe('importAll — beside this tab’s own unsaved edits (K7)', () => {
     const unregister = register(() => {}, async () => { order.push('waiting save'); });
     let land: () => void = () => {};
     void trackSave(new Promise<void>((resolve) => { land = () => { order.push('started save'); resolve(); }; }));
-    const done = importAll().then(() => order.push('uploaded'));
+    const done = move().then(() => order.push('uploaded'));
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(projects(), 'nothing is uploaded while a save is out').toEqual([]);
     land();
@@ -353,7 +370,7 @@ describe('importAll — beside this tab’s own unsaved edits (K7)', () => {
       flushes += 1;
       if (flushes === 2) await save();
     });
-    await importAll(state);
+    await move(state);
     unregister();
     expect(flushes, 'one flush before each pass').toBe(2);
   }
@@ -362,7 +379,7 @@ describe('importAll — beside this tab’s own unsaved edits (K7)', () => {
     seed({ laborRates: [ENGINEER], teamPool: [CY] });
     const there: number[] = [];
     const unregister = register(() => {}, async () => { there.push(projects().length); });
-    await importAll();
+    await move();
     unregister();
     expect(there, 'projects in the account at each flush').toEqual([0, 1]);
   });

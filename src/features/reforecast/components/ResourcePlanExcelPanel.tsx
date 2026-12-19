@@ -33,7 +33,7 @@ interface Props {
   pool: PoolMember[];
   settings: Settings;
   updateProject: (updater: (prev: Project) => Project) => void;
-  addPoolMember: (name: string, role: string) => PoolMember;
+  addPoolMember: (name: string, role: string) => PoolMember | null;
   unarchivePoolMember: (id: string) => void;
 }
 
@@ -136,6 +136,9 @@ export function ResourcePlanExcelPanel({
     const tempToRealId = new Map<string, string>();
     for (const draft of diff.newPoolMemberDrafts) {
       const created = addPoolMember(draft.name, draft.role);
+      // v0.50.0 (LIVE-01): the pool refuses edits until the account's pool has loaded, and this panel is not rendered
+      // until then. A refusal here would mean that gate was bypassed: apply nothing rather than a partial import.
+      if (!created) return;
       tempToRealId.set(draft.tempId, created.id);
     }
 

@@ -15,11 +15,11 @@
  * the same localStorage and look equivalent, but a spy on one never sees calls on the
  * other — the v0.37.0 scar. The provider mock hands out exactly one.
  *
- * ⚠️ Three modules must be mocked to mount this page, and the second two are the ones
- * that get forgotten: `RepositoryProvider` (the storage seam), `Toast` — BOTH
- * `addToastGlobal` (used by the hooks) AND `useToast` (used by `HolidayTable` and by the
- * page itself) — and `AuthProvider`, because `CloudStorageSection` calls `useAuth` and
- * throws outside a provider.
+ * ⚠️ Two modules must be mocked to mount this page, and the second is the one that gets
+ * forgotten: `RepositoryProvider` (the storage seam) and `Toast` — BOTH `addToastGlobal`
+ * (used by the hooks) AND `useToast` (used by `HolidayTable` and by the page itself).
+ * v0.50.0 (item 2): the `AuthProvider` mock is gone with `CloudStorageSection`, its only
+ * reason (Settings has no account section, ACCOUNT-CONTRACT §11.2); nothing here calls `useAuth`.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -30,7 +30,7 @@ import { createLocalStorageRepository } from '@/lib/storage/localStorage';
 import { STORAGE_KEYS } from '@/types/storage';
 
 const { shared, toasts } = vi.hoisted(() => ({
-  shared: { ctx: null as unknown as { repository: Repository; mode: string; isCloud: boolean; switchMode: () => void } },
+  shared: { ctx: null as unknown as { repository: Repository; isCloud: boolean; uid: string | null } },
   toasts: [] as { message: string; variant?: string }[],
 }));
 
@@ -39,13 +39,11 @@ vi.mock('@/components/Toast', () => ({
   addToastGlobal: vi.fn(),
   useToast: () => ({ addToast: (message: string, variant?: string) => { toasts.push({ message, variant }); } }),
 }));
-vi.mock('@/components/AuthProvider', () => ({
-  useAuth: () => ({ user: null, loading: false }),
-}));
 
 import SettingsPage from '../page';
 import { useTeamPool } from '@/features/team/hooks/useTeamPool';
 import { getChangeLog } from '@/lib/storage/fingerprint';
+import { anyUnsent, unholdableUnsent } from '@/lib/storage/pendingSaveRegistry';
 
 const RATES = [
   { role: 'BA', hourlyRate: 75 },
@@ -72,7 +70,9 @@ async function seed(settings: Settings = baseSettings, pool: PoolMember[] = POOL
   localStorage.clear();
   toasts.length = 0;
   repo = createLocalStorageRepository();
-  shared.ctx = { repository: repo, mode: 'local', isCloud: false, switchMode: () => {} };
+  // v0.50.0 (R2): `uid` is the context's own field (null = signed out). Without it an operation's record was dropped as
+  // an ended session's (provenance.ts).
+  shared.ctx = { repository: repo, isCloud: false, uid: null };
   await repo.saveSettings(settings);
   await repo.saveTeamPool(pool);
 }
@@ -166,6 +166,28 @@ describe('role rename cascade — the pool moves with the rate', () => {
     await waitFor(() => expect(screen.queryByText('Business Analyst')).not.toBeNull());
     expect(screen.queryByText('BA')).toBeNull();
     expect(settingsOnlySpy).not.toHaveBeenCalled();
+  });
+
+  it('[REGRESSION] while its write is in flight the rename is unsent and unholdable, so an ending waits for it and names it (the blind PR reviews\' P-04, M121)', async () => {
+    let land!: () => void;
+    const real = repo.saveSettingsAndTeamPool.bind(repo);
+    vi.spyOn(repo, 'saveSettingsAndTeamPool').mockImplementation((st, pl) => new Promise<void>((resolve) => {
+      land = () => { void real(st, pl).then(resolve); };
+    }));
+    render(<SettingsPage />);
+    await openRates();
+    expect(unholdableUnsent(), 'precondition: nothing unsent before the rename').toBe(false);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    fireEvent.change(
+      screen.getAllByRole('textbox').find((e) => (e as HTMLInputElement).name === 'editLaborRoleName')!,
+      { target: { value: 'Business Analyst' } },
+    );
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(unholdableUnsent(), 'the ending\'s snapshot reads the rename as unholdable unsent').toBe(true);
+    expect(anyUnsent(), 'Leave and the endings wait for it').toBe(true);
+    await act(async () => { land(); });
+    await waitFor(() => expect(unholdableUnsent()).toBe(false));
+    expect((await repo.getTeamPool()).find((m) => m.id === 'pm1')!.role, 'then it lands').toBe('Business Analyst');
   });
 
   it('writes ONE change-log entry carrying N, and sets _originRef', async () => {
