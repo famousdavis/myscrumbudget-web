@@ -14,6 +14,7 @@
 import { ACCT, ACCT_PREFIX, TOS_KEY, sessionKey } from './keys';
 import { advanceGeneration, currentGeneration } from './generation';
 import { runFirstReport, type FillAccountAttribution } from './firstReport';
+import { startLostEpoch } from '@/lib/storage/pendingSaveRegistry';
 
 export type SessionStatus = 'restoring' | 'signedOut' | 'signedIn';
 
@@ -193,6 +194,7 @@ export function createSessionStore(deps: SessionDeps): SessionStore {
     if (!(deps.hasInviteToken?.() ?? false)) del(s, ACCT.oldMode); // R5
     if (timer) { clearTimeout(timer); timer = null; }
     bump();
+    startLostEpoch(); // this person's session starts its own list of lost changes (C5)
     set({ status: 'signedIn', user, restoreTimedOut: false });
     deps.afterSettle?.(user, { interactive });
   };
@@ -212,6 +214,7 @@ export function createSessionStore(deps: SessionDeps): SessionStore {
     if (currentGeneration() !== gen) return; // C1 / T8: ended while the record was read
     if (terms === 'ending') {
       runFirstReport(user, s); // decided with no fill (firstReport.ts)
+      startLostEpoch(); // nobody settled: a save lost before this (signed out) is no session's to name
       set({ ending: 'terms' });
       bump();
       await deps.termsEnding?.(user);

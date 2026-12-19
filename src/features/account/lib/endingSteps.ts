@@ -8,8 +8,10 @@
  * question and the notices read (`EndingSurface`).
  *
  * - `blur`: the focused field, blurred inside `flushSync` so its commit runs now, then one task (B2).
- * - `snapshot`: the holds from page memory, whether anything unholdable is unsent, and this generation's `lost` entries
- *   (cleared, and the generation ended, in one step: C5).
+ * - `snapshot`: the holds from page memory, whether anything unholdable is unsent, and this session's `lost` entries,
+ *   read and not taken, so "Stay signed in" keeps them (C5; the blind PR reviews' L1, L8, P-06).
+ * - `takeLost`: an ending that goes on takes this session's `lost` entries, clears them and ends the generation, in one
+ *   step (C5).
  * - `closeWriteTarget`: `cancelAll()`, then the switch gate, whose closing hands every consumer the sentinel.
  * - `stopListeners`: the listener key (G37). `navigateHome`: the app router's `replace('/')`, never a reload (T9).
  * - `signOut`: Firebase's, LAST; a rejection is logged by code and the ending still ends on this browser.
@@ -24,7 +26,7 @@ import { useSyncExternalStore } from 'react';
 import { signOut as firebaseSignOut } from 'firebase/auth';
 import { auth, replaceFirestore } from '@/lib/firebase/config';
 import {
-  boundedFlush, cancelAll, flushAllAndWait, takeHolds, takeLostAtEnding, unholdableUnsent,
+  boundedFlush, cancelAll, flushAllAndWait, lostAtEnding, takeHolds, takeLostAtEnding, unholdableUnsent,
 } from '@/lib/storage/pendingSaveRegistry';
 import {
   changePerson, endByChoice, endWithoutChoice, endingAnnouncement, endingNoticeLines,
@@ -92,7 +94,7 @@ async function blur(): Promise<void> {
 function snapshot(): EndingSnapshot {
   const unholdable = unholdableUnsent();
   const holds: HeldProject[] = takeHolds();
-  return { holds, unholdable, lost: takeLostAtEnding() };
+  return { holds, unholdable, lost: lostAtEnding() };
 }
 
 function keepHolds(uid: string, holds: HeldProject[]): KeepResult {
@@ -160,6 +162,7 @@ export function createEndingDeps(): EndingDeps {
     blur,
     flush: flushAllAndWait,
     snapshot,
+    takeLost: takeLostAtEnding,
     pageUsesBrowser,
     flushBrowserSaves: async () => { await boundedFlush(flushAllAndWait); }, // B14, C3: before cancelAll
     closeWriteTarget: () => { cancelAll(); getSwitchGate().close(); },

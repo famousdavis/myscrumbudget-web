@@ -39,6 +39,7 @@ function deps(over: Partial<EndingDeps> = {}): EndingDeps {
     blur: astep('blur'),
     flush: astep('flush'),
     snapshot: vi.fn(() => { log.push('snapshot'); return EMPTY; }),
+    takeLost: vi.fn(() => []), // the fixtures' snapshots carry no `lost` entry; a test that gives one passes its own
     pageUsesBrowser: () => false,
     flushBrowserSaves: astep('flushBrowserSaves'),
     closeWriteTarget: step('closeWriteTarget'),

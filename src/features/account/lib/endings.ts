@@ -6,7 +6,9 @@
  * The endings (the SPEC's §8; contract §8): by choice, Terms, elsewhere and a change of person, in one order.
  *
  *   0. blur inside `flushSync`, then one task (B2);
- *   1. snapshot the unsent work and this generation's `lost` entries, and take the holds from page memory (§9, C5);
+ *   1. snapshot the unsent work and this session's `lost` entries, and take the holds from page memory (§9, C5); the
+ *      `lost` entries are taken (cleared, the generation ended) only once the ending goes on, so by choice "Stay
+ *      signed in" keeps them for the next ending (the blind PR reviews' L1, L8, P-06);
  *   2. enter the switch gate: if the page writes to THIS BROWSER, first flush its waiting saves (B14, C3); then
  *      `cancelAll()` and the sentinel;
  *   3. the shared steps: stop the listeners, `replaceFirestore()`, remove the session's keys, `router.replace('/')`,
@@ -66,7 +68,10 @@ export interface EndingDeps {
   store: SessionStore;
   blur: () => Promise<void>;
   flush: () => Promise<void>;
+  /** Reads; takes nothing. */
   snapshot: () => EndingSnapshot;
+  /** This session's `lost` entries, taken: cleared, and the generation ended (C5). Called once the ending goes on. */
+  takeLost: () => LostSave[];
   /** The page's repository is this browser's (§8.2 on a late settle with no hint). */
   pageUsesBrowser: () => boolean;
   flushBrowserSaves: () => Promise<void>;
@@ -148,6 +153,7 @@ export async function endByChoice(d: EndingDeps, user: SessionUser): Promise<'en
     }
   }
   const elsewhere = d.store.getState().nullDuringEnding; // B7: a null closed it; continue as §8.3
+  const ended: EndingSnapshot = { ...snap, lost: d.takeLost() }; // with anything lost while it asked
   // §8.1's "Keep"; or, continuing as §8.3, unsent items are held where they can be, unless the person had already
   // answered "Sign out anyway" themselves (D3, contract §8.3). Before the write target closes.
   const keeps = answer === 'keep' || (elsewhere && answer !== 'anyway');
@@ -155,14 +161,14 @@ export async function endByChoice(d: EndingDeps, user: SessionUser): Promise<'en
   if (!elsewhere) d.clearInviteToken();
   await enterGate(d);
   await sharedSteps(d, !elsewhere);
-  d.notify(elsewhere ? 'elsewhere' : 'choice', snap, outcomeOf(snap, kept));
+  d.notify(elsewhere ? 'elsewhere' : 'choice', ended, outcomeOf(ended, kept));
   return 'ended';
 }
 
 /** §8.2 (Terms) and §8.3 (elsewhere). */
 export async function endWithoutChoice(d: EndingDeps, kind: 'terms' | 'elsewhere', user: SessionUser): Promise<void> {
   await d.blur();
-  const snap = d.snapshot();
+  const snap: EndingSnapshot = { ...d.snapshot(), lost: d.takeLost() };
   // Both kinds hold pending writes for the account where the session still allows reading them (contract §8.2, §8.3;
   // Orch's D2 for Terms), before the write target closes.
   const kept = d.keepHolds(user.uid, snap.holds);
@@ -175,6 +181,7 @@ export async function endWithoutChoice(d: EndingDeps, kind: 'terms' | 'elsewhere
 export async function changePerson(d: EndingDeps, from: SessionUser): Promise<void> {
   await d.blur();
   const snap = d.snapshot();
+  d.takeLost(); // the first person's: named nowhere (C8, R-MSB-15), never on the second person's list
   d.keepHolds(from.uid, snap.holds);
   await enterGate(d);
   d.stopListeners();

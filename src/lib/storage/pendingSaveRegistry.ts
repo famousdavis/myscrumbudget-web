@@ -148,9 +148,17 @@ export interface LostSave {
 }
 
 const lost: LostSave[] = [];
+/**
+ * The generation this session's list starts at. A session spans several generations (its own ending's `beginEnding`
+ * and the person's "Stay signed in" both pass one), so the list keeps every entry at or above the floor. The floor moves
+ * only when a session starts (`startLostEpoch`) and when an ending goes on (`takeLostAtEnding`). (v0.50.0, the blind PR
+ * reviews' L1, L8 and P-06: equality with the current generation dropped every entry once the ending had begun.)
+ */
+let floor = currentGeneration();
+const ofThisSession = (e: LostSave): boolean => e.generation >= floor;
 
 export function recordLost(entry: LostSave): void {
-  if (entry.generation !== currentGeneration()) return; // its session has ended
+  if (!ofThisSession(entry)) return; // its session has ended
   lost.push(entry);
 }
 
@@ -158,15 +166,25 @@ export function lostSaves(): readonly LostSave[] {
   return lost;
 }
 
+/** A session starts (a person settles): what was recorded before it belongs to nobody on this page. */
+export function startLostEpoch(): void {
+  lost.length = 0;
+  floor = currentGeneration();
+}
+
+/** The question's look at this session's entries (§8.1): nothing is taken, so "Stay signed in" keeps them. */
+export function lostAtEnding(): LostSave[] {
+  return lost.filter(ofThisSession);
+}
+
 /**
- * An ending's snapshot: returns this generation's entries, clears every entry and ends the generation, in one step, so
- * nothing recorded between the snapshot and the advance survives into the next session.
+ * An ending that goes on: returns this session's entries, clears every entry and ends the generation, in one step, so
+ * nothing recorded between the take and the advance survives into the next session.
  */
 export function takeLostAtEnding(): LostSave[] {
-  const g = currentGeneration();
-  const mine = lost.filter((e) => e.generation === g);
+  const mine = lostAtEnding();
   lost.length = 0;
-  advanceGeneration();
+  floor = advanceGeneration();
   return mine;
 }
 

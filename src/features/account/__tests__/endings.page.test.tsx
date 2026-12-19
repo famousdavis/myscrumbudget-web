@@ -130,7 +130,8 @@ import {
 } from '@/features/account/lib/sessionRuntime';
 import { resetEndingStepsForTests } from '@/features/account/lib/endingSteps';
 import { INVITE_SESSION_KEY as LANDING_INVITE_KEY } from '@/hooks/useInvitationLanding';
-import { register, registerHoldable, cancelAll } from '@/lib/storage/pendingSaveRegistry';
+import { register, registerHoldable, cancelAll, lostSaves, takeLostAtEnding } from '@/lib/storage/pendingSaveRegistry';
+import { useDebouncedSave } from '@/hooks/useDebouncedSave';
 import { TOS_VERSION } from '@/lib/tos/tosConstants';
 import { ACCT, TOS_KEY, sessionKey } from '@/features/account/lib/keys';
 import {
@@ -534,5 +535,146 @@ describe('the endings\' holds and notices in the page (D2, D4, D7, B2, B7, T6/E2
     expect(document.body.textContent).not.toContain('Failed to load project');
     expect(document.body.textContent).not.toContain('Project not found.');
     expect(notice(), 'a change of person shows no notice').toEqual([]);
+  });
+});
+
+/**
+ * F1 (the blind PR reviews' L1, with L8 and P-06; C5): an ending names every lost change of its session. A REAL save
+ * queue (`useDebouncedSave`) whose account write the test answers by hand, and the real endings above.
+ */
+const q = {
+  save: null as null | ((v: string) => void),
+  flushQueue: null as null | (() => Promise<void>),
+  answers: [] as Array<{ resolve: () => void; reject: (e: unknown) => void }>,
+};
+function RealQueue() {
+  const { save, flush: flushQueue } = useDebouncedSave<string>(
+    () => new Promise<void>((resolve, reject) => { q.answers.push({ resolve, reject }); }),
+    'p9',
+  );
+  useEffect(() => { q.save = save; q.flushQueue = flushQueue; }, [save, flushQueue]);
+  return null;
+}
+const refusal = () => Object.assign(new Error('denied'), { code: 'permission-denied' });
+const offline = () => Object.assign(new Error('offline'), { code: 'unavailable' });
+
+describe('F1: an ending names every lost change of its session (the blind PR reviews\' L1, L8, P-06; C5)', () => {
+  const notice = () => [...document.querySelectorAll('[data-msb="ending-notice"] p')].map((p) => p.textContent);
+  let quiet: { mockRestore: () => void };
+  beforeEach(() => {
+    takeLostAtEnding(); // the last test's session ended; its list goes with it
+    q.save = null;
+    q.flushQueue = null;
+    q.answers = [];
+    quiet = vi.spyOn(console, 'error').mockImplementation(() => {}); // the queue logs each failed save (never its value)
+  });
+  afterEach(() => { quiet.mockRestore(); });
+
+  /** One edit sent through the real queue; its write is the test's to answer. */
+  async function sendEdit(): Promise<void> {
+    render(<RealQueue />);
+    await flush();
+    await act(async () => { q.save!('edit'); void q.flushQueue!(); });
+    expect(q.answers, 'precondition: the edit is in flight').toHaveLength(1);
+  }
+
+  it('[FAILS-TODAY] by choice: an edit refused earlier in the session opens the question, which names it lost and offers no Keep', async () => {
+    await startFor('choice');
+    await sendEdit();
+    await act(async () => { q.answers[0].reject(refusal()); });
+    await flush();
+    expect(lostSaves().map((e) => e.code), 'precondition: recorded lost').toEqual(['permission-denied']);
+    await end('choice');
+    expect(screen.getByText(UNSENT_PROMPT)).toBeInTheDocument();
+    expect(screen.getByText(UNSENT_LOST_ADDENDUM)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: KEEP_AND_SIGN_OUT }), 'nothing holdable is unsent').toBeNull();
+    expect(h.atSignOut, 'nothing ends while it asks').toEqual([]);
+    fireEvent.click(screen.getByText(SIGN_OUT_ANYWAY));
+    await flush();
+    expect(h.atSignOut, 'the ending ran to the end').toHaveLength(1);
+    expect(lostSaves(), 'the ending took the list').toEqual([]);
+  });
+
+  it('[FAILS-TODAY] elsewhere: an edit refused earlier in the session is named with the lost line', async () => {
+    await startFor('elsewhere');
+    await sendEdit();
+    await act(async () => { q.answers[0].reject(refusal()); });
+    await flush();
+    expect(lostSaves(), 'precondition: recorded lost').toHaveLength(1);
+    await end('elsewhere');
+    expect(notice()).toEqual([`${signedOutElsewhereNotice(APP_WORDS)} ${UNSENT_LOST_ADDENDUM}`]);
+  });
+
+  it('[FAILS-TODAY] by choice: a refusal that arrives during the 5 s wait is named in the question', async () => {
+    await startFor('choice');
+    await sendEdit();
+    fireEvent.click(screen.getByText('test sign out'));
+    await flush();
+    expect(screen.queryByText(UNSENT_PROMPT), 'precondition: the ending waits on the edit in flight').toBeNull();
+    expect(h.atSignOut, 'precondition: nothing has ended').toEqual([]);
+    await act(async () => { q.answers[0].reject(refusal()); });
+    await flush();
+    expect(screen.getByText(UNSENT_PROMPT)).toBeInTheDocument();
+    expect(screen.getByText(UNSENT_LOST_ADDENDUM)).toBeInTheDocument();
+    expect(h.atSignOut, 'nothing ends while it asks').toEqual([]);
+  });
+
+  it('[FAILS-TODAY] by choice: the sixth failed retry, given up during the 5 s wait, is named in the question', async () => {
+    await startFor('choice');
+    await sendEdit();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      // The first send and five retries fail offline (the retries 2, 4, 8, 16 and 30 s apart); the sixth retry waits.
+      for (let i = 0; i < 6; i++) {
+        await act(async () => { q.answers[i].reject(offline()); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(i < 5 ? 30_000 : 1); });
+      }
+      expect(q.answers, 'precondition: six sends, the sixth retry waiting').toHaveLength(6);
+      expect(lostSaves(), 'precondition: nothing given up yet').toEqual([]);
+      fireEvent.click(screen.getByText('test sign out'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      expect(q.answers, 'precondition: the ending\'s flush sent the waiting retry').toHaveLength(7);
+      await act(async () => { q.answers[6].reject(offline()); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    } finally {
+      vi.useRealTimers();
+    }
+    await flush();
+    expect(screen.getByText(UNSENT_PROMPT)).toBeInTheDocument();
+    expect(screen.getByText(UNSENT_LOST_ADDENDUM)).toBeInTheDocument();
+    expect(h.atSignOut, 'nothing ends while it asks').toEqual([]);
+  });
+
+  it('[FAILS-TODAY] "Stay signed in", then the edit unsent at the question is refused: the next ending names it', async () => {
+    await startFor('choice');
+    await sendEdit();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(screen.getByText('test sign out'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+      expect(screen.getByText(UNSENT_PROMPT), 'precondition: the 5 s ran out with the edit in flight').toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+    fireEvent.click(screen.getByText(STAY_SIGNED_IN));
+    await flush();
+    expect(getSessionStore().getState().status, 'precondition: stayed').toBe('signedIn');
+    await act(async () => { q.answers[0].reject(refusal()); });
+    await flush();
+    expect(lostSaves().map((e) => e.code), 'recorded, not dropped as an ended session\'s').toEqual(['permission-denied']);
+    await end('choice');
+    expect(screen.getByText(UNSENT_PROMPT)).toBeInTheDocument();
+    expect(screen.getByText(UNSENT_LOST_ADDENDUM)).toBeInTheDocument();
+    expect(h.atSignOut, 'nothing ends while it asks').toEqual([]);
+  });
+
+  it('[REGRESSION] a Terms ending settles nobody: a browser save lost before it, signed out, is not named', async () => {
+    await startFor('terms');
+    await sendEdit();
+    await act(async () => { q.answers[0].reject(Object.assign(new Error('full'), { name: 'StorageQuotaError' })); });
+    await flush();
+    expect(lostSaves().map((e) => e.code), 'precondition: recorded while signed out').toEqual(['StorageQuotaError']);
+    await end('terms');
+    expect(notice()).toEqual([termsSignOutNotice(APP_WORDS)]);
   });
 });
