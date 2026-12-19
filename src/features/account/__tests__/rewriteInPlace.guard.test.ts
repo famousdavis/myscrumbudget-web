@@ -13,7 +13,7 @@ import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-const REWRITE_IN_PLACE_MAX = 10; // M7b (Build-ACCT-MSB11): [B], [B, control], [D], [H], [K1], the failed first move, [G], [M7], [control] (9 markers)
+const REWRITE_IN_PLACE_MAX = 0; // M7c (Build-ACCT-MSB11): X1's ten declarations rewritten onto the move; none remains. The guard stays.
 const MARKER = /^\s*\/\/ REWRITE-IN-PLACE \(v0\.50\.0/;
 
 function walk(dir: string, out: string[]): string[] {
