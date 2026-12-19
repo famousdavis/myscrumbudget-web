@@ -15,7 +15,8 @@ import type {
 import { DEFAULT_SETTINGS } from './localStorage';
 import { DATA_VERSION } from './migrations';
 import type { ChangeLogEntry } from './fingerprint';
-import { getChangeLog, getExportAttribution } from './fingerprint';
+import { readSessionLog } from '@/features/account/lib/sessionLog';
+import { ACCOUNT_ATTRIBUTION_FIELD, attributionFromField } from '@/lib/firebase/accountAttribution';
 import { buildProjectTeamSnapshot, stripUndefined, docToProject } from './firestoreUtils';
 import { sameProjectContent } from './sameContent';
 import { noteCloudLoadIssue } from './cloudLoadGuard';
@@ -1096,10 +1097,17 @@ export function createFirestoreRepository(uid: string): Repository {
     },
 
     // ── Export/Import ──
+    /**
+     * A signed-in export (v0.50.0; A.2–A.4, the SPEC's §11 "Provenance"): the token is the uid, both ways; the
+     * diagnostics are this sign-in's own (`msb:acct:session:{uid}`), never this browser's; the attribution is the
+     * account's (its `exportAttribution` field), never this browser's, so empty until the person sets it signed in.
+     */
     async exportAll(): Promise<AppState> {
       const settings = await impl.getSettings();
       const teamPool = await impl.getTeamPool();
       const projects = await impl.getProjects();
+      // From the server, as the settings above (§5.2): the document holds the account's attribution.
+      const settingsDoc = await getDocFromServer(settingsRef);
 
       const data: AppState = {
         version: DATA_VERSION,
@@ -1109,12 +1117,12 @@ export function createFirestoreRepository(uid: string): Repository {
         projects,
         _originRef: uid,
         _storageRef: uid,
-        _changeLog: getChangeLog(),
+        _changeLog: readSessionLog(uid),
       };
 
-      const attr = getExportAttribution();
-      if (attr.name) data._exportedBy = attr.name;
-      if (attr.id) data._exportedById = attr.id;
+      const attr = settingsDoc.exists() ? attributionFromField(settingsDoc.data()?.[ACCOUNT_ATTRIBUTION_FIELD]) : null;
+      if (attr?.name) data._exportedBy = attr.name;
+      if (attr?.id) data._exportedById = attr.id;
 
       return data;
     },

@@ -256,6 +256,11 @@ describe('B21: a signed-in structural operation leaves this browser’s workspac
     expect(localStorage.getItem(ORIGIN), 'this browser’s workspace reconciliation token').toBe(before.origin);
     expect(localStorage.getItem(LOG), 'this browser’s export pipeline diagnostics').toBe(before.log);
     expect(ops(localStorage.getItem(sessionKey('ada'))), 'the sign-in’s own diagnostics').toEqual(expected);
+    // A.2, end to end: a signed-in export carries exactly these, and nothing of this browser's.
+    let exported: AppState | undefined;
+    await act(async () => { exported = await api.repository.exportAll(); });
+    expect(ops(JSON.stringify(exported!._changeLog)), 'the signed-in export’s diagnostics').toEqual(expected);
+    expect([exported!._originRef, exported!._storageRef]).toEqual(['ada', 'ada']);
   });
 
   it('control: signed out, the same operations write this browser’s pair, and no session record', async () => {

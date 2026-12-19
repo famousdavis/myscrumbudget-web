@@ -212,7 +212,40 @@ describe('the move\'s run (§7.4)', () => {
     const keysBefore = Object.keys(localStorage).sort();
     await runMove([item(p1)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
     expect(browserSnapshot(), 'projects, settings, pool, origin, log and workspace id are byte-equal').toEqual(before);
-    expect(Object.keys(localStorage).sort(), 'the only key added is the record').toEqual([...keysBefore, 'msb:acct:upload:ada:p1'].sort());
+    // CHANGED at item 4 (RULING-R2-msb12, A.3): the run is recorded once in the sign-in's diagnostics, so that key is
+    // added too. It was "the only key added is the record" until then.
+    expect(Object.keys(localStorage).sort(), 'the keys added are the record and the sign-in\'s diagnostics').toEqual(
+      [...keysBefore, 'msb:acct:upload:ada:p1', 'msb:acct:session:ada'].sort());
+  });
+
+  it('A.3: a move of at least one project records v0.49.3\'s upload entry, once, in the sign-in\'s diagnostics; never in this browser\'s', async () => {
+    const [a, b] = [project('pa', 'A'), project('pb', 'B')];
+    seedBrowser([a, b]);
+    localStorage.setItem('msb:acct:session:ada', JSON.stringify([{ t: 1, op: 'add', entity: 'project', id: 'earlier' }]));
+    const pair = () => [localStorage.getItem('msb:originRef'), localStorage.getItem('msb:changeLog')];
+    const before = pair();
+    const result = await runMove([item(a), item(b)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    expect(result.moved.length, 'precondition: two projects moved').toBe(2);
+    const log = JSON.parse(localStorage.getItem('msb:acct:session:ada')!) as Record<string, unknown>[];
+    expect(log.length, 'one entry for the run, after the earlier one').toBe(2);
+    const { t, ...entry } = log[1];
+    expect(entry, 'v0.49.3\'s upload entry exactly: no count').toEqual({ op: 'import', entity: 'dataset', source: 'file' });
+    expect(t).toBeTypeOf('number');
+    expect(pair(), 'this browser\'s workspace reconciliation token and export pipeline diagnostics').toEqual(before);
+  });
+
+  it('A.3: a run that moves nothing records nothing (every item skipped, or the run failed)', async () => {
+    const [m, f] = [project('pm', 'Moved'), project('pf', 'Fails')];
+    seedBrowser([m, f]);
+    writeUploadRecord(localStorage, 'ada', 'pm', { accountId: 'x1', at: 'x', fp: projectFingerprint(m), state: 'moved', name: 'Moved' });
+    const skipped = await runMove([item(m)], { uid: 'ada', repository: wrapped([]), flush: async () => {}, newId });
+    expect(skipped.moved, 'precondition: nothing moved').toEqual([]);
+    const refused = Object.assign(new Error('refused'), { code: 'permission-denied' });
+    const failed = await runMove([item(f)], {
+      uid: 'ada', repository: wrapped([], { mergeIntoAccount: async () => { throw refused; } }), flush: async () => {}, newId,
+    });
+    expect(failed.failed.length, 'precondition: the run failed').toBe(1);
+    expect(localStorage.getItem('msb:acct:session:ada')).toBeNull();
   });
 
   it('the settings merge runs before the first create and again after the last, each after a flush', async () => {

@@ -24,24 +24,14 @@ import {
 } from '@/lib/storage/fingerprint';
 import { sessionKey } from './keys';
 import { getSessionStore, isCurrentSessionUid } from './sessionRuntime';
+import { readSessionLog } from './sessionLog';
+
+export { readSessionLog };
 
 /** Where a write made now goes: the settled person's uid, or null for this browser. */
 export function placeNow(): string | null {
   const s = getSessionStore().getState();
   return s.status === 'signedIn' && s.user ? s.user.uid : null;
-}
-
-/** A signed-in session's diagnostics; [] when absent or unreadable (as `getChangeLog` reads this browser's). */
-export function readSessionLog(uid: string): ChangeLogEntry[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = localStorage.getItem(sessionKey(uid));
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as ChangeLogEntry[]) : [];
-  } catch {
-    return [];
-  }
 }
 
 /**

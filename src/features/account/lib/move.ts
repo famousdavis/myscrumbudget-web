@@ -38,6 +38,7 @@ import { buildCandidates, isReadableForMove, type CandidateInput, type Candidate
 import { readHolds, readUploadRecord, removeHold, removeUploadRecord, writeUploadRecord, type UploadRecord } from './holds';
 import { ACCT, ACCT_PREFIX, WORKSPACE_KEY, dismissedKey, uploadKey } from './keys';
 import { raceSession, withAccountLock, SessionEndedError, WaitTimeoutError } from './locks';
+import { recordOperation } from './provenance';
 import { isMoveRunning, resetMoveStateForTests, setMoveRunning, subscribeMoveRunning } from './moveState';
 
 /** A ticked item: a project of this browser, or a hold for this account (moved as a new item, D12). */
@@ -218,6 +219,10 @@ async function finish(r: Run, landed: Work[], browser: { pool: PoolMember[]; set
     r.result.moved.push({ key: w.key, accountId: w.record.accountId, name: w.project.name, fp: w.record.fp });
   }
   if (landed.length === 0) return;
+  // A.3 (RULING-R2-msb12): the run is recorded once, in this sign-in's diagnostics, as v0.49.3's upload recorded itself
+  // in this browser's (the same entry, no count). Only when at least one project moved; under the uid the run started
+  // as, so an ended session drops it; never in this browser's pair (the run reads that, above, and never writes it).
+  recordOperation(r.uid, { op: 'import', entity: 'dataset', source: 'file' });
   const account = await raceSession(r.uid, r.repository.getSettings()).catch(() => null);
   if (account) r.result.settingChanged = landed.filter((w) => settingDiffers(w.project, browser, account)).length;
   cloudSyncBus.emit('projects');
