@@ -24,7 +24,9 @@ import {
   applyTimelineChangeToSingleReforecast,
   computeClampedReforecastDate,
 } from '@/features/projects/lib/timelineChange';
-import { ensureOriginRef, appendToChangeLog } from '@/lib/storage/fingerprint';
+// Operations are recorded where this page writes (provenance.ts, B21). This hook writes through `updateProject`, the
+// open project page's repository, whose place is the session's: the page lives under `PageGate`, keyed by the session.
+import { placeNow, recordOperation } from '@/features/account/lib/provenance';
 
 /**
  * The add / update / remove rule for one allocation cell, in one place.
@@ -228,8 +230,7 @@ export function useReforecast({ project, updateProject }: UseReforecastOptions) 
           activeReforecastId: newRf.id,
         };
       });
-      ensureOriginRef();
-      appendToChangeLog({ op: 'add', entity: 'reforecast', id: newRfId });
+      recordOperation(placeNow(), { op: 'add', entity: 'reforecast', id: newRfId }, { origin: true });
     },
     [updateProject],
   );
@@ -246,8 +247,7 @@ export function useReforecast({ project, updateProject }: UseReforecastOptions) 
         ...rf,
         productivityWindows: [...rf.productivityWindows, newWindow],
       }));
-      ensureOriginRef();
-      appendToChangeLog({ op: 'add', entity: 'productivity-window', id: newWindow.id });
+      recordOperation(placeNow(), { op: 'add', entity: 'productivity-window', id: newWindow.id }, { origin: true });
     },
     [updateActiveRf],
   );
@@ -283,7 +283,7 @@ export function useReforecast({ project, updateProject }: UseReforecastOptions) 
             : prev.activeReforecastId,
         };
       });
-      appendToChangeLog({ op: 'delete', entity: 'reforecast', id: reforecastId });
+      recordOperation(placeNow(), { op: 'delete', entity: 'reforecast', id: reforecastId });
     },
     [updateProject],
   );
@@ -296,7 +296,7 @@ export function useReforecast({ project, updateProject }: UseReforecastOptions) 
           (w) => w.id !== windowId,
         ),
       }));
-      appendToChangeLog({ op: 'delete', entity: 'productivity-window', id: windowId });
+      recordOperation(placeNow(), { op: 'delete', entity: 'productivity-window', id: windowId });
     },
     [updateActiveRf],
   );
@@ -381,8 +381,7 @@ export function useReforecast({ project, updateProject }: UseReforecastOptions) 
       if (trimmed === activeReforecast.name) return;
       const id = activeReforecast.id;
       updateActiveRf((rf) => ({ ...rf, name: trimmed }));
-      ensureOriginRef();
-      appendToChangeLog({ op: 'update', entity: 'reforecast', id });
+      recordOperation(placeNow(), { op: 'update', entity: 'reforecast', id }, { origin: true });
     },
     [activeReforecast, updateActiveRf],
   );
@@ -473,8 +472,7 @@ export function useReforecast({ project, updateProject }: UseReforecastOptions) 
         }
         return { ...rf, historicalCosts: entries };
       });
-      ensureOriginRef();
-      appendToChangeLog({ op: 'update', entity: 'reforecast', id });
+      recordOperation(placeNow(), { op: 'update', entity: 'reforecast', id }, { origin: true });
     },
     [activeReforecast, updateActiveRf],
   );

@@ -26,7 +26,9 @@ vi.mock('@/components/AuthProvider', () => {
   return { useAuth: () => value };
 });
 vi.mock('@/components/RepositoryProvider', () => {
-  const value = { repository: repo, isCloud: false };
+  // v0.50.0 (R2): `uid` is the context's own field (null = signed out). Without it an operation's record was dropped as
+  // an ended session's (provenance.ts).
+  const value = { repository: repo, isCloud: false, uid: null };
   return { useRepository: () => value };
 });
 vi.mock('next/link', () => ({

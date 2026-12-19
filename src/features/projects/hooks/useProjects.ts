@@ -11,7 +11,7 @@ import type { ProjectOwnership } from '@/lib/storage/repository';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { generateId } from '@/lib/utils/id';
 import { createBaselineReforecast } from '@/lib/utils/reforecast';
-import { ensureOriginRef, appendToChangeLog } from '@/lib/storage/fingerprint';
+import { recordOperation } from '@/features/account/lib/provenance';
 import { cancelByKey, trackSave } from '@/lib/storage/pendingSaveRegistry';
 import { nextCopyName, cloneProjectData } from '@/features/projects/lib/dashboardCard';
 import { addToastGlobal } from '@/components/Toast';
@@ -19,7 +19,8 @@ import { useUnreachableRetry, type LoadState } from '@/features/account/hooks/us
 import { describeStorageError, describeWriteError, StorageIntegrityError } from '@/lib/storage/localStorage';
 
 export function useProjects() {
-  const { repository, isCloud } = useRepository();
+  // `uid`: where this page's writes go, so where their operations are recorded (provenance.ts, B21).
+  const { repository, isCloud, uid } = useRepository();
   const [projects, setProjects] = useState<Project[]>([]);
   // v0.47.7: who owns each listed project, for the tile's Leave. Held BESIDE the
   // projects and never on them: the Project objects are what an export writes.
@@ -181,12 +182,11 @@ export function useProjects() {
         );
         throw err;
       }
-      ensureOriginRef();
-      appendToChangeLog({ op: 'add', entity: 'project', id: project.id });
+      recordOperation(uid, { op: 'add', entity: 'project', id: project.id }, { origin: true });
       await reload();
       return project;
     },
-    [reload, repository]
+    [reload, repository, uid]
   );
 
   const deleteProject = useCallback(
@@ -205,10 +205,10 @@ export function useProjects() {
         );
         return;
       }
-      appendToChangeLog({ op: 'delete', entity: 'project', id });
+      recordOperation(uid, { op: 'delete', entity: 'project', id });
       await reload();
     },
-    [reload, repository]
+    [reload, repository, uid]
   );
 
   const reorderProjects = useCallback(
@@ -299,10 +299,10 @@ export function useProjects() {
         );
         return;
       }
-      appendToChangeLog({ op: 'archive', entity: 'project', id });
+      recordOperation(uid, { op: 'archive', entity: 'project', id });
       await reload();
     },
-    [reload, repository, inPrefsTurn]
+    [reload, repository, inPrefsTurn, uid]
   );
 
   /**
@@ -324,10 +324,10 @@ export function useProjects() {
         );
         return;
       }
-      appendToChangeLog({ op: 'unarchive', entity: 'project', id });
+      recordOperation(uid, { op: 'unarchive', entity: 'project', id });
       await reload();
     },
-    [reload, repository, inPrefsTurn]
+    [reload, repository, inPrefsTurn, uid]
   );
 
   /**
@@ -363,12 +363,11 @@ export function useProjects() {
         );
         return null;
       }
-      ensureOriginRef();
-      appendToChangeLog({ op: 'add', entity: 'project', id: clone.id });
+      recordOperation(uid, { op: 'add', entity: 'project', id: clone.id }, { origin: true });
       await reload();
       return clone;
     },
-    [reload, repository, inPrefsTurn]
+    [reload, repository, inPrefsTurn, uid]
   );
 
   /**

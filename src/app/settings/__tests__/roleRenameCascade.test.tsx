@@ -30,7 +30,7 @@ import { createLocalStorageRepository } from '@/lib/storage/localStorage';
 import { STORAGE_KEYS } from '@/types/storage';
 
 const { shared, toasts } = vi.hoisted(() => ({
-  shared: { ctx: null as unknown as { repository: Repository; isCloud: boolean } },
+  shared: { ctx: null as unknown as { repository: Repository; isCloud: boolean; uid: string | null } },
   toasts: [] as { message: string; variant?: string }[],
 }));
 
@@ -69,7 +69,9 @@ async function seed(settings: Settings = baseSettings, pool: PoolMember[] = POOL
   localStorage.clear();
   toasts.length = 0;
   repo = createLocalStorageRepository();
-  shared.ctx = { repository: repo, isCloud: false };
+  // v0.50.0 (R2): `uid` is the context's own field (null = signed out). Without it an operation's record was dropped as
+  // an ended session's (provenance.ts).
+  shared.ctx = { repository: repo, isCloud: false, uid: null };
   await repo.saveSettings(settings);
   await repo.saveTeamPool(pool);
 }

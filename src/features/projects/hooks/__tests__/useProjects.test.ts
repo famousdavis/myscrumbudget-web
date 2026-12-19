@@ -62,6 +62,9 @@ vi.mock('@/components/RepositoryProvider', () => {
     // it), and reset in beforeEach. The object itself must stay the SAME
     // reference — see the stability note above.
     isCloud: false,
+    // v0.50.0 (R2): `uid` is the context's own field (null = signed out). Without it an operation's record was
+    // dropped as an ended session's (provenance.ts).
+    uid: null,
   };
   return { useRepository: () => repositoryContext.value };
 });

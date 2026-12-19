@@ -9,7 +9,7 @@ import type { PoolMember, Project } from '@/types/domain';
 import { useRepository } from '@/components/RepositoryProvider';
 import { useDebouncedSave } from '@/hooks/useDebouncedSave';
 import { generateId } from '@/lib/utils/id';
-import { ensureOriginRef, appendToChangeLog } from '@/lib/storage/fingerprint';
+import { recordOperation } from '@/features/account/lib/provenance';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { addToastGlobal } from '@/components/Toast';
 import { describeStorageError, describeWriteError } from '@/lib/storage/localStorage';
@@ -22,7 +22,8 @@ export const POOL_RETRY_MS = 15_000;
 export type TeamPoolLoadState = 'loading' | 'unreachable' | 'loaded';
 
 export function useTeamPool() {
-  const { repository } = useRepository();
+  // `uid`: where this page's writes go, so where their operations are recorded (provenance.ts, B21).
+  const { repository, uid } = useRepository();
   // v0.50.0 (the SPEC's §6.1, LIVE-01; William: "Fold into v0.50.0"): `pool` is for display and is [] until a read has
   // applied; `poolRef.current` is null until then, and every edit is refused while it is null (as `useSettings` does),
   // because every edit writes the WHOLE pool, and an edit built on [] replaced the account's pool at 218482c.
@@ -200,11 +201,10 @@ export function useTeamPool() {
       if (current === null) return null; // not loaded: refused (LIVE-01)
       const member: PoolMember = { id: generateId(), name, role };
       commit([...current, member]);
-      ensureOriginRef();
-      appendToChangeLog({ op: 'add', entity: 'pool-member', id: member.id });
+      recordOperation(uid, { op: 'add', entity: 'pool-member', id: member.id }, { origin: true });
       return member;
     },
-    [commit],
+    [commit, uid],
   );
 
   const updatePoolMember = useCallback(
@@ -225,10 +225,9 @@ export function useTeamPool() {
       commit(current.map((m) =>
         m.id === id ? { ...m, archived: true } : m,
       ));
-      ensureOriginRef();
-      appendToChangeLog({ op: 'update', entity: 'pool-member', id });
+      recordOperation(uid, { op: 'update', entity: 'pool-member', id }, { origin: true });
     },
-    [commit],
+    [commit, uid],
   );
 
   const unarchivePoolMember = useCallback(
@@ -243,10 +242,9 @@ export function useTeamPool() {
         void _drop;
         return rest;
       }));
-      ensureOriginRef();
-      appendToChangeLog({ op: 'update', entity: 'pool-member', id });
+      recordOperation(uid, { op: 'update', entity: 'pool-member', id }, { origin: true });
     },
-    [commit],
+    [commit, uid],
   );
 
   const deletePoolMember = useCallback(
@@ -297,10 +295,10 @@ export function useTeamPool() {
       const current = poolRef.current;
       if (current === null) return { ok: false, canArchive: false }; // not loaded: refused
       commit(current.filter((m) => m.id !== id));
-      appendToChangeLog({ op: 'delete', entity: 'pool-member', id });
+      recordOperation(uid, { op: 'delete', entity: 'pool-member', id });
       return { ok: true };
     },
-    [commit, pool, repository],
+    [commit, pool, repository, uid],
   );
 
   return {

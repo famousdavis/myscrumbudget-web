@@ -10,7 +10,7 @@ import { useRepository } from '@/components/RepositoryProvider';
 import { useToast } from '@/components/Toast';
 import { describeStorageError } from '@/lib/storage/localStorage';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
-import { ensureOriginRef, appendToChangeLog } from '@/lib/storage/fingerprint';
+import { recordOperation } from '@/features/account/lib/provenance';
 import { cascadeRoleRename } from '@/features/settings/lib/cascadeRoleRename';
 import type { RoleRenameRequest } from '@/features/settings/components/RateTable';
 import { useSettings } from '@/features/settings/hooks/useSettings';
@@ -28,7 +28,8 @@ import { UnreachableBody } from '@/features/account/components/UnreachableBody';
 
 export default function SettingsPage() {
   const { settings, loading, loadState, retryLoad, updateSettings, flush } = useSettings();
-  const { repository } = useRepository();
+  // `uid`: where the rename writes, so where it is recorded (provenance.ts, B21).
+  const { repository, uid } = useRepository();
   const { addToast } = useToast();
   const [renameError, setRenameError] = useState<string | null>(null);
 
@@ -99,8 +100,7 @@ export default function SettingsPage() {
         // write bypassed `updateSettings`; the settings emit is what refreshes the table.
         cloudSyncBus.emit('settings');
         cloudSyncBus.emit('teamPool');
-        ensureOriginRef();
-        appendToChangeLog({ op: 'update', entity: 'pool-member', count: renamed });
+        recordOperation(uid, { op: 'update', entity: 'pool-member', count: renamed }, { origin: true });
         addToast(
           renamed === 0
             ? `Renamed to "${newRole}". No team members held the old role.`
@@ -116,7 +116,7 @@ export default function SettingsPage() {
         return false;
       }
     },
-    [addToast, flush, repository],
+    [addToast, flush, repository, uid],
   );
 
   /**

@@ -57,7 +57,9 @@ const { repo } = await vi.hoisted(async () => {
   return { repo: createLocalStorageRepository() };
 });
 vi.mock('@/components/RepositoryProvider', () => {
-  const value = { repository: repo, isCloud: false };
+  // v0.50.0 (R2): `uid` is the context's own field (null = signed out). Without it an operation's record was dropped as
+  // an ended session's (provenance.ts).
+  const value = { repository: repo, isCloud: false, uid: null };
   return { useRepository: () => value };
 });
 // v0.47.7: the page reads the signed-in uid for the tile's Leave gate. Local
