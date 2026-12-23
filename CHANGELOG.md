@@ -4,6 +4,12 @@ All notable changes to MyScrumBudget are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.50.1] - 2026-12-22
+
+### Fixed
+- Screen readers now read each guide's link on the About page clearly, such as "Open PDF (Quick Reference Guide, opens in a new tab)". Before, it had a stray space and a colon in the middle.
+- On the About page, a link's arrow (↗) no longer drops onto a line by itself when the window is narrow.
+
 ## [0.50.0] - 2026-12-18
 
 ### Changed

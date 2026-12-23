@@ -135,7 +135,7 @@ describe('the About page (contract §3 About page, §7 About)', () => {
       expect(open).toHaveAttribute('rel', 'noopener noreferrer');
       expect(seen(open)).toBe('Open PDF ↗');
       expect(open.querySelector('[aria-hidden="true"]')!.textContent).toBe(' ↗');
-      expect(open.querySelector('.sf-sr')!.textContent).toBe(`: ${g.title} (opens in a new tab)`);
+      expect(open.querySelector('.sf-sr')!.textContent).toBe(` (${g.title}, opens in a new tab)`);
     });
   });
 
