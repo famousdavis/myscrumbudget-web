@@ -13,6 +13,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.50.2',
+    date: '2026-12-25',
+    sections: [
+      {
+        title: 'Changed',
+        items: [
+          'When you sign in, MyScrumBudget™ asks you to accept the new Terms of Service and Privacy Policy, effective December 31, 2026. If you\'re already signed in and haven\'t accepted them, it signs you out the next time you open it, so that you can accept them when you sign in again.',
+        ],
+      },
+      {
+        title: 'Notes',
+        items: [
+          'If a MyScrumBudget™ tab has been open since before this release, reload it.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.50.1',
     date: '2026-12-22',
     sections: [

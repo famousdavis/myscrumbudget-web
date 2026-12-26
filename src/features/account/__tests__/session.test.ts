@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createSessionStore, RESTORE_BOUND_MS, type SessionDeps, type SessionUser } from '../lib/session';
 import { resetFirstReportForTests } from '../lib/firstReport';
 
-const V = '10-26-2026';
+const V = '12-31-2026';
 const ADA: SessionUser = { uid: 'ada', displayName: 'Ada Example', email: 'ada@example.com' };
 const BOB: SessionUser = { uid: 'bob', displayName: 'Bob Example', email: 'bob@example.com' };
 
@@ -139,6 +139,15 @@ describe('§4.5 the Terms check', () => {
     const d = deps();
     await createSessionStore(d).report(ADA);
     expect(d.readAcceptance).not.toHaveBeenCalled();
+  });
+  it('a tosPending of an older edition does not pass: the record is read, and an outdated one is the Terms ending', async () => {
+    localStorage.setItem('msb:acct:tosPending', JSON.stringify({ uid: 'ada', version: '10-26-2026' }));
+    const d = deps({ readAcceptance: vi.fn().mockResolvedValue('10-26-2026') });
+    const store = createSessionStore(d);
+    await store.report(ADA);
+    expect(d.readAcceptance).toHaveBeenCalledWith('ada');
+    expect(d.termsEnding).toHaveBeenCalledWith(ADA);
+    expect(d.afterSettle).not.toHaveBeenCalled();
   });
   it('a current record: stores the acceptance and settles', async () => {
     const store = createSessionStore(deps());
