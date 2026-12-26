@@ -120,7 +120,7 @@ function AttributionFields({ value, disabled = false, onChange, onBlur }: {
             disabled={disabled}
             onChange={(e) => onChange({ ...value, id: e.target.value })}
             onBlur={onBlur}
-            placeholder="e.g., student ID, email, or team name"
+            placeholder="e.g., team name"
             className="mt-1 w-full rounded-md border border-zinc-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900"
           />
         </div>
