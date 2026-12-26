@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 - **When you sign in, MyScrumBudget™ asks you to accept the new Terms of Service and Privacy Policy, effective December 31, 2026.** If you're already signed in and haven't accepted them, it signs you out the next time you open it, so that you can accept them when you sign in again.
+- In Settings, the hint for the export Identifier is now "e.g., team name".
 
 ### Notes
 - If a MyScrumBudget™ tab has been open since before this release, reload it.
