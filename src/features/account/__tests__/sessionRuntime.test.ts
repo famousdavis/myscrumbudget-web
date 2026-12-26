@@ -220,6 +220,18 @@ describe('an acceptance owed from the October 26, 2026 editions is not one of th
     expect(H.serverRecord).toMatchObject({ tosVersion: '12-31-2026', privacyPolicyVersion: '12-31-2026', acceptedAt: 'ts' });
     expect(owed()).toBeNull();
   });
+
+  it('another person’s owed record of the December 31, 2026 editions: nothing is written, and the note stays theirs', async () => {
+    const bea = JSON.stringify({ uid: 'bea', version: '12-31-2026' });
+    localStorage.setItem('msb:acct:tosPending', bea);
+    localStorage.setItem('spert_tos_accepted_version', '12-31-2026');
+    const rt = await runtime();
+    await rt.reportAuth(ADA);
+    await flush();
+    expect(rt.getSessionStore().getState(), 'precondition: Ada settled').toMatchObject({ status: 'signedIn', user: { uid: 'ada' } });
+    expect(H.log.filter((l) => l.startsWith('set:users/'))).toEqual([]);
+    expect(owed()).toBe(bea);
+  });
 });
 
 describe('D10: the offer opens once by itself after the release (v0.50.0 item 3, M5; SPEC §7.6, contract §7.2 R5)', () => {

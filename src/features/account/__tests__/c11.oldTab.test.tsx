@@ -459,7 +459,10 @@ describe('C11: a v0.49.3 tab beside v0.50.0 never touches msb:acct:* or the thre
 
     // Since v0.50.2 the two builds hold different editions, and an old tab can end the new tab's session: it signs out
     // a person with no record of its own edition, and for one who has such a record it writes its edition back into this
-    // browser's acceptance, so the new tab asks again. The changelog's "reload it" is for this. Nothing is lost.
+    // browser's acceptance, so the new tab asks again. No acceptance of the new Terms is recorded (an old tab can write
+    // one of its own edition), and this browser's projects stay. v0.49.3 reloads itself after a sign-out. A v0.50.1 tab
+    // never does, so it can sign the same person out after each new sign-in until it is reloaded or closed (found in
+    // review; not run here). The changelog's "reload it" is for this.
     it.each([
       ['no record', null],
       ['a record of the October 26, 2026 editions', { tosVersion: V0493_TERMS }],
@@ -474,7 +477,7 @@ describe('C11: a v0.49.3 tab beside v0.50.0 never touches msb:acct:* or the thre
       await sleep(150);
       expect(forbidden(log.slice(start))).toEqual([]);
       expect(JSON.parse(localStorage.getItem('msb:projects')!), 'this browser’s project is still here').toHaveLength(1);
-      expect(account.get('users/bea') ?? null, 'no acceptance is recorded for her').toEqual(record);
+      expect(account.get('users/bea') ?? null, 'no acceptance of the new Terms is recorded for her').toEqual(record);
     });
   });
 });
