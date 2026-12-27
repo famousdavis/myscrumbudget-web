@@ -1931,6 +1931,11 @@ Exports include metadata for cross-session data provenance tracking and localSto
 | `_exportedBy` | `msb:exportAttribution` name (conditional) | No (export-only) |
 | `_exportedById` | `msb:exportAttribution` id (conditional) | No (export-only) |
 
+### What Each Export Holds
+
+- **Export All** (Projects page) and **Export JSON** (Settings) are backups: `repository.exportAll()`, whole.
+- **A tile's Export** (one project) is `exportAll()` narrowed by `narrowToProject()` in `src/features/projects/lib/singleProjectExport.ts` (v0.50.3): the project with all its reforecasts, the pool members assigned in any of them (archived ones included), and the labor rates of the roles those people hold. On a signed-in project the rates in `_costSnapshot` and the names in `_teamSnapshot` are narrowed the same way. Holidays, discount rate, thresholds and the envelope fields above are unchanged.
+
 ### Import Behavior
 
 On import, `_originRef` is preserved from the source file (backfilled with local workspace ID if absent). The `_changeLog` is preserved and an `import` event is appended. `_storageRef` and attribution fields are naturally stripped since `importAll()` only writes domain data to localStorage.

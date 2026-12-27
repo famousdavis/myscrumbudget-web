@@ -343,7 +343,7 @@ describe('useProjects', () => {
   });
 
   describe('exportProject', () => {
-    it('returns a dataset-shaped state filtered to the one project, keeping pool/settings/tokens', async () => {
+    it('returns a dataset-shaped state filtered to the one project, keeping settings/tokens', async () => {
       const p1 = makeProject('p1');
       const p2 = makeProject('p2');
       mocks.exportAll.mockResolvedValue({
@@ -364,8 +364,10 @@ describe('useProjects', () => {
 
       expect(data).not.toBeNull();
       expect(data!.projects).toEqual([p2]);
+      expect(data!.settings.discountRateAnnual).toBe(0.03);
       expect(data!.msbExportKind).toBe('dataset');
-      expect(data!.teamPool).toHaveLength(1); // full pool retained
+      // v0.50.3 reversed "full pool retained": nobody is on p2. What the file holds is exportProject.scope.test.tsx's.
+      expect(data!.teamPool).toEqual([]);
       expect(data!._originRef).toBe('origin-1'); // reconciliation tokens retained
     });
 
