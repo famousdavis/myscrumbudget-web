@@ -215,16 +215,14 @@ describe.each(PLACES)('the export of one project, %s', (_place, seed, signedIn) 
   it('[FALSIFY-AFTER] everything else is what it was', async () => {
     const all = JSON.parse(textOf(await open(signedIn).exportAll())) as AppState;
     const { file } = await exportOne('p-apollo');
-    const { teamPool: _p1, settings: allSettings, projects: allProjects, ...allRest } = all;
-    const { teamPool: _p2, settings, projects, ...rest } = file;
-    expect(rest).toEqual(allRest);
-    expect(rest).toMatchObject({ msbExportKind: 'dataset', _exportedBy: 'Pat Exporter', _exportedById: 'team-7' });
-    expect({ ...settings, laborRates: null }).toEqual({ ...allSettings, laborRates: null });
-    const { _costSnapshot: _c1, ...before } = allProjects.find((p) => p.id === 'p-apollo')!;
-    expect(projects).toHaveLength(1);
-    const { _costSnapshot: _c2, ...after } = projects[0];
-    expect(after).toEqual(before);
-    expect(after.reforecasts).toEqual(APOLLO.reforecasts);
+    // `null` stands in for what the export narrows; the tests above pin those.
+    const rest = (state: AppState) => ({
+      ...state, teamPool: null, settings: { ...state.settings, laborRates: null },
+      projects: state.projects.filter((p) => p.id === 'p-apollo').map((p) => ({ ...p, _costSnapshot: null })),
+    });
+    expect(rest(file)).toEqual(rest(all));
+    expect(file).toMatchObject({ msbExportKind: 'dataset', _exportedBy: 'Pat Exporter', _exportedById: 'team-7' });
+    expect(file.projects.map((p) => p.reforecasts)).toEqual([APOLLO.reforecasts]);
   });
 
   it('[FALSIFY-AFTER] priced from the file alone, every reforecast has the figures it had', async () => {
