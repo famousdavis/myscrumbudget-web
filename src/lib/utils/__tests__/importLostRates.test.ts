@@ -71,7 +71,7 @@ const lost = (p: MergePreview) => {
 describe('findLostRates', () => {
   it('[FAILS-TODAY] names a role that has a rate now and would lose it, and no other; nothing under Keep', () => {
     expect(findLostRates(preview())).toEqual({ status: 'ok', roles: ['Designer'], onNextEdit: false });
-    expect(lost(preview({ settingsDecision: 'keep' }))).toEqual([]);
+    expect(findLostRates(preview({ settingsDecision: 'keep' }))).toEqual({ status: 'ok', roles: [], onNextEdit: false });
   });
 
   it('[FAILS-TODAY] matches the role exactly, as getHourlyRate does', () => {
@@ -88,8 +88,8 @@ describe('findLostRates', () => {
   it('[FAILS-TODAY] counts every reforecast, and an archived project; sorts, and lists a role once', () => {
     const p = preview({
       existingProjects: [
-        project('one', ['e'], ['z']),
-        { ...project('two', ['d', 'z']), archived: true },
+        project('one', ['e'], ['d']),
+        { ...project('two', ['z', 'd']), archived: true },
       ],
       existingTeamPool: [person('e', 'Engineer'), person('d', 'Designer'), person('z', 'Analyst')],
       existingSettings: settings(rate('Engineer'), rate('Designer'), rate('Analyst')),
@@ -106,6 +106,10 @@ describe('findLostRates', () => {
     p.incomingState.projects = [project(incoming, ['e'])];
     expect(lost(p)).toEqual(['Designer']);
     expect(lost({ ...p, decisions: { [incoming]: 'replace' } })).toEqual([]);
+  });
+
+  it('[FAILS-TODAY] Replace on a project with no conflict adds it, so every project here still counts', () => {
+    expect(lost(preview({ decisions: { in: 'replace' }, conflicts: {} }))).toEqual(['Designer']);
   });
 
   it('[FAILS-TODAY] takes roles from the team pool as the import leaves it', () => {
@@ -138,6 +142,17 @@ describe('findLostRates, signed in: a project with a published rate card is pric
     expect(lost(theirs)).toEqual([]);
     const noCard = { ...theirs, existingProjects: [project('kept', ['e', 'd'])] };
     expect(findLostRates(noCard)).toEqual({ status: 'ok', roles: ['Designer'], onNextEdit: false });
+  });
+
+  it('[FAILS-TODAY] a card whose owner is not known is never said to be lost', () => {
+    expect(lost(carded(OWNER))).toEqual(['Designer']);
+    expect(lost({ ...carded(OWNER), existingOwnership: {} })).toEqual([]);
+  });
+
+  it('[FAILS-TODAY] "at the next edit" is said only when a project with a card is among those that lose a rate', () => {
+    const p = carded(OWNER, [rate('Engineer')]); // its Designer has no rate now, so it loses nothing
+    p.existingProjects = [...p.existingProjects, project('plain', ['d'])];
+    expect(findLostRates(p)).toEqual({ status: 'ok', roles: ['Designer'], onNextEdit: false });
   });
 
   it('[FAILS-TODAY] a file with no rates at all never replaces a card (an empty one is not published)', () => {
