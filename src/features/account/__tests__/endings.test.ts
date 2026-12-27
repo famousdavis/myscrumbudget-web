@@ -18,7 +18,7 @@ import {
 import { APP_WORDS } from '../lib/words';
 import { resetFirstReportForTests } from '../lib/firstReport';
 
-const V = '10-26-2026';
+const V = '12-31-2026';
 const ADA: SessionUser = { uid: 'ada', displayName: 'Ada', email: 'ada@example.com' };
 const BOB: SessionUser = { uid: 'bob', displayName: 'Bob', email: 'bob@example.com' };
 const EMPTY: EndingSnapshot = { holds: [], unholdable: false, lost: [] };

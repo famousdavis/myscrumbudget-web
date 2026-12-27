@@ -234,6 +234,35 @@ describe('AuthProvider — a session restored without the current acceptance in 
   });
 });
 
+// The editions are named literally, so these fail if the constant is left behind when a new edition is published.
+describe('AuthProvider — a restored session at the December 31, 2026 editions', () => {
+  it('a person whose record names the October 26, 2026 editions is asked again, and nothing is written', async () => {
+    const record = { tosVersion: '10-26-2026', privacyPolicyVersion: '10-26-2026', acceptedAt: 'october', authProvider: 'google.com', appId: APP_ID };
+    localStorage.setItem(TOS_STORAGE_KEY, '10-26-2026');
+    h.store.set(ACCEPTANCE_PATH, { ...record });
+    const result = await resolveAuth(USER);
+
+    expect(h.ending).toHaveBeenCalledTimes(1);
+    expect(h.ending).toHaveBeenCalledWith('terms', UID);
+    expect(result.current.user).toBeNull();
+    expect(acceptanceWrites()).toHaveLength(0);
+    expect(h.store.get(ACCEPTANCE_PATH)).toEqual(record);
+  });
+
+  it('a person who accepted the December 31, 2026 editions in another app is not asked, and that record is not overwritten', async () => {
+    const record = { tosVersion: '12-31-2026', privacyPolicyVersion: '12-31-2026', acceptedAt: 'december', authProvider: 'microsoft.com', appId: 'spertscheduler' };
+    localStorage.setItem(TOS_STORAGE_KEY, '10-26-2026');
+    h.store.set(ACCEPTANCE_PATH, { ...record });
+    const result = await resolveAuth(USER);
+
+    expect(h.ending).not.toHaveBeenCalled();
+    expect(result.current.user).toBe(USER);
+    expect(localStorage.getItem(TOS_STORAGE_KEY)).toBe('12-31-2026');
+    expect(acceptanceWrites()).toHaveLength(0);
+    expect(h.store.get(ACCEPTANCE_PATH)).toEqual(record);
+  });
+});
+
 describe('AuthProvider — the current acceptance is in this browser', () => {
   it('records the acceptance of a first sign-in made through the consent modal', async () => {
     localStorage.setItem(TOS_STORAGE_KEY, TOS_VERSION); // accepting the Terms dialog stores it before the popup (useSignInWithTosGate, v0.50.0)

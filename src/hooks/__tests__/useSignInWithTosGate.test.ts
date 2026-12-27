@@ -47,17 +47,17 @@ beforeEach(() => {
   mocks.signInWithMicrosoft.mockResolvedValue(undefined);
 });
 
-describe('useSignInWithTosGate — the October 26, 2026 editions', () => {
-  it('asks a user who accepted the October 5, 2026 editions to accept again', async () => {
-    localStorage.setItem(TOS_STORAGE_KEY, '10-05-2026');
+describe('useSignInWithTosGate — the December 31, 2026 editions', () => {
+  it('asks a user who accepted the October 26, 2026 editions to accept again', async () => {
+    localStorage.setItem(TOS_STORAGE_KEY, '10-26-2026');
     const result = await signInWithGoogle();
 
     expect(result.current.showTosModal).toBe(true);
     expect(mocks.signInWithGoogle).not.toHaveBeenCalled();
   });
 
-  it('does not ask a user who accepted the October 26, 2026 editions', async () => {
-    localStorage.setItem(TOS_STORAGE_KEY, '10-26-2026');
+  it('does not ask a user who accepted the December 31, 2026 editions', async () => {
+    localStorage.setItem(TOS_STORAGE_KEY, '12-31-2026');
     const result = await signInWithGoogle();
 
     expect(result.current.showTosModal).toBe(false);

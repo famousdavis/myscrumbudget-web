@@ -9,8 +9,9 @@
  * - `readAcceptance` reads `users/{uid}` FROM THE SERVER (§4.5; a cached copy could pass an outdated acceptance);
  * - `fill` is C4's attribution fill (one transaction);
  * - `afterSettle` runs the profile writes, then the invitation claim, and writes the acceptance record only after an
- *   interactive sign-in or for a pending one (`tosPending`), unawaited (§4.5: the check never awaits a write). A failed
- *   record write stores `tosPending` and is reported to the surfaces (`onSetupFailed`); the session is kept (G36);
+ *   interactive sign-in or for one owed for this edition (`tosPending`), unawaited (§4.5: the check never awaits a
+ *   write). A failed record write stores `tosPending` and is reported to the surfaces (`onSetupFailed`); the session is
+ *   kept (G36);
  * - the endings and the in-place steps are installed by the wiring (`installSessionHandlers`), so this module never
  *   imports React components.
  *
@@ -70,10 +71,16 @@ function storage(): Storage {
   return window.localStorage;
 }
 
-function tosPendingNames(uid: string): boolean {
+/**
+ * An acceptance record is owed for this person AND this edition. The version matters: `writeAcceptanceRecord` always
+ * names the running build's edition, so a note left under an older one would record an acceptance nobody gave (v0.50.2).
+ */
+function owesCurrentRecord(uid: string): boolean {
   try {
     const raw = storage().getItem(ACCT.tosPending);
-    return raw !== null && (JSON.parse(raw) as { uid?: unknown }).uid === uid;
+    if (raw === null) return false;
+    const owed = JSON.parse(raw) as { uid?: unknown; version?: unknown };
+    return owed.uid === uid && owed.version === TOS_VERSION;
   } catch {
     return false;
   }
@@ -107,7 +114,7 @@ function afterSettle(user: SessionUser, info: { interactive: boolean }): void {
     claimPendingInvitationsAndNotify(fu);
   })();
   void writeMyscrumbudgetProfile(fu);
-  if (info.interactive || tosPendingNames(user.uid)) void writeAcceptanceRecord(fu);
+  if (info.interactive || owesCurrentRecord(user.uid)) void writeAcceptanceRecord(fu);
   runRecordPass(user.uid);
   runOfferDecision(user.uid, info.interactive);
 }

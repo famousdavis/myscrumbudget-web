@@ -40,6 +40,8 @@ const h = vi.hoisted(() => {
     listeners: new Set<(user: unknown) => void>(),
     toasts: [] as string[],
     reloads: 0,
+    /** A document (`users/bea`) whose `getDoc` fails; the new tab's Terms check reads with `getDocFromServer` instead. */
+    unreadable: null as null | string,
     /** One auth report, heard by both tabs in the order they subscribed. */
     report(user: unknown) {
       state.session = user;
@@ -60,7 +62,15 @@ const account = h.fire;
 vi.mock('firebase/firestore', async () => {
   const { createFakeFirestore: create } = await import('@/test/fakeFirestore');
   h.fire ??= create();
-  return h.fire.sdk;
+  const { sdk } = h.fire;
+  type Ref = Parameters<typeof sdk.getDoc>[0];
+  return {
+    ...sdk,
+    getDoc: async (ref: Ref) => {
+      if (`${ref.col}/${ref.id}` === h.unreadable) throw Object.assign(new Error('offline'), { code: 'unavailable' });
+      return sdk.getDoc(ref);
+    },
+  };
 });
 // v0.50.0's config and auth wrapper.
 vi.mock('@/lib/firebase/config', () => ({
@@ -258,11 +268,13 @@ function project(id: string, name: string): Project {
 }
 
 type OldMode = 'cloud' | 'local';
+/** v0.49.3's own edition (its `tosConstants.ts`): an OLD version to this build, and it stays when a new edition comes. */
+const V0493_TERMS = '10-26-2026';
 /** A v0.49.3 browser: the mode, Ada's acceptance, a workspace id and a project of its own; Ada has one in the account. */
 function seedV0493(mode: OldMode): void {
   localStorage.setItem('msb:version', JSON.stringify('0.16.0'));
   localStorage.setItem('msb:storageMode', mode);
-  localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
+  localStorage.setItem('spert_tos_accepted_version', V0493_TERMS);
   localStorage.setItem('msb-workspace-id', 'ws-1');
   localStorage.setItem('msb:projects', JSON.stringify([project('p1', 'Lantern')]));
   localStorage.setItem('msb:teamPool', JSON.stringify([{ id: 'ann', name: 'Ann', role: 'Analyst' }]));
@@ -289,7 +301,7 @@ async function bothTabs(mode: OldMode, { acceptance = TOS_VERSION }: { acceptanc
   await openOldTab();
   await waitFor(() => expect(account.get('users/ada'), 'the old tab settled Ada (its acceptance record)').toBeDefined());
   if (acceptance !== TOS_VERSION) {
-    // Terms changed since: this browser's acceptance and the account's record are an older edition (the model, see T).
+    // Terms changed since: this browser's acceptance and the account's record are an older edition.
     account.set('users/ada', { tosVersion: acceptance });
   }
   const start = log.length;
@@ -310,6 +322,7 @@ beforeEach(() => {
   h.auth.currentUser = null;
   h.toasts.length = 0;
   h.reloads = 0;
+  h.unreadable = null;
   nav.path = '/';
   nav.replaces = [];
   log = [];
@@ -383,6 +396,9 @@ describe('C11: a v0.49.3 tab beside v0.50.0 never touches msb:acct:* or the thre
       await live(() => { h.report(null); });
       await signedOut();
     } else if (ending === 'a change of person') {
+      // Bea accepted the current edition, which v0.49.3 does not know. It lets her in only when it cannot read her
+      // record, and only then do both tabs hold her; what it does when it can is the next two cases.
+      h.unreadable = 'users/bea';
       localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
       await live(() => { h.report(BEA); });
       await signedIn('bea');
@@ -403,7 +419,7 @@ describe('C11: a v0.49.3 tab beside v0.50.0 never touches msb:acct:* or the thre
 
   describe.each(['cloud', 'local'] as OldMode[])('the old tab in %s mode, Ada signed in', (mode) => {
     it.each(ENDINGS)('%s', async (ending) => {
-      const start = await bothTabs(mode, ending === 'Terms' ? { acceptance: 'an older edition' } : {});
+      const start = await bothTabs(mode, ending === 'Terms' ? { acceptance: V0493_TERMS } : {});
       if (ending !== 'Terms') await signedIn('ada');
 
       if (mode === 'cloud' && ending !== 'Terms') {
@@ -439,6 +455,29 @@ describe('C11: a v0.49.3 tab beside v0.50.0 never touches msb:acct:* or the thre
         expect(old, 'during a move the old tab writes nothing').toEqual([]);
         expect(h.reloads).toBe(0);
       }
+    });
+
+    // Since v0.50.2 the two builds hold different editions, and an old tab can end the new tab's session: it signs out
+    // a person with no record of its own edition, and for one who has such a record it writes its edition back into this
+    // browser's acceptance, so the new tab asks again. No acceptance of the new Terms is recorded (an old tab can write
+    // one of its own edition), and this browser's projects stay. v0.49.3 reloads itself after a sign-out. A v0.50.1 tab
+    // never does, so it can sign the same person out after each new sign-in until it is reloaded or closed (found in
+    // review; not run here). The changelog's "reload it" is for this.
+    it.each([
+      ['no record', null],
+      ['a record of the October 26, 2026 editions', { tosVersion: V0493_TERMS }],
+    ])('a change of person to someone with %s: the old tab costs them the sign-in, and touches no store', async (_name, record) => {
+      const start = await bothTabs(mode);
+      await signedIn('ada');
+      if (record) account.set('users/bea', record);
+      localStorage.setItem('spert_tos_accepted_version', TOS_VERSION);
+      await live(() => { h.report(BEA); });
+      await waitFor(() => expect(h.session, 'Bea is signed out').toBeNull());
+      await signedOut();
+      await sleep(150);
+      expect(forbidden(log.slice(start))).toEqual([]);
+      expect(JSON.parse(localStorage.getItem('msb:projects')!), 'this browser’s project is still here').toHaveLength(1);
+      expect(account.get('users/bea') ?? null, 'no acceptance of the new Terms is recorded for her').toEqual(record);
     });
   });
 });

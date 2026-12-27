@@ -40,6 +40,11 @@ beforeEach(() => {
 });
 
 describe('Export Attribution, signed out', () => {
+  it('the Identifier box suggests a team name, and nothing about a person', () => {
+    render(<ExportAttribution />);
+    expect(idBox()).toHaveAttribute('placeholder', 'e.g., team name');
+  });
+
   it('shows this browser\'s value and saves it as it is typed; the account is never touched', () => {
     render(<ExportAttribution />);
     expect(nameBox()).toHaveValue('Browser Name');
