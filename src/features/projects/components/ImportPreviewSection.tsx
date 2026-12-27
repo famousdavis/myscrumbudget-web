@@ -13,6 +13,7 @@ import type {
 } from '@/lib/utils/importUtils';
 import {
   buildBannerText,
+  describeLostRates,
   describeSettingsDefault,
   describeUnpricedRoles,
   describeUnreadableSettings,
@@ -127,6 +128,8 @@ export function ImportPreviewSection({
   // on the Settings, Team Pool and per-project buttons.
   const settingsDefaultNote = describeSettingsDefault(preview);
   const unpricedNotice = describeUnpricedRoles(preview);
+  // v0.50.4: what Replace with imported would take from the projects already here.
+  const lostRatesNotice = describeLostRates(preview);
   // v0.49.1: stored settings or a stored pool that cannot be read at all.
   const unreadableSettingsNotice = describeUnreadableSettings(preview);
   const unreadablePoolNotice = describeUnreadablePool(preview);
@@ -212,6 +215,11 @@ export function ImportPreviewSection({
           {unreadableSettingsNotice && (
             <p className="mt-2 rounded bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-950/30 dark:text-amber-400">
               {unreadableSettingsNotice}
+            </p>
+          )}
+          {lostRatesNotice && (
+            <p className="mt-2 rounded bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-950/30 dark:text-amber-400">
+              {lostRatesNotice}
             </p>
           )}
           {unpricedNotice && (

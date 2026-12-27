@@ -312,6 +312,7 @@ function rolePreview(o: RolePreviewOpts): MergePreview {
       settings: withRates(o.incomingRates),
     },
     existingProjects: [],
+    existingOwnership: {},
     existingSettings: o.existingSettings,
     existingTeamPool: o.existingTeamPool,
     unreadable: READ_OK,
@@ -770,6 +771,7 @@ function makePreview(
   return {
     incomingState: makeAppState(projects, opts.incomingState?.teamPool ?? []),
     existingProjects: opts.existingProjects ?? [],
+    existingOwnership: opts.existingOwnership ?? {},
     existingSettings: opts.existingSettings === undefined ? makeSettings() : opts.existingSettings,
     existingTeamPool: opts.existingTeamPool === undefined ? [] : opts.existingTeamPool,
     unreadable: opts.unreadable ?? READ_OK,

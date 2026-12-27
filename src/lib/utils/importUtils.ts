@@ -4,11 +4,12 @@
 
 import type { AppState, Project, PoolMember, ProjectPrefPatch, Settings, LaborRate } from '@/types/domain';
 import type { StorageMode } from '@/lib/storage/storageMode';
-import type { Repository } from '@/lib/storage/repository';
+import type { ProjectOwnership, Repository } from '@/lib/storage/repository';
 import { generateId } from '@/lib/utils/id';
 import { placeNow, recordOperation } from '@/features/account/lib/provenance';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { StorageIntegrityError } from '@/lib/storage/localStorage';
+import { effectiveLaborRates as projectLaborRates, roleHasNoRate } from '@/lib/utils/costSnapshot';
 
 export type ImportDecision = 'add' | 'skip' | 'replace';
 export type SettingsDecision = 'keep' | 'replace';
@@ -29,6 +30,8 @@ export interface ConflictReason {
 export interface MergePreview {
   incomingState: AppState;       // de-duped; first occurrence of each ID kept
   existingProjects: Project[];   // Layer 1 snapshot — frozen at parse time
+  /** Who owns each existing project, from the same read (v0.50.4). Empty signed out. See findLostRates. */
+  existingOwnership: ProjectOwnership;
   /**
    * The importer's current settings and team pool, read beside the Layer 1
    * project snapshot when the file is parsed (v0.49.0). They feed the
@@ -164,6 +167,7 @@ export function buildMergePreview(
   existingSettings: Settings | null,
   existingTeamPool: PoolMember[] | null,
   unreadable: MergePreview['unreadable'],
+  existingOwnership: ProjectOwnership = {},
 ): MergePreview {
   const seenIds = new Set<string>();
   const dedupedProjects: Project[] = [];
@@ -185,6 +189,7 @@ export function buildMergePreview(
   return {
     incomingState: deduped,
     existingProjects,
+    existingOwnership,
     existingSettings,
     existingTeamPool,
     unreadable,
@@ -316,10 +321,13 @@ function effectiveTeamPool(p: UnpricedRolesInput): PoolMember[] | null {
 function collectProjectRoles(project: Project, poolById: Map<string, PoolMember>, roles: Set<string>): void {
   for (const reforecast of project.reforecasts) {
     for (const assignment of reforecast.assignments ?? []) {
-      // An assignment whose member is not in the pool resolves to "(Unknown)"
-      // with role '' in the grid. That is a different cause with a different
-      // remedy, so it is left out here; '' is never listed as a role name.
-      const role = poolById.get(assignment.poolMemberId)?.role;
+      // The pool first, then the project's own snapshot, as resolveAssignments
+      // does. (An imported project has no snapshot: sanitizeImport strips it.)
+      // An assignment found in neither resolves to "(Unknown)" with role '' in
+      // the grid. That is a different cause with a different remedy, so it is
+      // left out here; '' is never listed as a role name.
+      const id = assignment.poolMemberId;
+      const role = (poolById.get(id) ?? project._teamSnapshot?.[id])?.role;
       if (role) roles.add(role);
     }
   }
@@ -409,6 +417,92 @@ export function describeUnpricedRoles(p: UnpricedRolesInput): string | null {
     `${effect} To use the file's own rates, choose Replace with imported. ` +
     'That also replaces your holidays, dashboard thresholds and discount rate.'
   );
+}
+
+// ── Rates the import would take from existing projects (v0.50.4) ─────────
+
+type LostRatesInput = UnpricedRolesInput &
+  Pick<MergePreview, 'existingProjects' | 'existingOwnership' | 'conflicts' | 'unreadable'>;
+
+export type LostRatesCheck =
+  | { status: 'ok'; roles: string[]; onNextEdit: boolean }
+  | { status: 'unknown'; missing: 'settings' | 'teamPool' };
+
+/** The projects already here that the import leaves in place: all but the targets of a Replace. */
+function untouchedProjects(p: LostRatesInput): Project[] {
+  const replaced = new Set(
+    p.incomingState.projects
+      .filter((project) => p.decisions[project.id] === 'replace')
+      .map((project) => p.conflicts[project.id]?.existingId),
+  );
+  return p.existingProjects.filter((project) => !replaced.has(project.id));
+}
+
+/**
+ * True when new Settings would, now or later, change the rates `project` is priced with.
+ *
+ * Signed out, and signed in with no published card, a project is priced from the reader's settings: at once. A card
+ * (`_costSnapshot`) wins over the settings (`effectiveSettings`), and only its owner's save rewrites it, from the
+ * owner's settings. So another person's card never changes, and the reader's own changes at their next edit, except
+ * that a list with no rates is never published (`resolveOwnerCostSnapshot`).
+ */
+function followsNewRates(project: Project, p: LostRatesInput): boolean {
+  if (!project._costSnapshot) return true;
+  return p.existingOwnership[project.id]?.role === 'owner' && p.incomingState.settings.laborRates.length > 0;
+}
+
+/**
+ * The roles that have a labor rate now, in a project the import leaves in place, and would have none once the file's
+ * settings replace the current ones. `onNextEdit`: at least one of those projects has a published rate card, so it
+ * drops at its next edit and not at Apply.
+ *
+ * The match is exact, as in `getHourlyRate`; see findUnpricedRoles. Roles come from the EFFECTIVE pool, then the
+ * project's own `_teamSnapshot`, as `resolveAssignments` finds them. A person the import takes out of the pool
+ * altogether has no role to name, so is not covered here.
+ *
+ * `unknown` only when a read failed and a role is at stake. Stored data that cannot be read AT ALL (`unreadable`)
+ * prices nothing now, so nothing can be lost; the preview already explains that state in its own words.
+ */
+export function findLostRates(p: LostRatesInput): LostRatesCheck {
+  const nothing: LostRatesCheck = { status: 'ok', roles: [], onNextEdit: false };
+  if (p.settingsDecision !== 'replace' || p.unreadable.settings || p.unreadable.teamPool) return nothing;
+  const projects = untouchedProjects(p).filter((project) => followsNewRates(project, p));
+  if (projects.length === 0) return nothing;
+  const pool = effectiveTeamPool(p);
+  if (pool === null) return { status: 'unknown', missing: 'teamPool' };
+
+  const poolById = new Map(pool.map((m) => [m.id, m]));
+  const lost = new Set<string>();
+  let onNextEdit = false;
+  for (const project of projects) {
+    const roles = new Set<string>();
+    collectProjectRoles(project, poolById, roles);
+    const unpriced = [...roles].filter((role) => roleHasNoRate(role, p.incomingState.settings.laborRates));
+    if (unpriced.length === 0) continue;
+    const ratesNow = projectLaborRates(project, p.existingSettings);
+    if (ratesNow === undefined) return { status: 'unknown', missing: 'settings' };
+    const losing = unpriced.filter((role) => !roleHasNoRate(role, ratesNow));
+    losing.forEach((role) => lost.add(role));
+    if (losing.length > 0 && project._costSnapshot) onNextEdit = true;
+  }
+  return { status: 'ok', roles: [...lost].sort((a, b) => a.localeCompare(b)), onNextEdit };
+}
+
+/** The amber notice for findLostRates, or null when there is nothing to say. The words are William's (2026-12-26). */
+export function describeLostRates(p: LostRatesInput): string | null {
+  const check = findLostRates(p);
+  if (check.status === 'unknown') {
+    const what = check.missing === 'settings' ? 'labor rates' : 'team pool';
+    return `Your current ${what} could not be read, so this preview cannot check whether your existing projects would lose their rates.`;
+  }
+  const { roles, onNextEdit } = check;
+  if (roles.length === 0) return null;
+  const head =
+    roles.length === 1
+      ? '1 role in your existing projects would lose its rate'
+      : `${roles.length} roles in your existing projects would lose their rates`;
+  const later = onNextEdit ? ' A project with a published rate card changes the next time you edit it.' : '';
+  return `${head} and be costed at $0: ${listRoles(roles)}. To keep your rates, choose Keep current.${later}`;
 }
 
 /**

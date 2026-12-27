@@ -11,6 +11,7 @@ import { validateAppState } from '@/lib/utils/validation';
 import { parseImportJson } from '@/lib/utils/safeJsonParse';
 import { sanitizeAppState } from '@/lib/utils/sanitizeImport';
 import { describeStorageError, StorageIntegrityError } from '@/lib/storage/localStorage';
+import type { ProjectOwnership } from '@/lib/storage/repository';
 import { trackSave } from '@/lib/storage/pendingSaveRegistry';
 import {
   buildMergePreview,
@@ -180,8 +181,10 @@ export function useImportState(
       // the common case. The preview UI shows a hint when cloud mode is active
       // and existingProjects is empty.
       let existingProjects: Project[];
+      let existingOwnership: ProjectOwnership;
       try {
-        existingProjects = await repository.getProjects();
+        // With owners (v0.50.4): the same one read. See findLostRates.
+        ({ projects: existingProjects, ownership: existingOwnership } = await repository.getProjectsWithOwners());
       } catch (err) {
         // v0.49.1: "Please try again" stays for a read that may succeed next
         // time (a cloud read). A stored list that cannot be read will not, so
@@ -213,6 +216,7 @@ export function useImportState(
         settings.value,
         pool.value,
         { settings: settings.unreadable, teamPool: pool.unreadable },
+        existingOwnership,
       );
       setPhase({ phase: 'preview', preview });
     },

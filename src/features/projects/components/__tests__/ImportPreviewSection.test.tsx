@@ -52,6 +52,7 @@ function makePreview(over: Partial<MergePreview> = {}): MergePreview {
   return {
     incomingState,
     existingProjects: over.existingProjects ?? [],
+    existingOwnership: over.existingOwnership ?? {},
     existingSettings:
       over.existingSettings === undefined ? incomingState.settings : over.existingSettings,
     existingTeamPool: over.existingTeamPool === undefined ? [] : over.existingTeamPool,
@@ -403,6 +404,7 @@ function rolesPreview(fileRates: Settings['laborRates'], over: Partial<MergePrev
       projects,
     },
     existingProjects: [makeProject({ id: 'local', name: 'Local Project' })],
+    existingOwnership: {},
     existingSettings: settingsWith([{ role: 'Dev', hourlyRate: 100 }]),
     existingTeamPool: [],
     unreadable: { settings: false, teamPool: false },
@@ -499,6 +501,42 @@ describe('ImportPreviewSection — roles with no rate (v0.49.0)', () => {
       'Your current labor rates could not be read, so this preview cannot check which imported roles have a rate.',
     );
     expect(screen.queryByText(UNPRICED)).toBeNull();
+  });
+});
+
+describe('ImportPreviewSection — rates existing projects would lose (v0.50.4)', () => {
+  const LOSS = /would lose/;
+  /** `rolesPreview`, whose local project now has a Dev, the one role priced here; the file does not price it. */
+  const withDev = (over: Partial<MergePreview> = {}) => rolesPreview([{ role: 'Analyst', hourlyRate: 120 }], {
+    existingProjects: [projectAssigning('local', 'Local Project', ['dev'])],
+    existingTeamPool: [{ id: 'dev', name: 'Local Dev', role: 'Dev' }],
+    ...over,
+  });
+
+  it('[FAILS-TODAY] appears with Replace with imported, in the live region, and goes with Keep current', () => {
+    render(<StatefulHost initial={withDev()} />);
+    expect(screen.queryByText(LOSS)).toBeNull();
+    clickSettings('Replace with imported');
+    const notice = screen.getByText(LOSS);
+    expect(notice.textContent).toBe(
+      '1 role in your existing projects would lose its rate and be costed at $0: Dev. To keep your rates, choose Keep current.',
+    );
+    expect(notice.closest('[aria-live="polite"]')).not.toBeNull();
+    // The imported projects' own notice is a separate line, and both show.
+    expect(screen.getByText(/in the imported projects/).textContent).toContain('Tester');
+    clickSettings('Keep current');
+    expect(screen.queryByText(LOSS)).toBeNull();
+  });
+
+  it('[FAILS-TODAY] follows the per-project buttons: a project the import replaces stops counting', () => {
+    render(<StatefulHost initial={withDev({
+      settingsDecision: 'replace',
+      decisions: { pa: 'skip', pb: 'skip' },
+      conflicts: { pa: { type: 'name', existingId: 'local', existingName: 'Local Project' } },
+    })} />);
+    expect(screen.getByText(LOSS)).toBeTruthy();
+    clickProject('Alpha Project', 'Replace');
+    expect(screen.queryByText(LOSS)).toBeNull();
   });
 });
 

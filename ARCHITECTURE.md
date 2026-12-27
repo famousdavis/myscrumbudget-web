@@ -1936,6 +1936,13 @@ Exports include metadata for cross-session data provenance tracking and localSto
 - **Export All** (Projects page) and **Export JSON** (Settings) are backups: `repository.exportAll()`, whole.
 - **A tile's Export** (one project) is `exportAll()` narrowed by `narrowToProject()` in `src/features/projects/lib/singleProjectExport.ts` (v0.50.3): the project with all its reforecasts, the pool members assigned in any of them (archived ones included), and the labor rates of the roles those people hold. On a signed-in project the rates in `_costSnapshot` and the names in `_teamSnapshot` are narrowed the same way. Holidays, discount rate, thresholds and the envelope fields above are unchanged.
 
+### What the Import Preview Warns About
+
+Both checks are pure functions of the preview, in `src/lib/utils/importUtils.ts`, and match roles exactly, as `getHourlyRate` does.
+
+- **Imported projects** (`findUnpricedRoles`, v0.49.0): roles in the projects marked add or replace that would have no labor rate.
+- **Existing projects** (`findLostRates`, v0.50.4), only with Settings on "Replace with imported": roles that have a rate now and would lose it, in projects the import does not replace. Signed in, a project with a `_costSnapshot` is priced from that card. Another person's card never changes; the reader's own is republished from the new rates at the reader's next edit of the project, so the warning says so.
+
 ### Import Behavior
 
 On import, `_originRef` is preserved from the source file (backfilled with local workspace ID if absent). The `_changeLog` is preserved and an `import` event is appended. `_storageRef` and attribution fields are naturally stripped since `importAll()` only writes domain data to localStorage.
