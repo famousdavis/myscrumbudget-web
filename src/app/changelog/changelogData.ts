@@ -13,6 +13,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.50.4',
+    date: '2026-12-26',
+    sections: [
+      {
+        title: 'Added',
+        items: [
+          'The import preview now warns you when "Replace with imported" would remove labor rates your existing projects use. An amber note under Settings names each role that would lose its rate and be costed at $0.',
+        ],
+      },
+      {
+        title: 'Notes',
+        items: [
+          'If a MyScrumBudget™ tab has been open since before this release, reload it.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.50.3',
     date: '2026-12-26',
     sections: [

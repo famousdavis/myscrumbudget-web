@@ -4,6 +4,14 @@ All notable changes to MyScrumBudget are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.50.4] - 2026-12-26
+
+### Added
+- **The import preview now warns you when "Replace with imported" would remove labor rates your existing projects use.** An amber note under Settings names each role that would lose its rate and be costed at $0.
+
+### Notes
+- If a MyScrumBudget™ tab has been open since before this release, reload it.
+
 ## [0.50.3] - 2026-12-26
 
 ### Changed
