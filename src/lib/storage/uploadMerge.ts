@@ -56,8 +56,8 @@ function assertExpectedShape(account: Record<string, unknown>): void {
   }
 }
 
-/** Everyone assigned in an uploaded project, in any of its reforecasts. */
-function peopleUsed(state: AppState): Set<string> {
+/** Everyone assigned in one of `state`'s projects, in any of its reforecasts. Also the one-project export's rule. */
+export function peopleUsed(state: AppState): Set<string> {
   return new Set(state.projects.flatMap((project) =>
     project.reforecasts.flatMap((rf) => (rf.assignments ?? []).map((a) => a.poolMemberId))));
 }

@@ -14,6 +14,7 @@ import { createBaselineReforecast } from '@/lib/utils/reforecast';
 import { recordOperation } from '@/features/account/lib/provenance';
 import { cancelByKey, trackSave } from '@/lib/storage/pendingSaveRegistry';
 import { nextCopyName, cloneProjectData } from '@/features/projects/lib/dashboardCard';
+import { narrowToProject } from '@/features/projects/lib/singleProjectExport';
 import { addToastGlobal } from '@/components/Toast';
 import { useUnreachableRetry, type LoadState } from '@/features/account/hooks/useUnreachableRetry';
 import { describeStorageError, describeWriteError, StorageIntegrityError } from '@/lib/storage/localStorage';
@@ -372,10 +373,12 @@ export function useProjects() {
 
   /**
    * Build a single-project export (v0.33.0): the standard `dataset` export shape
-   * with `projects` filtered to one. Reuses `exportAll` so the file carries
-   * settings, the full team pool (so the project is fully resolvable on import),
-   * and the workspace reconciliation tokens — and stays importable by the
+   * with `projects` filtered to one. Reuses `exportAll` so the file carries the
+   * settings and the workspace reconciliation tokens, and stays importable by the
    * existing Dashboard import flow. Returns null if the project is absent.
+   *
+   * v0.50.3: the team pool and the labor rates are narrowed to the project's own
+   * (`narrowToProject`). The file used to hold everyone's name and every rate.
    */
   const exportProject = useCallback(
     async (id: string): Promise<AppState | null> => {
@@ -398,7 +401,7 @@ export function useProjects() {
       }
       const one = data.projects.find((p) => p.id === id);
       if (!one) return null;
-      return { ...data, projects: [one] };
+      return narrowToProject(data, one);
     },
     [repository]
   );

@@ -13,6 +13,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.50.3',
+    date: '2026-12-26',
+    sections: [
+      {
+        title: 'Changed',
+        items: [
+          'Exporting one project now includes only the people and labor rates that project uses. Until now, the file also held your whole team pool and every labor rate. Export All still includes everything.',
+        ],
+      },
+      {
+        title: 'Notes',
+        items: [
+          'If a MyScrumBudget™ tab has been open since before this release, reload it.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.50.2',
     date: '2026-12-26',
     sections: [

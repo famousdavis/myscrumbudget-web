@@ -4,6 +4,14 @@ All notable changes to MyScrumBudget are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.50.3] - 2026-12-26
+
+### Changed
+- **Exporting one project now includes only the people and labor rates that project uses.** Until now, the file also held your whole team pool and every labor rate. Export All still includes everything.
+
+### Notes
+- If a MyScrumBudget™ tab has been open since before this release, reload it.
+
 ## [0.50.2] - 2026-12-26
 
 ### Changed
