@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.50.5',
+    date: '2026-12-27',
+    sections: [
+      {
+        title: 'Maintenance',
+        items: [
+          'Routine updates to the tools used to develop and test MyScrumBudget. They clear 19 published security advisories, all of them in development tools. Nothing about how the app works, looks or stores your data changes.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.50.4',
     date: '2026-12-26',
     sections: [
