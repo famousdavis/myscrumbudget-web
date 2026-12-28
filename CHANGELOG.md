@@ -4,6 +4,11 @@ All notable changes to MyScrumBudget are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.50.5] - 2026-12-27
+
+### Maintenance
+- **Routine updates to the tools used to develop and test MyScrumBudget.** They clear 19 published security advisories, all of them in development tools. Nothing about how the app works, looks or stores your data changes.
+
 ## [0.50.4] - 2026-12-26
 
 ### Added
