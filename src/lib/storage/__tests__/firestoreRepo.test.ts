@@ -1128,7 +1128,7 @@ describe('saveProject — the owner-only cost-card writer (v0.40.0)', () => {
     // ⚠️ THE VALUES ARE STATED, NOT DESCRIBED AS "defaulted" — a test that
     // asserts "it equals the default" passes against any default, including one
     // someone changes later without meaning to change this.
-    existingDocs.set(UID, { laborRates: [{ role: 'BA', hourlyRate: 175 }], teamPool: [] });
+    existingDocs.set(UID, { laborRates: [{ role: 'BA', hourlyRate: 175 }], teamPool: SAVED_CARD.teamPool });
     const repo = createFirestoreRepository(UID);
     await repo.saveProject(ownedProject());
     const call = projectWrite();
@@ -1229,14 +1229,14 @@ describe('saveProject — the owner-only cost-card writer (v0.40.0)', () => {
   it('[ROW 9] a rate edited between two saves reaches the stored card', async () => {
     // The whole point of refreshing on every owner save: the card must not go
     // stale. Two saves either side of a settings change.
-    existingDocs.set(UID, { laborRates: [{ role: 'BA', hourlyRate: 175 }], teamPool: [] });
+    existingDocs.set(UID, { laborRates: [{ role: 'BA', hourlyRate: 175 }], teamPool: SAVED_CARD.teamPool });
     const repo = createFirestoreRepository(UID);
     await repo.saveProject(ownedProject());
     expect((projectWrite().data._costSnapshot as { laborRates: unknown[] }).laborRates,
       'the rate as it stood at the first save').toEqual([{ role: 'BA', hourlyRate: 175 }]);
 
     setDocCalls.length = 0;
-    existingDocs.set(UID, { laborRates: [{ role: 'BA', hourlyRate: 200 }], teamPool: [] });
+    existingDocs.set(UID, { laborRates: [{ role: 'BA', hourlyRate: 200 }], teamPool: SAVED_CARD.teamPool });
     await repo.saveProject(ownedProject());
     expect((projectWrite().data._costSnapshot as { laborRates: unknown[] }).laborRates,
       'and the NEW rate after the owner edited it').toEqual([{ role: 'BA', hourlyRate: 200 }]);
@@ -1375,8 +1375,10 @@ describe('saveProject — the owner-only cost-card writer (v0.40.0)', () => {
     const dashboardEac = calculateProjectMetrics(viaGetProjects, readerSettings, team).eac;
 
     // ── DUTY 1 — [FALSIFY-AFTER]. NOTHING IN v0.40.0's DIFF CAN BREAK THIS.
-    // `effectiveSettings` has no ownership input, so the two paths agree no
-    // matter what `_isOwner` holds. It guards a FUTURE change: if an owner is
+    // Ownership only fills a role the card LACKS (`effectiveSettings`), and this
+    // card holds the one role in play, so the two paths agree here whatever
+    // `_isOwner` holds; the missing-role case is held in
+    // `storedRates.pages.test.tsx`. It guards a FUTURE change: if an owner is
     // ever made to read their LIVE settings instead of the published card
     // (`DEC-W6` option B) while `getProjects` still has no flag, the detail page
     // and the dashboard tile will disagree about one project's EAC. Verified by

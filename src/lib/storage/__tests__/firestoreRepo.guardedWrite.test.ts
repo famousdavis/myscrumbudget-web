@@ -41,7 +41,7 @@ vi.mock('firebase/firestore', () => {
   };
 });
 
-import { createFirestoreRepository } from '../firestoreRepo';
+import { createFirestoreRepository, SAVE_PROJECT_OWNER_MERGE_FIELDS } from '../firestoreRepo';
 import { docToProject } from '../firestoreUtils';
 import type { Project } from '@/types/domain';
 
@@ -55,7 +55,8 @@ const STORED = {
   owner: 'u1', members: { u1: 'owner' }, schemaVersion: 2,
 };
 const SETTINGS = {
-  discountRateAnnual: 0.03, holidays: [], laborRates: [{ role: 'Developer', hourlyRate: 100 }],
+  discountRateAnnual: 0.03, holidays: [],
+  laborRates: [{ role: 'Developer', hourlyRate: 100 }, { role: 'Unused Here', hourlyRate: 55 }],
   teamPool: [{ id: 'pm1', name: 'Ann', role: 'Developer' }],
 };
 
@@ -77,6 +78,7 @@ describe('E1: the guarded write equals saveProject\'s write', () => {
     ['not the owner', false, SETTINGS],
     ['the owner, with a rate card', true, SETTINGS],
     ['the owner, with no saved rates', true, { teamPool: SETTINGS.teamPool }],
+    ['the owner, whose project uses no role', true, { ...SETTINGS, teamPool: [] }],
   ] as const) {
     it(name, async () => {
       h.docs.set('myscrumbudget_settings/u1', settings);
@@ -91,6 +93,25 @@ describe('E1: the guarded write equals saveProject\'s write', () => {
       expect(h.txSets[0]!.mergeFields).toBe(h.setDocs[0]!.mergeFields);
     });
   }
+});
+
+describe('the rates both writes store', () => {
+  const ratesOf = (d: Record<string, unknown>) => (d._costSnapshot as { laborRates: unknown }).laborRates;
+  it.each([
+    ['the one role the project uses', SETTINGS, [{ role: 'Developer', hourlyRate: 100 }]],
+    ['none, when it uses no role; the owner\'s mask still names the field', { ...SETTINGS, teamPool: [] }, []],
+  ])('[FAILS-TODAY] %s', async (_name, settings, expected) => {
+    h.docs.set('myscrumbudget_settings/u1', settings);
+    const repo = createFirestoreRepository('u1');
+    const base = docToProject('p1', STORED);
+    const edited = { ...base, name: 'Lantern Renamed', _isOwner: true } as Project;
+    await repo.saveProject(edited);
+    await repo.saveProjectIfUnchanged(edited, base);
+    for (const write of [h.setDocs[0]!, h.txSets[0]!]) {
+      expect(ratesOf(write.data)).toEqual(expected);
+      expect(write.mergeFields).toBe(SAVE_PROJECT_OWNER_MERGE_FIELDS);
+    }
+  });
 });
 
 describe('E1: the guard', () => {

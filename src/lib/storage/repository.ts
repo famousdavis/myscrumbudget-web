@@ -89,6 +89,13 @@ export interface Repository {
    * from a page the person has left, so a retry never writes over another person's newer change.
    */
   saveProjectIfUnchanged(project: Project, base: Project | null): Promise<'written' | 'changed'>;
+  /**
+   * Brings a project's stored labor rates to the ones it uses: drops the others, and adds the owner's saved rate for a
+   * used role that has none. Run when its owner opens it, for a project last saved before the rates were narrowed, or
+   * given a new role by another member. Changes no rate already stored and nothing else in the document; does nothing
+   * for a reader who is not the owner, and nothing in this browser, where a project stores no rates of its own.
+   */
+  refreshStoredRates(id: string): Promise<void>;
   createProject(project: Project): Promise<void>;
   deleteProject(id: string): Promise<void>;
   /**

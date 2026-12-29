@@ -150,7 +150,7 @@ describe('findLostRates, signed in: a project with a published rate card is pric
   });
 
   it('[FAILS-TODAY] "at the next edit" is said only when a project with a card is among those that lose a rate', () => {
-    const p = carded(OWNER, [rate('Engineer')]); // its Designer has no rate now, so it loses nothing
+    const p = carded(OWNER, [rate('Engineer')]); // its Designer is not on the card, so the card's change loses nothing
     p.existingProjects = [...p.existingProjects, project('plain', ['d'])];
     expect(findLostRates(p)).toEqual({ status: 'ok', roles: ['Designer'], onNextEdit: false });
   });
@@ -162,10 +162,17 @@ describe('findLostRates, signed in: a project with a published rate card is pric
     expect(lost(p)).toEqual([]);
   });
 
-  it("[FAILS-TODAY] whether a role has a rate now is read from the card, not from the reader's settings", () => {
+  it("[FAILS-TODAY] whether a role has a rate now is read as the owner's screens read it: the card, then the owner's own rates", () => {
     const none = { existingSettings: settings(rate('Engineer')) };
-    expect(lost({ ...carded(OWNER), ...none })).toEqual(['Designer']);
-    expect(lost(carded(OWNER, [rate('Engineer')]))).toEqual([]); // the settings price Designer, the card does not
+    expect(lost({ ...carded(OWNER), ...none })).toEqual(['Designer']); // only the card prices Designer
+    expect(lost({ ...carded(OWNER, [rate('Engineer')]), ...none })).toEqual([]); // nothing prices Designer
+    // Only the owner's settings price Designer, so the rate goes at Apply, not at the next edit.
+    expect(findLostRates(carded(OWNER, [rate('Engineer')]))).toEqual({ status: 'ok', roles: ['Designer'], onNextEdit: false });
+  });
+
+  it('[REGRESSION] with the settings unreadable, the card alone answers', () => {
+    expect(lost({ ...carded(OWNER), existingSettings: null })).toEqual(['Designer']);
+    expect(lost({ ...carded(OWNER, [rate('Engineer')]), existingSettings: null })).toEqual([]);
   });
 
   it('[FAILS-TODAY] a person not in the pool is resolved from the project itself', () => {

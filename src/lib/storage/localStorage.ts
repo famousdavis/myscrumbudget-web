@@ -522,6 +522,8 @@ export function createLocalStorageRepository(): LocalRepository {
       return 'written';
     },
 
+    async refreshStoredRates() {}, // a project in this browser is priced from this browser's settings
+
     async saveProject(project) {
       noteTouched(project.id); // §7.2: created or edited on this page while signed out
       const { entries, residue } = readEntries(STORAGE_KEYS.projects, isValidProjectEntry);

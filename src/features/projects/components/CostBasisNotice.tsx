@@ -126,44 +126,11 @@ export function CostBasisNotice({ project, settings, members }: CostBasisNoticeP
   const unpricedCount = members.filter((m) => roleHasNoRate(m.role, laborRates)).length;
 
   /*
-   * ⚠️⚠️ SUPPRESSION — the owner's ruling, 2026-09-14. A PUBLISHED card whose
-   * labor rates are all unusable arrives here as `laborRates: []`, which makes
-   * EVERY role unpriced, so the count would be the whole roster with no frame:
-   * item 2 is correctly silent (a card IS present) and item 1 would be maximal
-   * and unexplained. Item 1 stays silent too, and the honest thing on screen is
-   * the per-row red markers, which fire on every row in exactly this state.
-   *
-   * REACHABLE, and the code documents it: `sanitizeCostSnapshot`'s element-drop
-   * rule (`firestoreUtils.ts:150-156`) PRODUCES an empty array on READ from a
-   * card written non-empty. Measured through `docToProject`, not just the
-   * sanitizer. (`DEC-W2` refuses to PUBLISH an empty card, which is a different
-   * rule about a different path — do not use it to conclude this is unreachable.)
-   *
-   * ⚠️⚠️ THE FIRST CLAUSE IS LOAD-BEARING AND IT IS NOT REDUNDANT. A reader whose
-   * OWN rate table is empty (`RateTable.confirmDelete` has no last-row guard, so
-   * it is reachable) ALSO yields an empty basis and the same maximal count on a
-   * card-LESS project — but THERE item 2 fires and frames it, so item 1 must NOT
-   * be suppressed. Two states, the same count, opposite handling; only the card
-   * tells them apart. Row A7 refuses the one-clause form and nothing else does.
-   *
-   * ⚠️ UNPINNED, stated so nobody reads the spelling as load-bearing: under the
-   * first clause, `effectiveLaborRates(...)` and `project._costSnapshot.laborRates`
-   * are the same value — `CostSnapshot.laborRates` is required and `[] ?? x` is
-   * `[]`, so the `??` never falls through. Measured identical across five states.
-   * NO TEST CAN DISCRIMINATE THE TWO SPELLINGS. If `laborRates` ever becomes
-   * optional on `CostSnapshot`, they diverge and this needs rewriting.
-   *
-   * ⚠️⚠️ AND THE RULING'S JUSTIFICATION IS CONDITIONAL ON THE COPY BELOW. "The
-   * per-row markers already fire, so silence is honest" holds only while item 1's
-   * sentence says nothing the markers do not. If anyone makes it card-aware —
-   * "the published card prices none of your roles" — then suppressing it hides
-   * the ONE place that fact appears, and this rule becomes wrong. Revisit here,
-   * not at the copy.
+   * Shown for an EMPTY published list too. A project stores only the rates it uses, so an empty list is what one with
+   * nobody assigned stores, and a person assigned after that has no rate: exactly what this line is for. (v0.41.0 to
+   * v0.50.5 left the line out there, when an empty list could only mean that every entry was damaged.)
    */
-  const cardPublishedWithNoUsableRates =
-    project._costSnapshot !== undefined && effectiveLaborRates(project, settings)?.length === 0;
-
-  const showUnpriced = unpricedCount > 0 && !cardPublishedWithNoUsableRates;
+  const showUnpriced = unpricedCount > 0;
   const showNoCard = showsNoPublishedCardLine(project, isCloud);
 
   if (!showUnpriced && !showNoCard) return null;

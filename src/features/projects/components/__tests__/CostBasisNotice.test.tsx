@@ -198,11 +198,10 @@ describe('item 1 — the unpriced-roles aggregate', () => {
     expect(screen.getByText(NO_CARD), 'DUTY 2 (the composition guard): and item 2 frames it').toBeDefined();
   });
 
-  it('[A6] a PUBLISHED card with no usable rates suppresses item 1 — the markers carry it', () => {
-    // ⚠️ REACHABLE, and through the real read path: `sanitizeCostSnapshot`'s
-    // element-drop rule yields `laborRates: []` from a card written non-empty.
-    // Suppressed because the count would be the whole roster with no frame —
-    // item 2 is correctly silent, a card IS present.
+  it('[A6] a PUBLISHED card with no rates shows item 1 too, and the grid marks the same members', () => {
+    // A project stores only the rates it uses, so an empty list is ordinary: it is what a project with nobody
+    // assigned stores. A person assigned after that has no rate, and the line has to say so. (Until v0.50.5 an empty
+    // list could only mean damaged entries, and the line was left out.)
     const p = project({ _costSnapshot: card([]) });
     render(
       <>
@@ -219,21 +218,23 @@ describe('item 1 — the unpriced-roles aggregate', () => {
       </>,
     );
 
-    expect(unpriced(), 'shipping the maximal count with no frame is the wrong build').toBeNull();
-    expect(noCard(), 'and item 2 stays silent — a card IS published').toBeNull();
-    // What the user DOES get, and the whole reason silence is honest here.
+    expect(screen.getByText(UNPRICED_3), 'item 1 counts every member').toBeDefined();
+    expect(noCard(), 'item 2 stays silent: a card IS published').toBeNull();
     for (const role of ['BA', 'Dev', 'Ops']) {
-      expect(screen.getByText(`(${role})`).className, `${role} still wears the marker`)
-        .toContain('text-red-600');
+      expect(screen.getByText(`(${role})`).className, `${role} wears the marker`).toContain('text-red-600');
     }
   });
 
-  it('[A7] the READER’s own card is empty — same count, opposite handling', () => {
-    // ⚠️⚠️ THE ROW THAT MAKES CLAUSE 1 LOAD-BEARING. Identical basis (`[]`) and
-    // identical count (3) to A6, and the opposite disposition, because there is
-    // no published card: item 2 fires and frames it, so item 1 must NOT be
-    // suppressed. Measured: the one-clause form ("suppress on an empty BASIS")
-    // suppresses A6 AND this row. Nothing else in the table refuses it.
+  it('[A6b] a PUBLISHED card with no rates and nobody assigned renders nothing', () => {
+    const { container } = render(
+      <CostBasisNotice project={project({ _costSnapshot: card([]) })} settings={settingsWith(rates('BA'))} members={[]} />,
+    );
+    expect(container.textContent).toBe('');
+  });
+
+  it('[A7] the READER’s own card is empty — same count, and item 2 frames it', () => {
+    // The same basis (`[]`) and count (3) as A6, but no published card: item 2
+    // fires as well and frames item 1.
     //
     // Reachable: `RateTable.confirmDelete` has no last-row guard, so a reader
     // really can delete their way to an empty rate table.

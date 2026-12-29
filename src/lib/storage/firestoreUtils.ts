@@ -3,11 +3,12 @@
 // See LICENSE file in the project root for full license text.
 
 import type {
-  Project, ProjectAssignment, PoolMember, LaborRate, Holiday, CostSnapshot,
+  Project, ProjectAssignment, PoolMember, Holiday, CostSnapshot,
 } from '@/types/domain';
 import { isProjectColor } from '@/features/projects/lib/projectColors';
 import { noteCloudLoadIssue, type CloudLoadRule } from './cloudLoadGuard';
 import { isValidDateString } from '@/lib/utils/validation';
+import { isLaborRate } from '@/lib/utils/costSnapshot';
 
 /**
  * Build a team snapshot mapping poolMemberIds to their name/role.
@@ -89,21 +90,6 @@ function sanitizeTeamSnapshot(
     if (typeof name === 'string' && typeof role === 'string') out[key] = { name, role };
   });
   return Object.keys(out).length > 0 ? out : undefined;
-}
-
-/**
- * Is this a usable `LaborRate`? Both fields checked, and the rate by
- * `Number.isFinite` rather than truthiness.
- *
- * ⚠️ `hourlyRate: 0` IS VALID and must stay valid — a $0 role is the deliberate
- * v0.37.4 feature for infrastructure that carries no cost (`RateTable` and
- * `validation.ts` both accept `>= 0`). The truthy spelling `!hourlyRate` would
- * drop such a rate, and under drop semantics that silently unprices the role.
- */
-function isLaborRate(value: unknown): value is LaborRate {
-  if (typeof value !== 'object' || value === null) return false;
-  const { role, hourlyRate } = value as { role?: unknown; hourlyRate?: unknown };
-  return typeof role === 'string' && Number.isFinite(hourlyRate);
 }
 
 /**
