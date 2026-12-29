@@ -4,6 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { effectiveSettings, effectiveLaborRates, roleHasNoRate } from '../costSnapshot';
+import type { ProjectWithOwnership } from '../costSnapshot';
 import type { Project, Settings, CostSnapshot } from '@/types/domain';
 
 const READER_RATES = [{ role: 'BA', hourlyRate: 200 }];
@@ -102,6 +103,38 @@ describe('effectiveLaborRates', () => {
   });
 });
 
+/** The owner's own screens: the owner's rates are what the project's next save stores, so they fill what it lacks. */
+describe('a role the stored rates lack, by who is looking', () => {
+  const STORED = [{ role: 'BA', hourlyRate: 75 }];
+  const OWN = [{ role: 'BA', hourlyRate: 200 }, { role: 'Dev', hourlyRate: 120 }, { role: 'Dev', hourlyRate: 999 }];
+  const own = { ...readerSettings, laborRates: OWN };
+  const theirs = project({ _costSnapshot: { ...ownerSnapshot, laborRates: STORED } });
+  const mine: ProjectWithOwnership = { ...theirs, _isOwner: true };
+
+  it('[FAILS-TODAY] the owner: the stored rate where there is one, the owner\'s own where there is not', () => {
+    const rates = effectiveSettings(mine, own).laborRates;
+    expect(rates.find((r) => r.role === 'BA')).toEqual({ role: 'BA', hourlyRate: 75 });
+    expect(rates.find((r) => r.role === 'Dev')).toEqual({ role: 'Dev', hourlyRate: 120 });
+    expect(effectiveLaborRates(mine, own)).toEqual(rates);
+  });
+
+  it('[REGRESSION] anyone else: the stored rates and nothing more', () => {
+    expect(effectiveSettings(theirs, own).laborRates).toEqual(STORED);
+    expect(effectiveLaborRates(theirs, own)).toEqual(STORED);
+  });
+
+  it('[FAILS-TODAY] the owner, before their settings load: undefined, so no role is marked yet', () => {
+    expect(effectiveLaborRates(mine, null)).toBeUndefined();
+    expect(effectiveLaborRates(theirs, null)).toEqual(STORED);
+  });
+
+  it('[FALSIFY-AFTER] a damaged rate list of the owner\'s own is passed over', () => {
+    const damaged = (laborRates: unknown) => ({ ...own, laborRates }) as Settings;
+    expect(effectiveSettings(mine, damaged([null, { role: 'Dev' }])).laborRates).toEqual(STORED);
+    expect(effectiveSettings(mine, damaged('x')).laborRates).toEqual(STORED);
+  });
+});
+
 describe('the pair agrees on laborRates for every input BOTH accept', () => {
   /**
    * The regression test for the divergence that killed an earlier design: three
@@ -115,6 +148,7 @@ describe('the pair agrees on laborRates for every input BOTH accept', () => {
    */
   it.each([
     ['seeded', project({ _costSnapshot: ownerSnapshot })],
+    ['seeded, the owner looking', { ...project({ _costSnapshot: ownerSnapshot }), _isOwner: true as const }],
     ['unseeded', project()],
     ['seeded with an empty rate card', project({
       _costSnapshot: { ...ownerSnapshot, laborRates: [] },

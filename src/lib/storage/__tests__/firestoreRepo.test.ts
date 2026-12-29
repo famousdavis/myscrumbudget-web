@@ -1128,7 +1128,7 @@ describe('saveProject — the owner-only cost-card writer (v0.40.0)', () => {
     // ⚠️ THE VALUES ARE STATED, NOT DESCRIBED AS "defaulted" — a test that
     // asserts "it equals the default" passes against any default, including one
     // someone changes later without meaning to change this.
-    existingDocs.set(UID, { laborRates: [{ role: 'BA', hourlyRate: 175 }], teamPool: [] });
+    existingDocs.set(UID, { laborRates: [{ role: 'BA', hourlyRate: 175 }], teamPool: SAVED_CARD.teamPool });
     const repo = createFirestoreRepository(UID);
     await repo.saveProject(ownedProject());
     const call = projectWrite();
@@ -1229,14 +1229,14 @@ describe('saveProject — the owner-only cost-card writer (v0.40.0)', () => {
   it('[ROW 9] a rate edited between two saves reaches the stored card', async () => {
     // The whole point of refreshing on every owner save: the card must not go
     // stale. Two saves either side of a settings change.
-    existingDocs.set(UID, { laborRates: [{ role: 'BA', hourlyRate: 175 }], teamPool: [] });
+    existingDocs.set(UID, { laborRates: [{ role: 'BA', hourlyRate: 175 }], teamPool: SAVED_CARD.teamPool });
     const repo = createFirestoreRepository(UID);
     await repo.saveProject(ownedProject());
     expect((projectWrite().data._costSnapshot as { laborRates: unknown[] }).laborRates,
       'the rate as it stood at the first save').toEqual([{ role: 'BA', hourlyRate: 175 }]);
 
     setDocCalls.length = 0;
-    existingDocs.set(UID, { laborRates: [{ role: 'BA', hourlyRate: 200 }], teamPool: [] });
+    existingDocs.set(UID, { laborRates: [{ role: 'BA', hourlyRate: 200 }], teamPool: SAVED_CARD.teamPool });
     await repo.saveProject(ownedProject());
     expect((projectWrite().data._costSnapshot as { laborRates: unknown[] }).laborRates,
       'and the NEW rate after the owner edited it').toEqual([{ role: 'BA', hourlyRate: 200 }]);
