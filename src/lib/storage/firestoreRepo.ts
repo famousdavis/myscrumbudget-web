@@ -337,8 +337,8 @@ function resolveOwnerCostSnapshot(
  * What an owner's opening of a project stores as its rates, or `undefined` when there is nothing to change.
  *
  * The rule is an owner's save's (the rates of the roles in the team snapshot stored beside them), with two differences,
- * because nobody has edited anything: a rate already stored is kept as it is, so opening a project never changes what
- * it costs, and only a used role that has none takes the owner's saved rate.
+ * because nobody has edited anything: a stored rate in use is kept as it is, so opening a project never gives a role
+ * another rate for its members, and only a used role that has none takes the owner's saved rate.
  *
  * ⚠️ THE ROLES ARE THE DOCUMENT'S OWN, NOT THE OWNER'S CURRENT TEAM LIST. Members price from the stored team snapshot
  * until the owner's next save rewrites it, so the rates have to match that one. `buildProjectTeamSnapshot` with an empty
