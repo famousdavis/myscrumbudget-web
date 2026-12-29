@@ -203,15 +203,25 @@ describe('opening the project\'s page', () => {
   });
 
   it('[FAILS-TODAY] a refresh that fails says nothing, and the next opening tries again', async () => {
-    const refreshStoredRates = vi.fn(async () => { throw Object.assign(new Error('offline'), { code: 'unavailable' }); });
-    seed(); signIn('ada', { refreshStoredRates });
-    const view = render(<ProjectPage params={params} />);
-    expect(await pageEac()).toContain(ALL_PRICED);
-    await settle();
-    expect(h.toasts).toEqual([]);
-    view.unmount();
-    render(<ProjectPage params={params} />);
-    await pageEac();
-    await waitFor(() => expect(refreshStoredRates).toHaveBeenCalledTimes(2));
+    // A plain function, not `vi.fn`: a spy listens to the promise it returns, which would hide an unhandled rejection.
+    let asked = 0;
+    const refreshStoredRates = async () => { asked += 1; throw Object.assign(new Error('offline'), { code: 'unavailable' }); };
+    const unhandled: unknown[] = [];
+    const note = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', note);
+    try {
+      seed(); signIn('ada', { refreshStoredRates });
+      const view = render(<ProjectPage params={params} />);
+      expect(await pageEac()).toContain(ALL_PRICED);
+      await settle();
+      expect([asked, h.toasts, unhandled]).toEqual([1, [], []]);
+      view.unmount();
+      render(<ProjectPage params={params} />);
+      await pageEac();
+      await settle();
+      expect([asked, h.toasts, unhandled]).toEqual([2, [], []]);
+    } finally {
+      process.off('unhandledRejection', note);
+    }
   });
 });
