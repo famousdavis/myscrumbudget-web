@@ -13,6 +13,25 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.50.6',
+    date: '2026-12-29',
+    sections: [
+      {
+        title: 'Changed',
+        items: [
+          'A shared project now stores only the labor rates it uses. An existing project is updated the next time its owner opens it.',
+        ],
+      },
+      {
+        title: 'Notes',
+        items: [
+          'If someone other than the owner assigns a person whose role is new to the project, that role is costed at $0 for everyone but the owner until the owner opens the project.',
+          'If a MyScrumBudget™ tab has been open since before this release, reload it.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.50.5',
     date: '2026-12-27',
     sections: [
