@@ -9,7 +9,7 @@ import { generateId } from '@/lib/utils/id';
 import { placeNow, recordOperation } from '@/features/account/lib/provenance';
 import { cloudSyncBus } from '@/lib/firebase/cloudSyncBus';
 import { StorageIntegrityError } from '@/lib/storage/localStorage';
-import { effectiveLaborRates as projectLaborRates, roleHasNoRate } from '@/lib/utils/costSnapshot';
+import { effectiveLaborRates as projectLaborRates, roleHasNoRate, type ProjectWithOwnership } from '@/lib/utils/costSnapshot';
 
 export type ImportDecision = 'add' | 'skip' | 'replace';
 export type SettingsDecision = 'keep' | 'replace';
@@ -353,9 +353,10 @@ function collectProjectRoles(project: Project, poolById: Map<string, PoolMember>
  *
  * ⚠️ Known limit, recorded rather than handled: in cloud mode a project REPLACED
  * onto an existing document that carries a published rate card is priced from
- * that card until its owner next saves (the import never seeds one, v0.40.0), so
- * there this can disagree with the grid. It is exact for every add, and for
- * everything in local mode.
+ * that card until its owner next saves or opens it (the import never seeds one,
+ * v0.40.0). The card holds only the rates the project used before, so for anyone
+ * but the owner a role new to the project is at $0 until then, and there this can
+ * disagree with the grid. It is exact for every add, and for everything in local mode.
  */
 export function findUnpricedRoles(p: UnpricedRolesInput): UnpricedRolesCheck {
   const laborRates = effectiveLaborRates(p);
@@ -452,9 +453,19 @@ function followsNewRates(project: Project, p: LostRatesInput): boolean {
 }
 
 /**
+ * The rates `project` is priced with now, as its own page shows them: the owner's own rate stands in for a role the card
+ * lacks (`effectiveLaborRates`), and a project with a card reaches here only when the reader owns it. With the settings
+ * unread, the card alone answers.
+ */
+function ratesOnScreenNow(project: Project, settings: Settings | null): LaborRate[] | undefined {
+  const owned = settings !== null && project._costSnapshot !== undefined;
+  return projectLaborRates(owned ? { ...project, _isOwner: true } as ProjectWithOwnership : project, settings);
+}
+
+/**
  * The roles that have a labor rate now, in a project the import leaves in place, and would have none once the file's
- * settings replace the current ones. `onNextEdit`: at least one of those projects has a published rate card, so it
- * drops at its next edit and not at Apply.
+ * settings replace the current ones. `onNextEdit`: at least one of those rates is on a published rate card, so it
+ * drops at the project's next edit and not at Apply.
  *
  * The match is exact, as in `getHourlyRate`; see findUnpricedRoles. Roles come from the EFFECTIVE pool, then the
  * project's own `_teamSnapshot`, as `resolveAssignments` finds them. A person the import takes out of the pool
@@ -479,11 +490,11 @@ export function findLostRates(p: LostRatesInput): LostRatesCheck {
     collectProjectRoles(project, poolById, roles);
     const unpriced = [...roles].filter((role) => roleHasNoRate(role, p.incomingState.settings.laborRates));
     if (unpriced.length === 0) continue;
-    const ratesNow = projectLaborRates(project, p.existingSettings);
+    const ratesNow = ratesOnScreenNow(project, p.existingSettings);
     if (ratesNow === undefined) return { status: 'unknown', missing: 'settings' };
     const losing = unpriced.filter((role) => !roleHasNoRate(role, ratesNow));
     losing.forEach((role) => lost.add(role));
-    if (losing.length > 0 && project._costSnapshot) onNextEdit = true;
+    if (losing.some((role) => project._costSnapshot?.laborRates.some((r) => r.role === role))) onNextEdit = true;
   }
   return { status: 'ok', roles: [...lost].sort((a, b) => a.localeCompare(b)), onNextEdit };
 }

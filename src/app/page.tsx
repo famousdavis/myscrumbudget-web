@@ -455,6 +455,7 @@ export default function DashboardPage() {
               project={project}
               settings={settings}
               pool={pool}
+              isOwner={ownership[project.id]?.role === 'owner'}
               isShared={((project as unknown as Record<string, unknown>)._memberCount as number) > 1}
               kept={keptIds.has(project.id)}
               onDelete={(id) => {

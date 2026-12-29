@@ -48,6 +48,10 @@ export interface Settings {
  * collaborators can see six different ETCs for one project. This is the field
  * that lets them agree.
  *
+ * `laborRates` holds only the rates the project uses: those of the roles in the
+ * `_teamSnapshot` stored beside it, and none when nobody is assigned. A role that
+ * is new to the project joins at its owner's next save or opening of it.
+ *
  * ⚠️ `trafficLightThresholds` is DELIBERATELY ABSENT. It is a per-user display
  * preference, not a cost input — how red you want "over budget" to look is
  * yours, while what the project costs is the owner's. `effectiveSettings`

@@ -1941,7 +1941,15 @@ Exports include metadata for cross-session data provenance tracking and localSto
 Both checks are pure functions of the preview, in `src/lib/utils/importUtils.ts`, and match roles exactly, as `getHourlyRate` does.
 
 - **Imported projects** (`findUnpricedRoles`, v0.49.0): roles in the projects marked add or replace that would have no labor rate.
-- **Existing projects** (`findLostRates`, v0.50.4), only with Settings on "Replace with imported": roles that have a rate now and would lose it, in projects the import does not replace. Signed in, a project with a `_costSnapshot` is priced from that card. Another person's card never changes; the reader's own is republished from the new rates at the reader's next edit of the project, so the warning says so.
+- **Existing projects** (`findLostRates`, v0.50.4), only with Settings on "Replace with imported": roles that have a rate now and would lose it, in projects the import does not replace. Signed in, a project with a `_costSnapshot` is priced from that card. Another person's card never changes; the reader's own is republished from the new rates at the reader's next edit of the project, so the warning says so. A role of the reader's own project that the card lacks is priced from the reader's settings, so its rate goes at Apply.
+
+### The Rates a Signed-in Project Stores
+
+`_costSnapshot.laborRates` holds only the rates the project uses: one per role in the `_teamSnapshot` stored beside it. Holidays and the discount rate are stored whole.
+
+- **An owner's save** writes both (`resolveOwnerCostSnapshot` in `src/lib/storage/firestoreRepo.ts`). A project with nobody assigned stores an empty list. An owner with no saved rates still publishes nothing.
+- **An owner opening the project's page** runs `refreshStoredRates` once (`useStoredRatesRefresh`): one transaction that writes only `_costSnapshot`, and only when it differs. It keeps every stored rate in use as it is, drops the others, and adds the owner's saved rate for a used role that has none. It never creates a first card.
+- **A role new to the project, assigned by another member,** has no rate until then. The owner's page and tile use the owner's own rate for it (`effectiveSettings`); every other member sees it at $0 with the "not in labor rates" mark.
 
 ### Import Behavior
 

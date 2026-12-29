@@ -1375,8 +1375,10 @@ describe('saveProject — the owner-only cost-card writer (v0.40.0)', () => {
     const dashboardEac = calculateProjectMetrics(viaGetProjects, readerSettings, team).eac;
 
     // ── DUTY 1 — [FALSIFY-AFTER]. NOTHING IN v0.40.0's DIFF CAN BREAK THIS.
-    // `effectiveSettings` has no ownership input, so the two paths agree no
-    // matter what `_isOwner` holds. It guards a FUTURE change: if an owner is
+    // Ownership only fills a role the card LACKS (`effectiveSettings`), and this
+    // card holds the one role in play, so the two paths agree here whatever
+    // `_isOwner` holds; the missing-role case is held in
+    // `storedRates.pages.test.tsx`. It guards a FUTURE change: if an owner is
     // ever made to read their LIVE settings instead of the published card
     // (`DEC-W6` option B) while `getProjects` still has no flag, the detail page
     // and the dashboard tile will disagree about one project's EAC. Verified by

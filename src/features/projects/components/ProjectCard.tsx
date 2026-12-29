@@ -12,6 +12,7 @@ import { formatMonthLabel } from '@/lib/utils/dates';
 import { calculateProjectMetrics, getTrafficLightStatus, getTrafficLightDisplay } from '@/lib/calc';
 import { ICON_REST } from '@/components/icons/iconRest';
 import { resolveAssignments, getMostRecentReforecast } from '@/lib/utils/teamResolution';
+import type { ProjectWithOwnership } from '@/lib/utils/costSnapshot';
 import { getProjectTileTint, PROJECT_COLOR_OPTIONS } from '@/features/projects/lib/projectColors';
 import { isReforecastStale } from '@/features/projects/lib/dashboardCard';
 import { TrashIcon } from '@/components/icons/TrashIcon';
@@ -26,6 +27,11 @@ interface ProjectCardProps {
   project: Project;
   settings?: Settings | null;
   pool: PoolMember[];
+  /**
+   * The reader owns this project (the page knows from `getProjectsWithOwners`; the listed project never says). It prices
+   * the tile as the project's own page does: see `effectiveSettings`.
+   */
+  isOwner?: boolean;
   onDelete: (id: string) => void;
   /**
    * Given only for a cloud member who is not the project's `owner` field
@@ -109,6 +115,7 @@ export function ProjectCard({
   project,
   settings,
   pool,
+  isOwner,
   onDelete,
   onLeave,
   onExport,
@@ -145,13 +152,14 @@ export function ProjectCard({
     if (!settings) return null;
     if (!mostRecentRf || mostRecentRf.allocations.length === 0) return null;
     // Build a view of the project with the most-recent RF as active
-    const dashProject = {
+    const dashProject: ProjectWithOwnership = {
       ...project,
       activeReforecastId: mostRecentRf.id,
+      ...(isOwner ? { _isOwner: true as const } : {}),
     };
     const teamMembers = resolveAssignments(mostRecentRf.assignments ?? [], pool, project._teamSnapshot);
     return calculateProjectMetrics(dashProject, settings, teamMembers);
-  }, [project, settings, pool, mostRecentRf]);
+  }, [project, settings, pool, mostRecentRf, isOwner]);
 
   const budget = mostRecentRf?.baselineBudget ?? 0;
 

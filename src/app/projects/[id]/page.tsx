@@ -44,6 +44,7 @@ import { BulkSharingSection } from '@/features/projects/components/BulkSharingSe
 import { SkeletonProjectDetail } from '@/components/Skeleton';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useCloudLoadNotice } from '@/features/projects/hooks/useCloudLoadNotice';
+import { useStoredRatesRefresh } from '@/features/projects/hooks/useStoredRatesRefresh';
 import { ForecastWindowNotice } from '@/features/projects/components/ForecastWindowNotice';
 import { UnreachableBody } from '@/features/account/components/UnreachableBody';
 import { ICON_REST } from '@/components/icons/iconRest';
@@ -162,6 +163,7 @@ function ProjectDetail({ id }: { id: string }) {
     updateProject,
   });
   useCloudLoadNotice(project);
+  useStoredRatesRefresh(project);
   const actualCost = activeReforecast?.actualCost ?? 0;
   const baselineBudget = activeReforecast?.baselineBudget ?? 0;
   const reforecastDate = activeReforecast?.reforecastDate ?? '';

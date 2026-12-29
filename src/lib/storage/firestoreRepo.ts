@@ -10,7 +10,7 @@ import { db } from '@/lib/firebase/config';
 import { PROJECTS_COL, SETTINGS_COL } from '@/lib/firebase/collections';
 import type { Repository, ProjectOwnership, MoveRow, MoveProvenance } from './repository';
 import type {
-  Settings, PoolMember, Project, AppState, CostSnapshot, ProjectPrefsEntry, ProjectPrefPatch,
+  Settings, PoolMember, Project, AppState, CostSnapshot, LaborRate, ProjectPrefsEntry, ProjectPrefPatch,
 } from '@/types/domain';
 import { DEFAULT_SETTINGS } from './localStorage';
 import { DATA_VERSION } from './migrations';
@@ -18,7 +18,7 @@ import type { ChangeLogEntry } from './fingerprint';
 import { readSessionLog } from '@/features/account/lib/sessionLog';
 import { ACCOUNT_ATTRIBUTION_FIELD, attributionFromField } from '@/lib/firebase/accountAttribution';
 import { buildProjectTeamSnapshot, stripUndefined, docToProject } from './firestoreUtils';
-import { sameProjectContent } from './sameContent';
+import { sameContent, sameProjectContent } from './sameContent';
 import { noteCloudLoadIssue } from './cloudLoadGuard';
 import { mergeUploadIntoAccount, type UploadMerge } from './uploadMerge';
 import { projectFingerprint } from '@/features/account/lib/fingerprint';
@@ -26,7 +26,7 @@ import {
   applyPrefsToProject, buildSeedEntries, EMPTY_READER_PREFS, isSeeded, orderProjects,
   readReaderPrefs, readStoredOrder, type OrderableProject, type ReaderPrefs,
 } from './projectPrefs';
-import type { ProjectWithOwnership } from '@/lib/utils/costSnapshot';
+import { isLaborRate, ratesFor, roleHasNoRate, type ProjectWithOwnership } from '@/lib/utils/costSnapshot';
 
 /** Firestore document shape for projects (extends Project with cloud metadata). */
 interface FirestoreProjectDoc {
@@ -246,10 +246,22 @@ export const SAVE_PROJECT_OWNER_EXTRA = {
   _costSnapshot: true,
 } satisfies Partial<Record<keyof FirestoreProjectDoc, true>>;
 
+/** The owner's one extra field on its own: all that `refreshStoredRates` writes. */
+const OWNER_EXTRA_FIELDS = Object.keys(SAVE_PROJECT_OWNER_EXTRA);
+
 export const SAVE_PROJECT_OWNER_MERGE_FIELDS = [
   ...SAVE_PROJECT_MERGE_FIELDS,
-  ...Object.keys(SAVE_PROJECT_OWNER_EXTRA),
+  ...OWNER_EXTRA_FIELDS,
 ];
+
+type TeamSnapshot = FirestoreProjectDoc['_teamSnapshot'];
+
+/** The roles a project uses: everyone's in the team snapshot, which covers every reforecast. */
+const rolesUsed = (team: TeamSnapshot): Set<string> => new Set(Object.values(team).map((member) => member.role));
+
+/** The owner's saved rates for `roles`. Damaged entries are passed over: an owner's save must never fail on one. */
+const savedRatesFor = (roles: ReadonlySet<string>, saved: unknown): LaborRate[] =>
+  (Array.isArray(saved) ? ratesFor(roles, saved.filter(isLaborRate)) : []);
 
 /**
  * A `Project` as returned by `getProject`, which may carry the ownership flag.
@@ -290,18 +302,26 @@ export type { ProjectWithOwnership };
  * no holidays publishes with `holidays: []` and the default discount rate
  * rather than being refused. Refusing on ANY missing field would withhold a
  * usable rate card because the owner never added a holiday.
+ *
+ * A project stores only the rates it uses: those of the roles in `team`, the
+ * team snapshot written by the same save.
+ *
+ * ⚠️ THE REFUSAL READS THE OWNER'S SAVED LIST, BEFORE IT IS NARROWED. A project
+ * that uses no role stores an EMPTY list. Refusing that one too would leave
+ * whatever list the document already held.
  */
 function resolveOwnerCostSnapshot(
   data: Record<string, unknown> | undefined,
+  team: TeamSnapshot,
 ): CostSnapshot | undefined {
   const laborRates = data?.laborRates;
   // The key must be present AND hold at least one rate. An empty array is a
   // saved-but-empty card: publishing it would price every role at $0 for every
-  // collaborator, which is loud but wrong. Publishing nothing leaves each
-  // reader on their own rates, which is this release's own status quo.
+  // collaborator, which is loud but wrong. Publishing nothing leaves the
+  // project as it was: on its stored card, or on each reader's own rates.
   if (!Array.isArray(laborRates) || laborRates.length === 0) return undefined;
   return {
-    laborRates: laborRates as CostSnapshot['laborRates'],
+    laborRates: savedRatesFor(rolesUsed(team), laborRates),
     // Copied, not referenced: `DEFAULT_SETTINGS.holidays` is a shared
     // module-level array and this value goes into a write payload.
     holidays: Array.isArray(data!.holidays)
@@ -311,6 +331,34 @@ function resolveOwnerCostSnapshot(
       ? data!.discountRateAnnual
       : DEFAULT_SETTINGS.discountRateAnnual,
   };
+}
+
+/**
+ * What an owner's opening of a project stores as its rates, or `undefined` when there is nothing to change.
+ *
+ * The rule is an owner's save's (the rates of the roles in the team snapshot stored beside them), with two differences,
+ * because nobody has edited anything: a rate already stored is kept as it is, so opening a project never changes what
+ * it costs, and only a used role that has none takes the owner's saved rate.
+ *
+ * ⚠️ THE ROLES ARE THE DOCUMENT'S OWN, NOT THE OWNER'S CURRENT TEAM LIST. Members price from the stored team snapshot
+ * until the owner's next save rewrites it, so the rates have to match that one. `buildProjectTeamSnapshot` with an empty
+ * pool is the stored snapshot, less anyone no longer assigned.
+ *
+ * ⚠️ NEVER A FIRST CARD: a project without a usable one is left alone, as before.
+ */
+function refreshedCostSnapshot(
+  id: string,
+  data: Record<string, unknown>,
+  settingsData: Record<string, unknown> | undefined,
+): CostSnapshot | undefined {
+  const project = docToProject(id, data);
+  if (!project._costSnapshot) return undefined;
+  const stored = data._costSnapshot as CostSnapshot;
+  const roles = rolesUsed(buildProjectTeamSnapshot(project, []));
+  const kept = ratesFor(roles, project._costSnapshot.laborRates);
+  const missing = new Set([...roles].filter((role) => roleHasNoRate(role, kept)));
+  const laborRates = [...kept, ...savedRatesFor(missing, settingsData?.laborRates)];
+  return sameContent(laborRates, stored.laborRates) ? undefined : { ...stored, laborRates };
 }
 
 /**
@@ -537,9 +585,9 @@ export function guardedProjectWrite(
   project: Project,
   settingsData: Record<string, unknown> | undefined,
 ): { data: Record<string, unknown>; mergeFields: string[] } {
-  const pool = ((settingsData?.teamPool as PoolMember[]) ?? []);
+  const team = buildProjectTeamSnapshot(project, (settingsData?.teamPool as PoolMember[]) ?? []);
   const ownerSnapshot = (project as ProjectWithOwnership)._isOwner === true
-    ? resolveOwnerCostSnapshot(settingsData)
+    ? resolveOwnerCostSnapshot(settingsData, team)
     : undefined;
   return {
     data: stripUndefined({
@@ -548,7 +596,7 @@ export function guardedProjectWrite(
       endDate: project.endDate,
       reforecasts: project.reforecasts,
       activeReforecastId: project.activeReforecastId,
-      _teamSnapshot: buildProjectTeamSnapshot(project, pool),
+      _teamSnapshot: team,
       updatedAt: new Date().toISOString(),
       ...(ownerSnapshot ? { _costSnapshot: ownerSnapshot } : {}),
     }),
@@ -855,13 +903,12 @@ export function createFirestoreRepository(uid: string): Repository {
       //      dashboard never saves a project it listed, so the attach would buy
       //      nothing here today.
       //
-      // ⚠️ The asymmetry is SAFE ONLY WHILE `effectiveSettings` has no
-      // ownership input. If a future release makes an owner read live settings
-      // instead of the published card (`DEC-W6` option B), this list and
-      // `getProject` would price the SAME project differently — the dashboard
-      // tile and the detail page disagreeing about one project's EAC. A test
-      // pins that the two paths agree; take that release and you must restore
-      // the attach here at the same time.
+      // ⚠️ `effectiveSettings` HAS an ownership input now (an owner's screens use
+      // the owner's own rate for a role the project has no stored rate for), so
+      // the dashboard must say who owns each tile or it would price a project
+      // differently from its page. It does so from `ownership`, below, through
+      // `ProjectCard`'s `isOwner` — never by an attach here.
+      // `storedRates.pages.test.tsx` holds the tile and the page equal.
       //
       // ⚠️ THE ORDER RULE MOVED (v0.42.0) and it is written down once, in
       // `orderProjects`: a seeded reader's `projectOrder` first, then documents
@@ -952,7 +999,7 @@ export function createFirestoreRepository(uid: string): Repository {
       // that decays silently.
       const settingsSnap = await getDoc(settingsRef);
       const settingsData = settingsSnap.exists() ? settingsSnap.data() : undefined;
-      const pool = ((settingsData?.teamPool as PoolMember[]) ?? []);
+      const team = buildProjectTeamSnapshot(project, (settingsData?.teamPool as PoolMember[]) ?? []);
       const now = new Date().toISOString();
 
       // v0.40.0 (`DEC-W4`): the owner republishes their cost card on every save.
@@ -965,7 +1012,7 @@ export function createFirestoreRepository(uid: string): Repository {
       // with INVALID_ARGUMENT — a mask entry absent from the data is the LOUD
       // direction (see the mask comment above), so every save would throw.
       const ownerSnapshot = (project as ProjectWithOwnership)._isOwner === true
-        ? resolveOwnerCostSnapshot(settingsData)
+        ? resolveOwnerCostSnapshot(settingsData, team)
         : undefined;
 
       // v0.31.0 (C1): explicit mergeFields instead of merge:true. The
@@ -980,7 +1027,7 @@ export function createFirestoreRepository(uid: string): Repository {
         endDate: project.endDate,
         reforecasts: project.reforecasts,
         activeReforecastId: project.activeReforecastId,
-        _teamSnapshot: buildProjectTeamSnapshot(project, pool),
+        _teamSnapshot: team,
         updatedAt: now,
         // Absent (not null) when there is nothing to publish: `stripUndefined`
         // removes it, so the payload carries seven keys and the seven-field mask
@@ -1007,6 +1054,19 @@ export function createFirestoreRepository(uid: string): Repository {
         const write = guardedProjectWrite(project, settingsSnap.exists() ? settingsSnap.data() : undefined);
         tx.set(ref, write.data, { mergeFields: write.mergeFields });
         return 'written' as const;
+      });
+    },
+
+    /** See `repository.ts`. ⚠️ ONE field, so the owner's own edits and everybody else's are never part of this write. */
+    async refreshStoredRates(id: string): Promise<void> {
+      const ref = doc(fdb, PROJECTS_COL, id);
+      await runTransaction(fdb, async (tx) => {
+        const settingsSnap = await tx.get(settingsRef);
+        const snap = await tx.get(ref);
+        const data = snap.exists() ? snap.data() : undefined;
+        if ((data?.members as Record<string, string> | undefined)?.[uid] !== 'owner') return;
+        const next = refreshedCostSnapshot(id, data!, settingsSnap.exists() ? settingsSnap.data() : undefined);
+        if (next) tx.set(ref, { _costSnapshot: next }, { mergeFields: OWNER_EXTRA_FIELDS });
       });
     },
 

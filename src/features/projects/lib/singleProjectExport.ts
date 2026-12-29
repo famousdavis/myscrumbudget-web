@@ -8,22 +8,15 @@
  *
  * Export All and the Settings export are backups and never come through here.
  */
-import type { AppState, LaborRate, Project } from '@/types/domain';
+import type { AppState, Project } from '@/types/domain';
 import { peopleUsed } from '@/lib/storage/uploadMerge';
+import { ratesFor } from '@/lib/utils/costSnapshot';
 import { resolveAssignments } from '@/lib/utils/teamResolution';
-
-/**
- * The rate each role is priced at. ⚠️ The FIRST entry of a role, as `getHourlyRate` finds it: a second one under the
- * same name prices nothing, so it stays out.
- */
-function ratesFor(roles: Set<string>, laborRates: LaborRate[]): LaborRate[] {
-  return laborRates.filter((rate, i) => roles.has(rate.role) && laborRates.findIndex((r) => r.role === rate.role) === i);
-}
 
 /** `project` with its two derived caches trimmed; everything the user wrote is passed through. */
 function trimCaches(project: Project, used: Set<string>, roles: Set<string>): Project {
   const trimmed = { ...project };
-  // The owner's WHOLE rate card, which on a shared project is another person's.
+  // The project's stored rates, by the same rule as the settings' below: the roles the EXPORTER's screen prices.
   const card = project._costSnapshot;
   if (card) trimmed._costSnapshot = { ...card, laborRates: ratesFor(roles, card.laborRates) };
   // ⚠️ Every save since v0.31.0 rewrites this map whole, but earlier ones MERGED into it, so a document last saved
