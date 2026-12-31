@@ -20,6 +20,7 @@ import type {
 import { calculateProjectMetrics } from '@/lib/calc';
 import { chanceWithin } from '@/lib/calc/charterBudget';
 import { resolveAssignments } from '@/lib/utils/teamResolution';
+import { sanitizeCurrency } from '@/lib/utils/format';
 import { isUsableCharterBudget } from '@/lib/utils/validation';
 
 /** The answers a budget is worked out from. */
@@ -203,15 +204,17 @@ function sinceBudget(
 
 /** Everything the tile and the panel need that does not depend on the answers on screen. */
 export function describeCharter(
-  project: Project | null, open: Reforecast | null, metrics: ProjectMetrics | null, settings: Settings | null, pool: PoolMember[],
+  project: Project | null, active: Reforecast | null | undefined, metrics: ProjectMetrics | null, settings: Settings | null, pool: PoolMember[],
 ): CharterContext {
-  const nothing = { previousExpectedCost: null, spentVariance: 0, since: open?.startDate ?? '' };
-  if (!project || !open) {
+  const nothing = { previousExpectedCost: null, spentVariance: 0, since: active?.startDate ?? '' };
+  if (!project || !active) {
     return {
       etc: null, hoursLeft: 0, started: false, actualCost: 0, actualsThroughDate: undefined, currentBudget: 0, found: null, label: null,
       ...nothing,
     };
   }
+  // An Actual Cost that cannot be read counts as $0, as a budget does: it is added to the new budget.
+  const open = { ...active, actualCost: sanitizeCurrency(active.actualCost) };
   const started = isStarted(open);
   const currentBudget = budgetOf(open);
   const found = findCharter(project, open, currentBudget);

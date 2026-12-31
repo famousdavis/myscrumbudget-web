@@ -75,3 +75,12 @@ export function formatDateMedium(dateStr: string): string {
     year: 'numeric',
   });
 }
+
+/** "Jan 15, 2026": the day a timestamp (ISO 8601, with a time and a zone) falls on where the reader is. */
+export function formatTimestampDate(timestamp: string): string {
+  return new Date(timestamp).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}

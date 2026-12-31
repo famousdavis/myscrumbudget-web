@@ -332,6 +332,12 @@ describe('finding the record', () => {
     expect(context.found!.from).toBe('Baseline');
   });
 
+  it('an Actual Cost that cannot be read counts as $0, so it cannot spoil the new budget', () => {
+    const { change } = ask(projectOf([baseline(), halfWay({ actualCost: NaN })]));
+    expect(change!.newBudget).toBe(47_750);
+    expect(change!.budgetChange.spentVariance).toBeCloseTo(-60_550.46, 2);
+  });
+
   it('a budget that cannot be read counts as $0', () => {
     expect(contextOf(projectOf([baseline({ baselineBudget: NaN })])).currentBudget).toBe(0);
   });

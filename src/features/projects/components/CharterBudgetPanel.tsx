@@ -26,7 +26,7 @@
  * CharterBudget object (handleApply).
  */
 
-import { useId, useMemo, useRef, useEffect } from 'react';
+import { useId, useMemo } from 'react';
 import type {
   RiskProfile,
   Distribution,
@@ -42,24 +42,33 @@ import {
   UPLIFT_MAX,
   ALLOWED_PERCENTILES,
 } from '@/lib/calc/charterBudget';
-import { formatCurrency } from '@/lib/utils/format';
+import { formatCurrency, formatTimestampDate } from '@/lib/utils/format';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
-import { useDarkMode } from '@/hooks/useDarkMode';
 import { useCharterAnswers } from '@/features/projects/hooks/useCharterAnswers';
-import { drawCharterChart } from './charterChart';
+import { charterState, describeChange, wholeBudget, type CharterContext, type CharterState } from '@/features/projects/lib/charterChange';
+import { CharterChangeView, secondaryButtonClass } from './CharterChangeView';
+import { RemainingCostChart } from './RemainingCostChart';
 
 interface CharterBudgetPanelProps {
-  /** Live ETC (the cost basis); null when there are no allocations. */
-  etc: number | null;
-  /** Stored charter on the active reforecast (for Edit restore); undefined = none. */
-  existing?: CharterBudget;
-  /** True when the live ETC has drifted from the stored charter's etcAtCalculation. */
+  /**
+   * What the page knows about the open plan. Required, so that a caller cannot leave it out and get a budget with the
+   * money already spent missing from it.
+   */
+  context: CharterContext;
+  /** The estimate has moved since the budget was applied. Never once work has started. */
   stale: boolean;
   /** Controlled open state (the summary-bar link opens this). */
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onApply: (charterBudget: CharterBudget) => void;
 }
+
+/** The states that have no figures: what is said instead. */
+const MESSAGES: Partial<Record<CharterState, string>> = {
+  'needs-date': "Set an Actuals Through date first, so past months aren't counted twice.",
+  'not-priced': "The work left in this plan has no cost. Check the labor rates for the team's roles.",
+  'no-work': 'This plan has no work left to budget for.',
+};
 
 const selectClass =
   'w-full rounded border border-zinc-300 px-2 py-1.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-900';
@@ -104,50 +113,47 @@ const DISTRIBUTION_OPTIONS: { value: Distribution; label: string }[] = [
 const pct = (f: number, d = 1) => `${(f * 100).toFixed(d)}%`;
 const signedPct = (f: number) => `${f >= 0 ? '+' : '-'}${Math.abs(f * 100).toFixed(0)}%`;
 
-export function CharterBudgetPanel({
-  etc,
-  existing,
-  stale,
-  open,
-  onOpenChange,
-  onApply,
-}: CharterBudgetPanelProps) {
-  const ids = useId();
-  const isDark = useDarkMode();
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+/** Where the answers on screen come from. Shown only while they are that record's own. */
+function AnswersFrom({ found, started }: { found: NonNullable<CharterContext['found']>; started: boolean }) {
+  return (
+    <>
+      {!found.own && <p>{`These answers come from the reforecast "${found.from}".`}</p>}
+      {started && (
+        <p>{`These answers are from ${formatTimestampDate(found.record.calculatedAt)}. Do they still fit the work that's left?`}</p>
+      )}
+    </>
+  );
+}
 
-  const { answers, change, question } = useCharterAnswers(existing ?? null);
+export function CharterBudgetPanel({ context, stale, open, onOpenChange, onApply }: CharterBudgetPanelProps) {
+  const ids = useId();
+  const { etc, found } = context;
+  const state = charterState(context);
+  const message = MESSAGES[state];
+
+  const { answers, change, question, matchesRecord } = useCharterAnswers(found?.record ?? null);
   const { distribution, percentile, etcIsP80Schedule } = answers;
   const { profile } = question;
   const upliftFraction = profile.optimismUpliftPct;
 
   const cvResult = useMemo(() => computeCV(profile), [profile]);
+  // Worked out only in the states that show figures: there is no percentile of $0.
   const result = useMemo(
-    () => (etc != null ? computeCharterBudget(profile, distribution, percentile, etc) : null),
+    () => (etc !== null && etc > 0 ? computeCharterBudget(profile, distribution, percentile, etc) : null),
     [profile, distribution, percentile, etc],
   );
-
-  // --- mini chart ---
-  useEffect(() => {
-    if (!open || !result || !canvasRef.current) return;
-    drawCharterChart(canvasRef.current, {
-      distribution,
-      center: result.center,
-      sigma: result.sigma,
-      etc: result.etc,
-      charterAmount: result.charterAmount,
-      medianAmount: result.medianAmount,
-      percentile,
-      isDark,
-    });
-  }, [open, result, distribution, percentile, isDark]);
+  const budgetChange = useMemo(
+    () => (state === 'started' && result ? describeChange(context, question, result) : null),
+    [state, result, context, question],
+  );
 
   const handleApply = () => {
     if (!result) return;
     // SINGLE mapping place: engine result + form inputs + calculatedAt → stored
     // CharterBudget. Field names diverge here (cv→derivedCV, center→
     // adjustedCostBasis, etc→etcAtCalculation, charterAmount→charterBudgetAmount).
-    // charterBudgetAmount is rounded to the nearest whole dollar because it
+    // charterBudgetAmount is the WHOLE budget, money already spent included
+    // (v0.51.0), and is rounded to the nearest whole dollar because it
     // becomes the reforecast's baselineBudget — a charter budget is a sponsor-
     // facing dollar figure, not a sub-cent quantile. Rounding happens HERE, not
     // in the engine (the §4.7 golden tests assert the raw charterAmount/ETC
@@ -163,9 +169,13 @@ export function CharterBudgetPanel({
       derivedSigma: result.sigma,
       etcAtCalculation: result.etc,
       adjustedCostBasis: result.center,
-      charterBudgetAmount: Math.round(result.charterAmount),
+      charterBudgetAmount: wholeBudget(context.actualCost, result.charterAmount),
       medianAmount: result.medianAmount,
       calculatedAt: new Date().toISOString(),
+      actualCostAtCalculation: context.actualCost,
+      // ⚠️ Left out, never `undefined`: Firestore refuses a nested one, and every later save of the project with it.
+      ...(context.actualsThroughDate !== undefined ? { actualsThroughAtCalculation: context.actualsThroughDate } : {}),
+      ...(budgetChange ? { budgetChange: budgetChange.budgetChange } : {}),
     };
     onApply(charterBudget);
     onOpenChange(false);
@@ -179,17 +189,61 @@ export function CharterBudgetPanel({
     { label: 'Integration complexity', delta: ADJUSTMENTS.integration[answers.integrationComplexity] },
   ];
 
+  const scheduleBox = (
+    <>
+      <label className="flex items-start gap-2">
+        <input
+          id={`${ids}-p80sched`}
+          type="checkbox"
+          name="charterScheduleSource"
+          className="mt-0.5"
+          checked={etcIsP80Schedule}
+          onChange={(e) => change({ etcIsP80Schedule: e.target.checked })}
+        />
+        <span>ETC based on a P80+ schedule forecast (e.g., SPERT&reg; Forecaster)</span>
+      </label>
+      {etcIsP80Schedule && (
+        <p className="rounded bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+          Targeting P60 recommended — stacking P80 cost on a P80 schedule ETC gives
+          &asymp; P88&ndash;P90 effective coverage.
+        </p>
+      )}
+      {etcIsP80Schedule && upliftFraction > 0 && (
+        <p className="rounded bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+          These settings encode opposite assumptions — a conservative (P80) schedule basis but
+          optimistic cost allocations. Confirm both apply to this project.
+        </p>
+      )}
+    </>
+  );
+  const disclaimer = (
+    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+      Assumes the chartered scope is delivered; in fixed-budget Scrum, overruns may surface as
+      reduced scope. This is a planning heuristic, not a guarantee.
+    </p>
+  );
+
   return (
     <div className="mt-6">
       <CollapsibleSection title="Charter Budget" open={open} onOpenChange={onOpenChange}>
-        {etc == null ? (
+        {etc == null && (
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
             Enter team allocations first — a charter budget needs an ETC cost basis.
           </p>
-        ) : (
+        )}
+        {message && (
+          <div className="space-y-3 text-sm">
+            <p>{message}</p>
+            <button type="button" onClick={() => onOpenChange(false)} className={secondaryButtonClass}>
+              Cancel
+            </button>
+          </div>
+        )}
+        {etc !== null && !message && (
           <div className="grid gap-6 lg:grid-cols-2">
             {/* ---------- LEFT: risk profile ---------- */}
             <div className="space-y-4 text-sm">
+              {found && matchesRecord && <AnswersFrom found={found} started={context.started} />}
               <div>
                 <label htmlFor={`${ids}-ptype`} className="mb-1 block font-medium">
                   Project type
@@ -444,136 +498,122 @@ export function CharterBudgetPanel({
             </div>
 
             {/* ---------- RIGHT: results ---------- */}
-            <div className="space-y-3 text-sm">
-              {stale && existing && (
-                <p className="rounded bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-                  ETC changed since this charter was set (was {formatCurrency(existing.etcAtCalculation)},
-                  now {formatCurrency(etc)}). Re-apply to refresh.
-                </p>
-              )}
-
-              <div className={cardClass}>
-                <p className="text-zinc-500 dark:text-zinc-400">Cost basis (ETC)</p>
-                <p className="text-base font-medium">{formatCurrency(etc)}</p>
-                {result && upliftFraction > 0 && (
-                  <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    Adjusted basis (+{pct(upliftFraction, 0)}): {formatCurrency(result.center)}
+            {budgetChange && result && (
+              <CharterChangeView
+                context={context}
+                change={budgetChange}
+                result={result}
+                question={question}
+                scheduleBox={scheduleBox}
+                disclaimer={disclaimer}
+                onApply={handleApply}
+                onCancel={() => onOpenChange(false)}
+              />
+            )}
+            {!budgetChange && (
+              <div className="space-y-3 text-sm">
+                {stale && found && (
+                  <p className="rounded bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+                    ETC changed since this charter was set (was {formatCurrency(found.record.etcAtCalculation)},
+                    now {formatCurrency(etc)}). Re-apply to refresh.
                   </p>
                 )}
-              </div>
 
-              <label className="flex items-start gap-2">
-                <input
-                  id={`${ids}-p80sched`}
-                  type="checkbox"
-                  name="charterScheduleSource"
-                  className="mt-0.5"
-                  checked={etcIsP80Schedule}
-                  onChange={(e) => change({ etcIsP80Schedule: e.target.checked })}
-                />
-                <span>ETC based on a P80+ schedule forecast (e.g., SPERT&reg; Forecaster)</span>
-              </label>
-              {etcIsP80Schedule && (
-                <p className="rounded bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-                  Targeting P60 recommended — stacking P80 cost on a P80 schedule ETC gives
-                  &asymp; P88&ndash;P90 effective coverage.
-                </p>
-              )}
-              {etcIsP80Schedule && upliftFraction > 0 && (
-                <p className="rounded bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-                  These settings encode opposite assumptions — a conservative (P80) schedule basis but
-                  optimistic cost allocations. Confirm both apply to this project.
-                </p>
-              )}
-
-              {result && (
-                <>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className={cardClass}>
-                      <p className="text-zinc-500 dark:text-zinc-400">Applied CV</p>
-                      <p className="text-base font-medium">{pct(result.cv)}</p>
-                    </div>
-                    <div className={cardClass}>
-                      <p className="text-zinc-500 dark:text-zinc-400">&sigma; (std dev)</p>
-                      <p className="text-base font-medium">{formatCurrency(result.sigma)}</p>
-                    </div>
-                  </div>
-
-                  <div className={cardClass}>
-                    <p className="text-zinc-500 dark:text-zinc-400">
-                      {distribution === 'lognormal' ? 'Expected median (P50)' : 'Median (P50)'}
+                <div className={cardClass}>
+                  <p className="text-zinc-500 dark:text-zinc-400">Cost basis (ETC)</p>
+                  <p className="text-base font-medium">{formatCurrency(etc)}</p>
+                  {result && upliftFraction > 0 && (
+                    <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                      Adjusted basis (+{pct(upliftFraction, 0)}): {formatCurrency(result.center)}
                     </p>
-                    <p className="text-base font-medium">{formatCurrency(result.medianAmount)}</p>
-                  </div>
+                  )}
+                </div>
 
-                  {/* Charter breakdown (two honest lines when uplift > 0) */}
-                  <div className={cardClass}>
-                    <table className="w-full">
-                      <tbody>
-                        <tr>
-                          <td className="py-0.5 text-zinc-600 dark:text-zinc-400">Expected cost (ETC)</td>
-                          <td className="py-0.5 text-right">{formatCurrency(result.etc)}</td>
-                        </tr>
-                        {upliftFraction > 0 && (
-                          <>
-                            <tr>
-                              <td className="py-0.5 text-zinc-600 dark:text-zinc-400">
-                                Optimism-bias adjustment ({signedPct(upliftFraction)})
-                              </td>
-                              <td className="py-0.5 text-right">+{formatCurrency(result.upliftAmount)}</td>
-                            </tr>
-                            <tr>
-                              <td className="py-0.5 text-zinc-600 dark:text-zinc-400">Adjusted cost basis</td>
-                              <td className="py-0.5 text-right">{formatCurrency(result.center)}</td>
-                            </tr>
-                          </>
-                        )}
-                        <tr>
-                          <td className="py-0.5 text-zinc-600 dark:text-zinc-400">
-                            Risk contingency (P{percentile})
-                          </td>
-                          <td className="py-0.5 text-right">+{formatCurrency(result.contingencyAmt)}</td>
-                        </tr>
-                        <tr className="border-t border-zinc-200 dark:border-zinc-800">
-                          <td className="py-1 font-semibold">Charter Budget (P{percentile})</td>
-                          <td className="py-1 text-right text-base font-semibold text-blue-700 dark:text-blue-300">
-                            {formatCurrency(result.charterAmount)}
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
+                {scheduleBox}
 
-                  <canvas
-                    ref={canvasRef}
-                    className="h-40 w-full rounded border border-zinc-200 dark:border-zinc-800"
-                  />
-                </>
-              )}
+                {result && (
+                  <>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className={cardClass}>
+                        <p className="text-zinc-500 dark:text-zinc-400">Applied CV</p>
+                        <p className="text-base font-medium">{pct(result.cv)}</p>
+                      </div>
+                      <div className={cardClass}>
+                        <p className="text-zinc-500 dark:text-zinc-400">&sigma; (std dev)</p>
+                        <p className="text-base font-medium">{formatCurrency(result.sigma)}</p>
+                      </div>
+                    </div>
 
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Assumes the chartered scope is delivered; in fixed-budget Scrum, overruns may surface as
-                reduced scope. This is a planning heuristic, not a guarantee.
-              </p>
+                    <div className={cardClass}>
+                      <p className="text-zinc-500 dark:text-zinc-400">
+                        {distribution === 'lognormal' ? 'Expected median (P50)' : 'Median (P50)'}
+                      </p>
+                      <p className="text-base font-medium">{formatCurrency(result.medianAmount)}</p>
+                    </div>
 
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={handleApply}
-                  disabled={!result}
-                  className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-40 disabled:hover:bg-blue-600"
-                >
-                  Apply as baseline budget
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenChange(false)}
-                  className="rounded border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                >
-                  Cancel
-                </button>
+                    {/* Charter breakdown (two honest lines when uplift > 0) */}
+                    <div className={cardClass}>
+                      <table className="w-full">
+                        <tbody>
+                          <tr>
+                            <td className="py-0.5 text-zinc-600 dark:text-zinc-400">Expected cost (ETC)</td>
+                            <td className="py-0.5 text-right">{formatCurrency(result.etc)}</td>
+                          </tr>
+                          {upliftFraction > 0 && (
+                            <>
+                              <tr>
+                                <td className="py-0.5 text-zinc-600 dark:text-zinc-400">
+                                  Optimism-bias adjustment ({signedPct(upliftFraction)})
+                                </td>
+                                <td className="py-0.5 text-right">+{formatCurrency(result.upliftAmount)}</td>
+                              </tr>
+                              <tr>
+                                <td className="py-0.5 text-zinc-600 dark:text-zinc-400">Adjusted cost basis</td>
+                                <td className="py-0.5 text-right">{formatCurrency(result.center)}</td>
+                              </tr>
+                            </>
+                          )}
+                          <tr>
+                            <td className="py-0.5 text-zinc-600 dark:text-zinc-400">
+                              Risk contingency (P{percentile})
+                            </td>
+                            <td className="py-0.5 text-right">+{formatCurrency(result.contingencyAmt)}</td>
+                          </tr>
+                          <tr className="border-t border-zinc-200 dark:border-zinc-800">
+                            <td className="py-1 font-semibold">Charter Budget (P{percentile})</td>
+                            <td className="py-1 text-right text-base font-semibold text-blue-700 dark:text-blue-300">
+                              {formatCurrency(result.charterAmount)}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <RemainingCostChart result={result} distribution={distribution} percentile={percentile} />
+                  </>
+                )}
+
+                {disclaimer}
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleApply}
+                    disabled={!result}
+                    className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-40 disabled:hover:bg-blue-600"
+                  >
+                    Apply as baseline budget
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenChange(false)}
+                    className="rounded border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                  >
+                    Cancel
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
       </CollapsibleSection>

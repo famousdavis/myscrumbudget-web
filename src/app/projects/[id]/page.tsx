@@ -16,6 +16,7 @@ import { useTeam } from '@/features/team/hooks/useTeam';
 import { useReforecast } from '@/features/reforecast/hooks/useReforecast';
 import { ProjectSummary } from '@/features/projects/components/ProjectSummary';
 import { CharterBudgetPanel } from '@/features/projects/components/CharterBudgetPanel';
+import { charterIsStale, describeCharter } from '@/features/projects/lib/charterChange';
 import type { CharterBudget } from '@/types/domain';
 import { ConfirmDialog } from '@/components/BaseDialog';
 import { HeadingRow } from '@/components/HeadingRow';
@@ -173,17 +174,13 @@ function ProjectDetail({ id }: { id: string }) {
   const [showDelete, setShowDelete] = useState(false);
   const [charterOpen, setCharterOpen] = useState(false);
   const charterPanelRef = useRef<HTMLDivElement>(null);
-  // Charter staleness: live ETC drifted from the stored charter's
-  // etcAtCalculation. Computed ONCE here and passed to both the summary badge
-  // and the panel so they can't disagree. Cents-rounded compare avoids false
-  // positives from float/summation drift; no allocations (metrics === null)
-  // reads as indeterminate → treated as stale/muted (and never dereferences etc).
-  const charterStale = useMemo(() => {
-    const cb = activeReforecast?.charterBudget;
-    if (!cb) return false;
-    if (!metrics) return true;
-    return Math.round(cb.etcAtCalculation * 100) !== Math.round(metrics.etc * 100);
-  }, [activeReforecast, metrics]);
+  // What Charter Budget knows about the open plan, worked out ONCE here and handed to both the summary tile and the
+  // panel so they can't disagree.
+  const charter = useMemo(
+    () => describeCharter(project, activeReforecast, metrics, settings, pool),
+    [project, activeReforecast, metrics, settings, pool],
+  );
+  const charterStale = charterIsStale(charter);
   const handleApplyCharter = useCallback(
     (cb: CharterBudget) => {
       applyCharterBudget(cb);
@@ -359,8 +356,7 @@ function ProjectDetail({ id }: { id: string }) {
       <div ref={charterPanelRef}>
         <CharterBudgetPanel
           key={activeReforecast?.id ?? 'none'}
-          etc={metrics ? metrics.etc : null}
-          existing={activeReforecast?.charterBudget}
+          context={charter}
           stale={charterStale}
           open={charterOpen}
           onOpenChange={setCharterOpen}

@@ -47,7 +47,7 @@ function parsePercent(input: string, min: number, max: number, fallback: number)
  * v0.51.0: a budget would then be worked out from different answers each time the panel opened. The 12 digits only drop
  * the tail that multiplying by 100 leaves (0.07 × 100 = 7.000000000000001).
  */
-const percentText = (fraction: number): string => String(Number((fraction * 100).toPrecision(12)));
+export const percentText = (fraction: number): string => String(Number((fraction * 100).toPrecision(12)));
 
 function questionOf(record: CharterBudget | null): CharterQuestion {
   if (!record) return DEFAULT_QUESTION;

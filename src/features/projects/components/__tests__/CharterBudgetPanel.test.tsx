@@ -20,11 +20,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, within, fireEvent } from '@testing-library/react';
 import { CharterBudgetPanel } from '../CharterBudgetPanel';
+import { describeCharter } from '@/features/projects/lib/charterChange';
 
 function renderPanel() {
   return render(
     <CharterBudgetPanel
-      etc={100000}
+      context={{ ...describeCharter(null, null, null, null, []), etc: 100000, hoursLeft: 1000 }}
       stale={false}
       open
       onOpenChange={vi.fn()}
