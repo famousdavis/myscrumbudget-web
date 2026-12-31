@@ -4,7 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import type { AppState, CharterBudget, Reforecast } from '@/types/domain';
-import { validateAppState } from '@/lib/utils/validation';
+import { isUsableCharterBudget, validateAppState } from '@/lib/utils/validation';
 import { sanitizeAppState } from '@/lib/utils/sanitizeImport';
 
 function validCharter(over: Partial<CharterBudget> = {}): CharterBudget {
@@ -170,5 +170,76 @@ describe('sanitizeCharterBudget (import strip)', () => {
   it('leaves a reforecast without charterBudget unchanged (no key added)', () => {
     const out = sanitizeAppState(makeAppState(undefined));
     expect('charterBudget' in out.projects[0].reforecasts[0]).toBe(false);
+  });
+});
+
+/** A record as Apply writes it once work has started (v0.51.0). */
+function afterStart(over: Partial<CharterBudget> = {}): CharterBudget {
+  return validCharter({
+    actualCostAtCalculation: 50000,
+    actualsThroughAtCalculation: '2026-12-31',
+    budgetChange: { previousBudget: 121041, previousExpectedCost: 100000, spentVariance: -10550.46 },
+    ...over,
+  });
+}
+const refusedAt = (cb: CharterBudget) => validateAppState(makeAppState(cb)).errors;
+
+describe('the fields Apply adds after work has started (v0.51.0)', () => {
+  it('[FAILS-TODAY] B5: an export with them survives the import unchanged', () => {
+    const state = makeAppState(afterStart());
+    expect(validateAppState(state).valid).toBe(true);
+    expect(sanitizeAppState(state).projects[0].reforecasts[0].charterBudget).toEqual(afterStart());
+  });
+
+  it('[REGRESSION] B5b: a record without them is accepted, and none is added to it', () => {
+    const out = sanitizeAppState(makeAppState(validCharter())).projects[0].reforecasts[0].charterBudget!;
+    expect(validateAppState(makeAppState(validCharter())).valid).toBe(true);
+    expect(Object.keys(out).filter((k) => /AtCalculation|budgetChange/.test(k))).toEqual(['etcAtCalculation']);
+  });
+
+  it('an unknown previous expected cost is null, and accepted', () => {
+    const cb = afterStart({ budgetChange: { previousBudget: 100000, previousExpectedCost: null, spentVariance: 0 } });
+    expect(refusedAt(cb)).toEqual([]);
+  });
+
+  it('strips unknown keys nested in budgetChange', () => {
+    const cb = afterStart();
+    (cb.budgetChange as unknown as { evil: number }).evil = 1;
+    expect(sanitizeAppState(makeAppState(cb)).projects[0].reforecasts[0].charterBudget).toEqual(afterStart());
+  });
+
+  const change = { previousBudget: 121041, previousExpectedCost: 100000, spentVariance: -10550.46 };
+  const bad: [string, unknown][] = [
+    ['actualCostAtCalculation', { actualCostAtCalculation: null }],
+    ['actualCostAtCalculation', { actualCostAtCalculation: -1 }],
+    ['actualsThroughAtCalculation', { actualsThroughAtCalculation: '2026-02-30' }],
+    ['budgetChange', { budgetChange: 'x' }],
+    ['budgetChange.previousBudget', { budgetChange: { ...change, previousBudget: null } }],
+    ['budgetChange.previousExpectedCost', { budgetChange: { ...change, previousExpectedCost: 'x' } }],
+    ['budgetChange.spentVariance', { budgetChange: { ...change, spentVariance: NaN } }],
+  ];
+  it.each(bad)('[FALSIFY-AFTER] B5b: rejects a bad %s: %j', (field, over) => {
+    const errors = refusedAt(afterStart(over as Partial<CharterBudget>));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(`${charterPath}.${field}:`);
+  });
+});
+
+describe('isUsableCharterBudget: the import check, asked of one record', () => {
+  it('accepts an ordinary record, whose CV override is null, and one whose previous expected cost is null', () => {
+    expect(isUsableCharterBudget(validCharter())).toBe(true);
+    expect(isUsableCharterBudget(afterStart({ budgetChange: { previousBudget: 1, previousExpectedCost: null, spentVariance: 0 } }))).toBe(true);
+  });
+
+  it.each([
+    ['no record', undefined],
+    ['an amount that reads null after a reload in a browser', { ...validCharter(), charterBudgetAmount: null }],
+    ['an amount that is NaN in an account', validCharter({ charterBudgetAmount: NaN })],
+    ['a damaged median', validCharter({ medianAmount: NaN })],
+    ['a damaged percentile', { ...validCharter(), targetPercentile: null }],
+    ['no date', { ...validCharter(), calculatedAt: undefined }],
+    ['a damaged new field', { ...afterStart(), actualCostAtCalculation: null }],
+  ])('refuses %s', (_what, record) => {
+    expect(isUsableCharterBudget(record)).toBe(false);
   });
 });

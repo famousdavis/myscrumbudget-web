@@ -12,7 +12,7 @@
 // keys. Deep-validation functions further up the file intentionally accept
 // `unknown` — they are the "is this imported JSON structurally valid" pass
 // for the import flow and never claim the input IS the target type.
-import type { Settings, Project, PoolMember } from '@/types/domain';
+import type { CharterBudget, Settings, Project, PoolMember } from '@/types/domain';
 import { REFORECAST_NOTES_MAX_LENGTH } from '@/lib/constants';
 import { isProjectColor, PROJECT_COLOR_KEYS } from '@/features/projects/lib/projectColors';
 import { CV_FLOOR, CV_CEILING, UPLIFT_MAX, ALLOWED_PERCENTILES } from '@/lib/calc/charterBudget';
@@ -276,6 +276,31 @@ function validateRiskProfile(profile: unknown, path: string): string[] {
   return errors;
 }
 
+/** What Apply adds since v0.51.0. Every one is optional: an earlier version's record has none. */
+function validateCharterChange(cb: Record<string, unknown>, path: string): string[] {
+  const errors: string[] = [];
+  if (cb.actualCostAtCalculation !== undefined && !isNonNegativeNumber(cb.actualCostAtCalculation)) {
+    errors.push(`${path}.actualCostAtCalculation: expected non-negative number`);
+  }
+  if (cb.actualsThroughAtCalculation !== undefined && !isValidDateString(cb.actualsThroughAtCalculation)) {
+    errors.push(`${path}.actualsThroughAtCalculation: expected YYYY-MM-DD date string`);
+  }
+  const change = cb.budgetChange;
+  if (change === undefined) return errors;
+  if (!isObject(change)) {
+    errors.push(`${path}.budgetChange: expected object`);
+    return errors;
+  }
+  if (!isNonNegativeNumber(change.previousBudget)) {
+    errors.push(`${path}.budgetChange.previousBudget: expected non-negative number`);
+  }
+  if (change.previousExpectedCost !== null && !isNumber(change.previousExpectedCost)) {
+    errors.push(`${path}.budgetChange.previousExpectedCost: expected null or finite number`);
+  }
+  if (!isNumber(change.spentVariance)) errors.push(`${path}.budgetChange.spentVariance: expected finite number`);
+  return errors;
+}
+
 function validateCharterBudget(cb: unknown, path: string): string[] {
   const errors: string[] = [];
   if (!isObject(cb)) {
@@ -302,7 +327,19 @@ function validateCharterBudget(cb: unknown, path: string): string[] {
   if (!isNumber(cb.charterBudgetAmount)) errors.push(`${path}.charterBudgetAmount: expected finite number`);
   if (!isNumber(cb.medianAmount)) errors.push(`${path}.medianAmount: expected finite number`);
   if (!isString(cb.calculatedAt)) errors.push(`${path}.calculatedAt: expected string`);
+  errors.push(...validateCharterChange(cb, path));
   return errors;
+}
+
+/**
+ * Can this stored charter record be used? Exactly when an import would accept it (v0.51.0).
+ *
+ * ⚠️ ONE RULE FOR BOTH ON PURPOSE. A record the app keeps but the import refuses makes the project's own export
+ * unusable. And "every number is finite" is not the rule: `cvOverride` is `null` in every record without a manual CV,
+ * while a damaged amount reads `null` after a reload in a browser and `NaN` in an account.
+ */
+export function isUsableCharterBudget(record: unknown): record is CharterBudget {
+  return validateCharterBudget(record, 'charterBudget').length === 0;
 }
 
 // Cognitive complexity 35, against a threshold of 15. Accepted deliberately, not

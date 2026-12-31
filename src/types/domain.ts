@@ -139,7 +139,7 @@ export interface Reforecast {
   actualsThroughDate?: string; // YYYY-MM-DD — ETC excludes costs through this date
   notes?: string; // free-text narrative explaining why this reforecast exists (max 2000 chars)
   historicalCosts?: HistoricalCostEntry[];
-  charterBudget?: CharterBudget; // optional uncertainty-adjusted charter budget; undefined = not set / cleared
+  charterBudget?: CharterBudget; // the last Charter Budget applied: its answers and figures. A typed budget leaves it (v0.51.0); absent = never applied
 }
 
 /** Distribution choice for the charter budget calculation. */
@@ -160,10 +160,24 @@ export interface RiskProfile {
   optimismUpliftPct: number; // optimism-bias uplift as a fraction >= 0 (0 = no uplift)
 }
 
+/** What an Apply after work has started replaced, kept to explain the change later (v0.51.0). */
+export interface CharterBudgetChange {
+  previousBudget: number;
+  previousExpectedCost: number | null; // null when it is not known what the previous budget was made of
+  spentVariance: number; // spent less planned since the previous budget was set: positive = more than planned
+}
+
 /**
  * Stored charter budget snapshot on a Reforecast. The derived fields are frozen
- * at calculatedAt (live ETC may have since moved — see staleness detection); they
- * are a cache for the badge and are recomputed on panel open for display.
+ * at calculatedAt (live ETC may have since moved — see staleness detection).
+ *
+ * ⚠️ `charterBudgetAmount` IS THE WHOLE BUDGET: money already spent at Apply, plus
+ * the chosen percentile of the work that was left (v0.51.0; before that, the work
+ * left only). `derivedSigma`, `etcAtCalculation`, `adjustedCostBasis` and
+ * `medianAmount` still describe the REMAINING work alone.
+ *
+ * ⚠️ Never store `undefined` in here. `stripUndefined` is one level deep, and
+ * Firestore refuses the save, and every later save of the project, until it is gone.
  */
 export interface CharterBudget {
   riskProfile: RiskProfile;
@@ -178,6 +192,10 @@ export interface CharterBudget {
   charterBudgetAmount: number;
   medianAmount: number;
   calculatedAt: string; // ISO-8601 (NOT a Firestore Timestamp)
+  // ---- v0.51.0; all absent on a record an earlier version wrote ----
+  actualCostAtCalculation?: number; // Actual Cost at Apply; 0 before work starts
+  actualsThroughAtCalculation?: string; // YYYY-MM-DD; the key is absent when no date was set
+  budgetChange?: CharterBudgetChange; // only when applied after work had started
 }
 
 /**

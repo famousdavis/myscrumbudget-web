@@ -32,6 +32,7 @@ import type {
   ProductivityWindow,
   HistoricalCostEntry,
   CharterBudget,
+  CharterBudgetChange,
   RiskProfile,
 } from '@/types/domain';
 
@@ -118,10 +119,18 @@ const CHARTER_BUDGET_FIELD_SET: Record<keyof CharterBudget, true> = {
   riskProfile: true, distribution: true, targetPercentile: true, etcIsP80Schedule: true,
   derivedCV: true, derivedSigma: true, etcAtCalculation: true, adjustedCostBasis: true,
   charterBudgetAmount: true, medianAmount: true, calculatedAt: true,
+  actualCostAtCalculation: true, actualsThroughAtCalculation: true, budgetChange: true,
 };
 const CHARTER_BUDGET_FIELDS = Object.keys(
   CHARTER_BUDGET_FIELD_SET,
 ) as ReadonlyArray<keyof CharterBudget>;
+
+const BUDGET_CHANGE_FIELD_SET: Record<keyof CharterBudgetChange, true> = {
+  previousBudget: true, previousExpectedCost: true, spentVariance: true,
+};
+const BUDGET_CHANGE_FIELDS = Object.keys(
+  BUDGET_CHANGE_FIELD_SET,
+) as ReadonlyArray<keyof CharterBudgetChange>;
 
 const REFORECAST_FIELD_SET: Record<keyof Reforecast, true> = {
   id: true, name: true, createdAt: true,
@@ -250,7 +259,8 @@ function sanitizeHistoricalCost(h: HistoricalCostEntry): HistoricalCostEntry {
 
 /**
  * Two-stage deep pick: `pickKeys` is shallow, and `charterBudget` nests a
- * `riskProfile` object (7 sub-keys), so the nested object must be picked
+ * `riskProfile` object (7 sub-keys) and, when it was applied after work had
+ * started, a `budgetChange` (v0.51.0), so each nested object must be picked
  * separately or unknown nested keys would leak through the import strip.
  */
 function sanitizeCharterBudget(cb: CharterBudget): CharterBudget {
@@ -261,6 +271,7 @@ function sanitizeCharterBudget(cb: CharterBudget): CharterBudget {
       (picked.riskProfile ?? {}) as RiskProfile,
       RISK_PROFILE_FIELDS,
     ),
+    ...(picked.budgetChange ? { budgetChange: pickKeys(picked.budgetChange, BUDGET_CHANGE_FIELDS) } : {}),
   } as CharterBudget;
 }
 
