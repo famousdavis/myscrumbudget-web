@@ -194,10 +194,12 @@ describe('lowering the budget', () => {
     expect(button('Cancel')).not.toBeNull();
   });
 
-  it('the question goes if the plan stops being covered while it is open', () => {
+  it.each([
+    ['stops being covered', 40_000], ['has nothing left to lower', 97_750],
+  ])('the question goes if the plan %s while it is open', (_name, budget) => {
     const view = render(panelFor(a2()));
     fireEvent.click(button(LOWER)!);
-    view.rerender(panelFor(projectOf([baseline(), halfWay({ baselineBudget: 40_000 })])));
+    view.rerender(panelFor(projectOf([baseline(), halfWay({ baselineBudget: budget })])));
     expect(screen.queryByRole('dialog')).toBeNull();
     view.rerender(panelFor(a2()));
     expect(screen.queryByRole('dialog'), 'and does not come back by itself').toBeNull();

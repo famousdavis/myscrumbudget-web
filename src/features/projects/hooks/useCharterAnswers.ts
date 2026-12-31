@@ -117,14 +117,16 @@ function hold(record: CharterBudget | null, answers = toAnswers(questionOf(recor
 /**
  * The record has changed: applied here, undone, redone, or saved by a colleague.
  *
- * Its answers are taken if those on screen are the old record's (nobody has changed one) or already its own (they were
- * just applied here). Otherwise the person's stay, as an open draft does everywhere else in the app. With no record left
- * (Undo of a first Apply) there is nothing to take, and what is on screen stays.
+ * Its answers are taken if those on screen are the old record's, so nobody has changed one. Otherwise the person's stay,
+ * as an open draft does everywhere else in the app. With no record left (Undo of a first Apply) there is nothing to take,
+ * and what is on screen stays.
+ *
+ * Apply needs no rule of its own. The answers just applied are kept, and they are the new record's own, which is what the
+ * next change compares them with: Undo then takes the earlier ones.
  */
 function follow(held: Held, record: CharterBudget | null): Held {
   if (!record) return hold(null, held.answers);
-  const onScreen = toQuestion(held.answers);
-  const unchanged = sameQuestion(onScreen, held.recordSays) || sameQuestion(onScreen, questionOf(record));
+  const unchanged = sameQuestion(toQuestion(held.answers), held.recordSays);
   return unchanged ? hold(record) : hold(record, held.answers);
 }
 
