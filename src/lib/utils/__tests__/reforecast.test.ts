@@ -3,7 +3,8 @@
 // See LICENSE file in the project root for full license text.
 
 import { describe, it, expect } from 'vitest';
-import { createBaselineReforecast, createNewReforecast } from '../reforecast';
+import { createBaselineReforecast, createNewReforecast, withTypedBudget } from '../reforecast';
+import { changeRecord, charterRecord, olderRecord } from '@/test/charterFixture';
 import type { Reforecast } from '@/types/domain';
 
 const PROJECT_START = '2026-06-15';
@@ -287,36 +288,48 @@ describe('createNewReforecast', () => {
     expect(mar21.historicalCosts).toEqual([{ month: '2026-03', cost: 10000, hours: 0 }]);
   });
 
-  it('does NOT carry charterBudget onto a clone (locking test — strip is automatic)', () => {
-    const source = sourceBase({
-      baselineBudget: 200000,
-      charterBudget: {
-        riskProfile: {
-          projectType: 'custom',
-          requirementsClarity: 'partial',
-          teamExperience: 'some',
-          orgChangeImpact: 'mod',
-          integrationComplexity: 'mod',
-          cvOverride: null,
-          optimismUpliftPct: 0,
-        },
-        distribution: 'normal',
-        targetPercentile: 80,
-        etcIsP80Schedule: false,
-        derivedCV: 0.25,
-        derivedSigma: 50000,
-        etcAtCalculation: 200000,
-        adjustedCostBasis: 200000,
-        charterBudgetAmount: 242082,
-        medianAmount: 200000,
-        calculatedAt: '2026-05-01T00:00:00.000Z',
-      },
-    });
+  // Flipped on purpose in v0.51.0. From v0.32.0 a copy started without its source's charter record, so a week later the
+  // panel offered the default answers as if they were the person's own.
+  it("[FAILS-TODAY] B3: carries the source's charter record, as new objects", () => {
+    const record = changeRecord();
+    const source = sourceBase({ baselineBudget: 146_056, charterBudget: record });
     const rf = createNewReforecast('Copy', { startDate: PROJECT_START, endDate: PROJECT_END }, source);
-    // createNewReforecast enumerates fields explicitly (no ...source spread), so
-    // charterBudget is dropped on clone for free — a clone starts uncharted.
-    // Guards against a future ...source refactor silently carrying a stale charter.
-    expect('charterBudget' in rf).toBe(false);
-    expect(rf.charterBudget).toBeUndefined();
+    expect(rf.charterBudget).toEqual(changeRecord());
+    // Undo keeps earlier projects by reference, so the two must never share an object.
+    expect(rf.charterBudget).not.toBe(record);
+    expect(rf.charterBudget!.riskProfile).not.toBe(record.riskProfile);
+    expect(rf.charterBudget!.budgetChange).not.toBe(record.budgetChange);
+  });
+
+  it('adds no key for what the source does not have: no record, or no budgetChange in it', () => {
+    const copy = (over: Partial<Reforecast>) => createNewReforecast('Copy', { startDate: PROJECT_START, endDate: PROJECT_END }, sourceBase(over));
+    expect('charterBudget' in copy({})).toBe(false);
+    expect('budgetChange' in copy({ charterBudget: olderRecord() }).charterBudget!).toBe(false);
+    expect('charterBudget' in createNewReforecast('Fresh', { startDate: PROJECT_START, endDate: PROJECT_END })).toBe(false);
+  });
+
+  it.each([['null', null], ['NaN', NaN]])('leaves a damaged record (%s) behind', (_name, bad) => {
+    const source = sourceBase({ charterBudget: charterRecord({ charterBudgetAmount: bad as unknown as number }) });
+    expect('charterBudget' in createNewReforecast('Copy', { startDate: PROJECT_START, endDate: PROJECT_END }, source)).toBe(false);
+  });
+});
+
+describe('withTypedBudget: a budget typed by hand, on either page (v0.51.0)', () => {
+  it('keeps a sound record, and everything else about the reforecast', () => {
+    const source = sourceBase({ notes: 'kept', baselineBudget: 121_041, charterBudget: charterRecord() });
+    expect(withTypedBudget(source, 140_000)).toEqual({ ...source, baselineBudget: 140_000 });
+  });
+
+  it.each([['null', null], ['NaN', NaN]])('removes a damaged record (%s), even at the same amount', (_name, bad) => {
+    const source = sourceBase({ baselineBudget: 121_041, charterBudget: charterRecord({ medianAmount: bad as unknown as number }) });
+    const out = withTypedBudget(source, 121_041);
+    expect('charterBudget' in out).toBe(false);
+    expect(out.baselineBudget).toBe(121_041);
+    expect('charterBudget' in source, 'the source is untouched').toBe(true);
+  });
+
+  it('never stores an amount that is not a number, or one below zero', () => {
+    expect(withTypedBudget(sourceBase(), NaN).baselineBudget).toBe(0);
+    expect(withTypedBudget(sourceBase(), -5).baselineBudget).toBe(0);
   });
 });
