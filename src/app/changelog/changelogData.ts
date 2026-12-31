@@ -13,6 +13,39 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.51.0',
+    date: '2026-12-31',
+    sections: [
+      {
+        title: 'Changed',
+        items: [
+          'Charter Budget now works after work has started. The new budget is the money already spent plus the percentile you choose of the work that\'s left. Until now, applying it part-way through a project left out the money already spent.',
+          'The panel now says whether your current budget covers the plan, and about how likely it is to be enough. When the plan needs more, a table shows the budget before and after, and how much of the difference comes from spending more or less than planned.',
+          'A lower budget is never suggested. When your budget covers the plan, the panel says so. If you want to lower it, choose "Lower the budget..."; it asks you to confirm first.',
+          'A reforecast copied from another keeps its percentile and risk answers. It used to go back to the default answers. In a project from before this release, the panel takes the answers from the reforecast where they were last applied, if it\'s still there, and names it.',
+          'The Baseline Budget tile now says when the budget was set, for example "Set at P80 on Jul 1, 2026". This replaces the percentile and distribution. It shows only while the budget is the one Charter Budget set. "Stale" now appears only before work starts.',
+          'Typing a budget keeps your risk answers. It used to clear them.',
+        ],
+      },
+      {
+        title: 'Fixed',
+        items: [
+          'With no work left in the plan, or no cost for it, Charter Budget no longer shows or saves "$NaN". The panel says what\'s missing instead. A project saved that way could be exported but not imported. To repair one, type the budget again in each affected reforecast. If you\'ve already done that, open Edit Project and choose Save Changes.',
+          'A CV override or optimism adjustment such as 25.5% now comes back exactly as you entered it. The panel used to round it to a whole percent when you reopened it.',
+          'After Undo or Redo, the Charter Budget panel shows the answers that are saved. An answer you have changed but not applied stays as you left it.',
+        ],
+      },
+      {
+        title: 'Notes',
+        items: [
+          'If you applied a charter budget after work had started, open Charter Budget on that project. It says whether your budget covers the plan.',
+          'Your existing budgets stay as they are until you change them.',
+          'If a MyScrumBudget™ tab has been open since before this release, reload it. Until you do, that tab works out a charter budget the old way.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.50.6',
     date: '2026-12-29',
     sections: [

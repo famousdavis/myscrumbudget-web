@@ -13,19 +13,20 @@
  *
  * Reactivity: the engine result is a useMemo on [profile, distribution,
  * percentile, etc], NOT computed in onChange handlers — so a reforecast switch
- * or inbound cloud sync (which updates the `etc` prop, not a form field) reflows
+ * or inbound cloud sync (which updates the `context` prop, not a form field) reflows
  * the cost basis before Apply.
  *
- * Reseed-on-Edit: the page keys this panel by the active reforecast id, so a
- * reforecast switch remounts it and the useState initializers re-seed from the
- * new reforecast's stored charter (§7.6).
+ * Answers: the page keys this panel by the active reforecast id, so a reforecast
+ * switch remounts it with that reforecast's stored answers. Within one, the
+ * answers follow the stored record through Apply, Undo, Redo and a colleague's
+ * save, and an answer the person has changed is kept (`useCharterAnswers`, v0.51.0).
  *
  * The hook (applyCharterBudget) is ignorant of the model: THIS panel owns the
  * single mapping from (engine result + form inputs + calculatedAt) → the stored
  * CharterBudget object (handleApply).
  */
 
-import { useId, useMemo, useRef, useEffect, useState } from 'react';
+import { useId, useMemo } from 'react';
 import type {
   RiskProfile,
   Distribution,
@@ -41,23 +42,33 @@ import {
   UPLIFT_MAX,
   ALLOWED_PERCENTILES,
 } from '@/lib/calc/charterBudget';
-import { formatCurrency } from '@/lib/utils/format';
+import { formatCurrency, formatTimestampDate } from '@/lib/utils/format';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
-import { useDarkMode } from '@/hooks/useDarkMode';
-import { drawCharterChart } from './charterChart';
+import { useCharterAnswers } from '@/features/projects/hooks/useCharterAnswers';
+import { charterState, describeChange, wholeBudget, type CharterContext, type CharterState } from '@/features/projects/lib/charterChange';
+import { CharterChangeView, secondaryButtonClass } from './CharterChangeView';
+import { RemainingCostChart } from './RemainingCostChart';
 
 interface CharterBudgetPanelProps {
-  /** Live ETC (the cost basis); null when there are no allocations. */
-  etc: number | null;
-  /** Stored charter on the active reforecast (for Edit restore); undefined = none. */
-  existing?: CharterBudget;
-  /** True when the live ETC has drifted from the stored charter's etcAtCalculation. */
+  /**
+   * What the page knows about the open plan. Required, so that a caller cannot leave it out and get a budget with the
+   * money already spent missing from it.
+   */
+  context: CharterContext;
+  /** The estimate has moved since the budget was applied. Never once work has started. */
   stale: boolean;
   /** Controlled open state (the summary-bar link opens this). */
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onApply: (charterBudget: CharterBudget) => void;
 }
+
+/** The states that have no figures: what is said instead. */
+const MESSAGES: Partial<Record<CharterState, string>> = {
+  'needs-date': "Set an Actuals Through date first, so past months aren't counted twice.",
+  'not-priced': "The work left in this plan has no cost. Check the labor rates for the team's roles.",
+  'no-work': 'This plan has no work left to budget for.',
+};
 
 const selectClass =
   'w-full rounded border border-zinc-300 px-2 py-1.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-900';
@@ -102,113 +113,47 @@ const DISTRIBUTION_OPTIONS: { value: Distribution; label: string }[] = [
 const pct = (f: number, d = 1) => `${(f * 100).toFixed(d)}%`;
 const signedPct = (f: number) => `${f >= 0 ? '+' : '-'}${Math.abs(f * 100).toFixed(0)}%`;
 
-/** Parse a percentage UI input into a clamped fraction. NaN → fallback. */
-function parseFractionPercent(input: string, min: number, max: number, fallback: number): number {
-  const parsed = parseFloat(input.replace('%', '').trim());
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.max(min, Math.min(max, parsed / 100));
+/** Where the answers on screen come from. Shown only while they are that record's own. */
+function AnswersFrom({ found, started }: { found: NonNullable<CharterContext['found']>; started: boolean }) {
+  return (
+    <>
+      {!found.own && <p>{`These answers come from the reforecast "${found.from}".`}</p>}
+      {started && (
+        <p>{`These answers are from ${formatTimestampDate(found.record.calculatedAt)}. Do they still fit the work that's left?`}</p>
+      )}
+    </>
+  );
 }
 
-export function CharterBudgetPanel({
-  etc,
-  existing,
-  stale,
-  open,
-  onOpenChange,
-  onApply,
-}: CharterBudgetPanelProps) {
+export function CharterBudgetPanel({ context, stale, open, onOpenChange, onApply }: CharterBudgetPanelProps) {
   const ids = useId();
-  const isDark = useDarkMode();
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const { etc, found } = context;
+  const state = charterState(context);
+  const message = MESSAGES[state];
 
-  // --- form state (seeded once from `existing`; page remounts per reforecast) ---
-  const [projectType, setProjectType] = useState<RiskProfile['projectType']>(
-    existing?.riskProfile.projectType ?? 'custom',
-  );
-  const [requirementsClarity, setRequirementsClarity] = useState<RiskProfile['requirementsClarity']>(
-    existing?.riskProfile.requirementsClarity ?? 'partial',
-  );
-  const [teamExperience, setTeamExperience] = useState<RiskProfile['teamExperience']>(
-    existing?.riskProfile.teamExperience ?? 'some',
-  );
-  const [orgChangeImpact, setOrgChangeImpact] = useState<RiskProfile['orgChangeImpact']>(
-    existing?.riskProfile.orgChangeImpact ?? 'mod',
-  );
-  const [integrationComplexity, setIntegrationComplexity] = useState<RiskProfile['integrationComplexity']>(
-    existing?.riskProfile.integrationComplexity ?? 'mod',
-  );
-  const [distribution, setDistribution] = useState<Distribution>(existing?.distribution ?? 'normal');
-  const [percentile, setPercentile] = useState<number>(existing?.targetPercentile ?? 80);
-  const [etcIsP80Schedule, setEtcIsP80Schedule] = useState<boolean>(existing?.etcIsP80Schedule ?? false);
-
-  const seedOverride = existing?.riskProfile.cvOverride ?? null;
-  const [cvOverrideEnabled, setCvOverrideEnabled] = useState<boolean>(seedOverride != null);
-  const [cvOverrideInput, setCvOverrideInput] = useState<string>(
-    seedOverride != null ? String(Math.round(seedOverride * 100)) : '',
-  );
-
-  const seedUplift = existing?.riskProfile.optimismUpliftPct ?? 0;
-  const [upliftEnabled, setUpliftEnabled] = useState<boolean>(seedUplift > 0);
-  const [upliftInput, setUpliftInput] = useState<string>(
-    seedUplift > 0 ? String(Math.round(seedUplift * 100)) : '',
-  );
-
-  // --- derived fractions ---
-  const cvOverrideFraction = cvOverrideEnabled
-    ? parseFractionPercent(cvOverrideInput, CV_FLOOR, CV_CEILING, CV_FLOOR)
-    : null;
-  const upliftFraction = upliftEnabled
-    ? parseFractionPercent(upliftInput, 0, UPLIFT_MAX, 0)
-    : 0;
-
-  const profile = useMemo<RiskProfile>(
-    () => ({
-      projectType,
-      requirementsClarity,
-      teamExperience,
-      orgChangeImpact,
-      integrationComplexity,
-      cvOverride: cvOverrideFraction,
-      optimismUpliftPct: upliftFraction,
-    }),
-    [
-      projectType,
-      requirementsClarity,
-      teamExperience,
-      orgChangeImpact,
-      integrationComplexity,
-      cvOverrideFraction,
-      upliftFraction,
-    ],
-  );
+  const { answers, change, question, matchesRecord } = useCharterAnswers(found?.record ?? null);
+  const { distribution, percentile, etcIsP80Schedule } = answers;
+  const { profile } = question;
+  const upliftFraction = profile.optimismUpliftPct;
 
   const cvResult = useMemo(() => computeCV(profile), [profile]);
+  // Worked out only in the states that show figures: there is no percentile of $0.
   const result = useMemo(
-    () => (etc != null ? computeCharterBudget(profile, distribution, percentile, etc) : null),
+    () => (etc !== null && etc > 0 ? computeCharterBudget(profile, distribution, percentile, etc) : null),
     [profile, distribution, percentile, etc],
   );
-
-  // --- mini chart ---
-  useEffect(() => {
-    if (!open || !result || !canvasRef.current) return;
-    drawCharterChart(canvasRef.current, {
-      distribution,
-      center: result.center,
-      sigma: result.sigma,
-      etc: result.etc,
-      charterAmount: result.charterAmount,
-      medianAmount: result.medianAmount,
-      percentile,
-      isDark,
-    });
-  }, [open, result, distribution, percentile, isDark]);
+  const budgetChange = useMemo(
+    () => (state === 'started' && result ? describeChange(context, question, result) : null),
+    [state, result, context, question],
+  );
 
   const handleApply = () => {
     if (!result) return;
     // SINGLE mapping place: engine result + form inputs + calculatedAt → stored
     // CharterBudget. Field names diverge here (cv→derivedCV, center→
     // adjustedCostBasis, etc→etcAtCalculation, charterAmount→charterBudgetAmount).
-    // charterBudgetAmount is rounded to the nearest whole dollar because it
+    // charterBudgetAmount is the WHOLE budget, money already spent included
+    // (v0.51.0), and is rounded to the nearest whole dollar because it
     // becomes the reforecast's baselineBudget — a charter budget is a sponsor-
     // facing dollar figure, not a sub-cent quantile. Rounding happens HERE, not
     // in the engine (the §4.7 golden tests assert the raw charterAmount/ETC
@@ -224,33 +169,81 @@ export function CharterBudgetPanel({
       derivedSigma: result.sigma,
       etcAtCalculation: result.etc,
       adjustedCostBasis: result.center,
-      charterBudgetAmount: Math.round(result.charterAmount),
+      charterBudgetAmount: wholeBudget(context.actualCost, result.charterAmount),
       medianAmount: result.medianAmount,
       calculatedAt: new Date().toISOString(),
+      actualCostAtCalculation: context.actualCost,
+      // ⚠️ Left out, never `undefined`: Firestore refuses a nested one, and every later save of the project with it.
+      ...(context.actualsThroughDate !== undefined ? { actualsThroughAtCalculation: context.actualsThroughDate } : {}),
+      ...(budgetChange ? { budgetChange: budgetChange.budgetChange } : {}),
     };
     onApply(charterBudget);
     onOpenChange(false);
   };
 
   const breakdownRows: { label: string; delta: number; isBase?: boolean }[] = [
-    { label: 'Base (project type)', delta: BASE_CV[projectType], isBase: true },
-    { label: 'Requirements clarity', delta: ADJUSTMENTS.requirements[requirementsClarity] },
-    { label: 'Team experience', delta: ADJUSTMENTS.experience[teamExperience] },
-    { label: 'Org-change impact', delta: ADJUSTMENTS.orgChange[orgChangeImpact] },
-    { label: 'Integration complexity', delta: ADJUSTMENTS.integration[integrationComplexity] },
+    { label: 'Base (project type)', delta: BASE_CV[answers.projectType], isBase: true },
+    { label: 'Requirements clarity', delta: ADJUSTMENTS.requirements[answers.requirementsClarity] },
+    { label: 'Team experience', delta: ADJUSTMENTS.experience[answers.teamExperience] },
+    { label: 'Org-change impact', delta: ADJUSTMENTS.orgChange[answers.orgChangeImpact] },
+    { label: 'Integration complexity', delta: ADJUSTMENTS.integration[answers.integrationComplexity] },
   ];
+
+  const scheduleBox = (
+    <>
+      <label className="flex items-start gap-2">
+        <input
+          id={`${ids}-p80sched`}
+          type="checkbox"
+          name="charterScheduleSource"
+          className="mt-0.5"
+          checked={etcIsP80Schedule}
+          onChange={(e) => change({ etcIsP80Schedule: e.target.checked })}
+        />
+        <span>ETC based on a P80+ schedule forecast (e.g., SPERT&reg; Forecaster)</span>
+      </label>
+      {etcIsP80Schedule && (
+        <p className="rounded bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+          Targeting P60 recommended — stacking P80 cost on a P80 schedule ETC gives
+          &asymp; P88&ndash;P90 effective coverage.
+        </p>
+      )}
+      {etcIsP80Schedule && upliftFraction > 0 && (
+        <p className="rounded bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+          These settings encode opposite assumptions — a conservative (P80) schedule basis but
+          optimistic cost allocations. Confirm both apply to this project.
+        </p>
+      )}
+    </>
+  );
+  const disclaimer = (
+    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+      Assumes the chartered scope is delivered; in fixed-budget Scrum, overruns may surface as
+      reduced scope. This is a planning heuristic, not a guarantee.
+    </p>
+  );
 
   return (
     <div className="mt-6">
       <CollapsibleSection title="Charter Budget" open={open} onOpenChange={onOpenChange}>
-        {etc == null ? (
+        {etc == null && (
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
             Enter team allocations first — a charter budget needs an ETC cost basis.
           </p>
-        ) : (
+        )}
+        {message && (
+          <div className="space-y-3 text-sm">
+            <p>{message}</p>
+            <button type="button" onClick={() => onOpenChange(false)} className={secondaryButtonClass}>
+              Cancel
+            </button>
+          </div>
+        )}
+        {etc !== null && !message && (
           <div className="grid gap-6 lg:grid-cols-2">
             {/* ---------- LEFT: risk profile ---------- */}
             <div className="space-y-4 text-sm">
+              {found && matchesRecord && <AnswersFrom found={found} started={context.started} />}
               <div>
                 <label htmlFor={`${ids}-ptype`} className="mb-1 block font-medium">
                   Project type
@@ -259,8 +252,8 @@ export function CharterBudgetPanel({
                   id={`${ids}-ptype`}
                   name="charterProjectType"
                   className={selectClass}
-                  value={projectType}
-                  onChange={(e) => setProjectType(e.target.value as RiskProfile['projectType'])}
+                  value={answers.projectType}
+                  onChange={(e) => change({ projectType: e.target.value as RiskProfile['projectType'] })}
                 >
                   {PROJECT_TYPE_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>
@@ -279,9 +272,9 @@ export function CharterBudgetPanel({
                     id={`${ids}-req`}
                     name="charterRequirements"
                     className={selectClass}
-                    value={requirementsClarity}
+                    value={answers.requirementsClarity}
                     onChange={(e) =>
-                      setRequirementsClarity(e.target.value as RiskProfile['requirementsClarity'])
+                      change({ requirementsClarity: e.target.value as RiskProfile['requirementsClarity'] })
                     }
                   >
                     {REQUIREMENTS_OPTIONS.map((o) => (
@@ -299,8 +292,8 @@ export function CharterBudgetPanel({
                     id={`${ids}-exp`}
                     name="charterExperience"
                     className={selectClass}
-                    value={teamExperience}
-                    onChange={(e) => setTeamExperience(e.target.value as RiskProfile['teamExperience'])}
+                    value={answers.teamExperience}
+                    onChange={(e) => change({ teamExperience: e.target.value as RiskProfile['teamExperience'] })}
                   >
                     {EXPERIENCE_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>
@@ -317,8 +310,8 @@ export function CharterBudgetPanel({
                     id={`${ids}-org`}
                     name="charterOrgChange"
                     className={selectClass}
-                    value={orgChangeImpact}
-                    onChange={(e) => setOrgChangeImpact(e.target.value as RiskProfile['orgChangeImpact'])}
+                    value={answers.orgChangeImpact}
+                    onChange={(e) => change({ orgChangeImpact: e.target.value as RiskProfile['orgChangeImpact'] })}
                   >
                     {ORGCHANGE_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>
@@ -335,9 +328,9 @@ export function CharterBudgetPanel({
                     id={`${ids}-int`}
                     name="charterIntegration"
                     className={selectClass}
-                    value={integrationComplexity}
+                    value={answers.integrationComplexity}
                     onChange={(e) =>
-                      setIntegrationComplexity(e.target.value as RiskProfile['integrationComplexity'])
+                      change({ integrationComplexity: e.target.value as RiskProfile['integrationComplexity'] })
                     }
                   >
                     {INTEGRATION_OPTIONS.map((o) => (
@@ -359,7 +352,7 @@ export function CharterBudgetPanel({
                     name="charterPercentile"
                     className={`${selectClass} ${etcIsP80Schedule && percentile !== 60 ? 'ring-1 ring-amber-400' : ''}`}
                     value={percentile}
-                    onChange={(e) => setPercentile(Number(e.target.value))}
+                    onChange={(e) => change({ percentile: Number(e.target.value) })}
                   >
                     {ALLOWED_PERCENTILES.map((p) => (
                       <option key={p} value={p}>
@@ -377,7 +370,7 @@ export function CharterBudgetPanel({
                     name="charterDistribution"
                     className={selectClass}
                     value={distribution}
-                    onChange={(e) => setDistribution(e.target.value as Distribution)}
+                    onChange={(e) => change({ distribution: e.target.value as Distribution })}
                   >
                     {DISTRIBUTION_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>
@@ -392,14 +385,15 @@ export function CharterBudgetPanel({
               <div className="space-y-1">
                 <label className="flex items-center gap-2 font-medium">
                   <input
+                    id={`${ids}-cvon`}
                     type="checkbox"
                     name="charterCvOverrideEnabled"
-                    checked={cvOverrideEnabled}
-                    onChange={(e) => setCvOverrideEnabled(e.target.checked)}
+                    checked={answers.cvOverrideEnabled}
+                    onChange={(e) => change({ cvOverrideEnabled: e.target.checked })}
                   />
                   Manual CV override
                 </label>
-                {cvOverrideEnabled && (
+                {answers.cvOverrideEnabled && (
                   <div className="flex items-center gap-2 pl-6">
                     <input
                       id={`${ids}-cvov`}
@@ -410,8 +404,8 @@ export function CharterBudgetPanel({
                       step={1}
                       autoComplete="off"
                       className={numInputClass}
-                      value={cvOverrideInput}
-                      onChange={(e) => setCvOverrideInput(e.target.value)}
+                      value={answers.cvOverrideInput}
+                      onChange={(e) => change({ cvOverrideInput: e.target.value })}
                       aria-label="Manual CV override percent"
                     />
                     <span className="text-zinc-500 dark:text-zinc-400">
@@ -425,14 +419,15 @@ export function CharterBudgetPanel({
               <div className="space-y-1">
                 <label className="flex items-center gap-2 font-medium">
                   <input
+                    id={`${ids}-upliftOn`}
                     type="checkbox"
                     name="charterUpliftEnabled"
-                    checked={upliftEnabled}
-                    onChange={(e) => setUpliftEnabled(e.target.checked)}
+                    checked={answers.upliftEnabled}
+                    onChange={(e) => change({ upliftEnabled: e.target.checked })}
                   />
                   Optimism-bias adjustment
                 </label>
-                {upliftEnabled && (
+                {answers.upliftEnabled && (
                   <div className="flex items-center gap-2 pl-6">
                     <input
                       id={`${ids}-uplift`}
@@ -443,8 +438,8 @@ export function CharterBudgetPanel({
                       step={1}
                       autoComplete="off"
                       className={numInputClass}
-                      value={upliftInput}
-                      onChange={(e) => setUpliftInput(e.target.value)}
+                      value={answers.upliftInput}
+                      onChange={(e) => change({ upliftInput: e.target.value })}
                       aria-label="Optimism-bias uplift percent"
                     />
                     <span className="text-zinc-500 dark:text-zinc-400">% added to ETC before contingency</span>
@@ -503,135 +498,122 @@ export function CharterBudgetPanel({
             </div>
 
             {/* ---------- RIGHT: results ---------- */}
-            <div className="space-y-3 text-sm">
-              {stale && existing && (
-                <p className="rounded bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-                  ETC changed since this charter was set (was {formatCurrency(existing.etcAtCalculation)},
-                  now {formatCurrency(etc)}). Re-apply to refresh.
-                </p>
-              )}
-
-              <div className={cardClass}>
-                <p className="text-zinc-500 dark:text-zinc-400">Cost basis (ETC)</p>
-                <p className="text-base font-medium">{formatCurrency(etc)}</p>
-                {result && upliftFraction > 0 && (
-                  <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    Adjusted basis (+{pct(upliftFraction, 0)}): {formatCurrency(result.center)}
+            {budgetChange && result && (
+              <CharterChangeView
+                context={context}
+                change={budgetChange}
+                result={result}
+                question={question}
+                scheduleBox={scheduleBox}
+                disclaimer={disclaimer}
+                onApply={handleApply}
+                onCancel={() => onOpenChange(false)}
+              />
+            )}
+            {!budgetChange && (
+              <div className="space-y-3 text-sm">
+                {stale && found && (
+                  <p className="rounded bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+                    ETC changed since this charter was set (was {formatCurrency(found.record.etcAtCalculation)},
+                    now {formatCurrency(etc)}). Re-apply to refresh.
                   </p>
                 )}
-              </div>
 
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  name="charterScheduleSource"
-                  className="mt-0.5"
-                  checked={etcIsP80Schedule}
-                  onChange={(e) => setEtcIsP80Schedule(e.target.checked)}
-                />
-                <span>ETC based on a P80+ schedule forecast (e.g., SPERT&reg; Forecaster)</span>
-              </label>
-              {etcIsP80Schedule && (
-                <p className="rounded bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-                  Targeting P60 recommended — stacking P80 cost on a P80 schedule ETC gives
-                  &asymp; P88&ndash;P90 effective coverage.
-                </p>
-              )}
-              {etcIsP80Schedule && upliftFraction > 0 && (
-                <p className="rounded bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-                  These settings encode opposite assumptions — a conservative (P80) schedule basis but
-                  optimistic cost allocations. Confirm both apply to this project.
-                </p>
-              )}
-
-              {result && (
-                <>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className={cardClass}>
-                      <p className="text-zinc-500 dark:text-zinc-400">Applied CV</p>
-                      <p className="text-base font-medium">{pct(result.cv)}</p>
-                    </div>
-                    <div className={cardClass}>
-                      <p className="text-zinc-500 dark:text-zinc-400">&sigma; (std dev)</p>
-                      <p className="text-base font-medium">{formatCurrency(result.sigma)}</p>
-                    </div>
-                  </div>
-
-                  <div className={cardClass}>
-                    <p className="text-zinc-500 dark:text-zinc-400">
-                      {distribution === 'lognormal' ? 'Expected median (P50)' : 'Median (P50)'}
+                <div className={cardClass}>
+                  <p className="text-zinc-500 dark:text-zinc-400">Cost basis (ETC)</p>
+                  <p className="text-base font-medium">{formatCurrency(etc)}</p>
+                  {result && upliftFraction > 0 && (
+                    <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                      Adjusted basis (+{pct(upliftFraction, 0)}): {formatCurrency(result.center)}
                     </p>
-                    <p className="text-base font-medium">{formatCurrency(result.medianAmount)}</p>
-                  </div>
+                  )}
+                </div>
 
-                  {/* Charter breakdown (two honest lines when uplift > 0) */}
-                  <div className={cardClass}>
-                    <table className="w-full">
-                      <tbody>
-                        <tr>
-                          <td className="py-0.5 text-zinc-600 dark:text-zinc-400">Expected cost (ETC)</td>
-                          <td className="py-0.5 text-right">{formatCurrency(result.etc)}</td>
-                        </tr>
-                        {upliftFraction > 0 && (
-                          <>
-                            <tr>
-                              <td className="py-0.5 text-zinc-600 dark:text-zinc-400">
-                                Optimism-bias adjustment ({signedPct(upliftFraction)})
-                              </td>
-                              <td className="py-0.5 text-right">+{formatCurrency(result.upliftAmount)}</td>
-                            </tr>
-                            <tr>
-                              <td className="py-0.5 text-zinc-600 dark:text-zinc-400">Adjusted cost basis</td>
-                              <td className="py-0.5 text-right">{formatCurrency(result.center)}</td>
-                            </tr>
-                          </>
-                        )}
-                        <tr>
-                          <td className="py-0.5 text-zinc-600 dark:text-zinc-400">
-                            Risk contingency (P{percentile})
-                          </td>
-                          <td className="py-0.5 text-right">+{formatCurrency(result.contingencyAmt)}</td>
-                        </tr>
-                        <tr className="border-t border-zinc-200 dark:border-zinc-800">
-                          <td className="py-1 font-semibold">Charter Budget (P{percentile})</td>
-                          <td className="py-1 text-right text-base font-semibold text-blue-700 dark:text-blue-300">
-                            {formatCurrency(result.charterAmount)}
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
+                {scheduleBox}
 
-                  <canvas
-                    ref={canvasRef}
-                    className="h-40 w-full rounded border border-zinc-200 dark:border-zinc-800"
-                  />
-                </>
-              )}
+                {result && (
+                  <>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className={cardClass}>
+                        <p className="text-zinc-500 dark:text-zinc-400">Applied CV</p>
+                        <p className="text-base font-medium">{pct(result.cv)}</p>
+                      </div>
+                      <div className={cardClass}>
+                        <p className="text-zinc-500 dark:text-zinc-400">&sigma; (std dev)</p>
+                        <p className="text-base font-medium">{formatCurrency(result.sigma)}</p>
+                      </div>
+                    </div>
 
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Assumes the chartered scope is delivered; in fixed-budget Scrum, overruns may surface as
-                reduced scope. This is a planning heuristic, not a guarantee.
-              </p>
+                    <div className={cardClass}>
+                      <p className="text-zinc-500 dark:text-zinc-400">
+                        {distribution === 'lognormal' ? 'Expected median (P50)' : 'Median (P50)'}
+                      </p>
+                      <p className="text-base font-medium">{formatCurrency(result.medianAmount)}</p>
+                    </div>
 
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={handleApply}
-                  disabled={!result}
-                  className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-40 disabled:hover:bg-blue-600"
-                >
-                  Apply as baseline budget
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenChange(false)}
-                  className="rounded border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                >
-                  Cancel
-                </button>
+                    {/* Charter breakdown (two honest lines when uplift > 0) */}
+                    <div className={cardClass}>
+                      <table className="w-full">
+                        <tbody>
+                          <tr>
+                            <td className="py-0.5 text-zinc-600 dark:text-zinc-400">Expected cost (ETC)</td>
+                            <td className="py-0.5 text-right">{formatCurrency(result.etc)}</td>
+                          </tr>
+                          {upliftFraction > 0 && (
+                            <>
+                              <tr>
+                                <td className="py-0.5 text-zinc-600 dark:text-zinc-400">
+                                  Optimism-bias adjustment ({signedPct(upliftFraction)})
+                                </td>
+                                <td className="py-0.5 text-right">+{formatCurrency(result.upliftAmount)}</td>
+                              </tr>
+                              <tr>
+                                <td className="py-0.5 text-zinc-600 dark:text-zinc-400">Adjusted cost basis</td>
+                                <td className="py-0.5 text-right">{formatCurrency(result.center)}</td>
+                              </tr>
+                            </>
+                          )}
+                          <tr>
+                            <td className="py-0.5 text-zinc-600 dark:text-zinc-400">
+                              Risk contingency (P{percentile})
+                            </td>
+                            <td className="py-0.5 text-right">+{formatCurrency(result.contingencyAmt)}</td>
+                          </tr>
+                          <tr className="border-t border-zinc-200 dark:border-zinc-800">
+                            <td className="py-1 font-semibold">Charter Budget (P{percentile})</td>
+                            <td className="py-1 text-right text-base font-semibold text-blue-700 dark:text-blue-300">
+                              {formatCurrency(result.charterAmount)}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <RemainingCostChart result={result} distribution={distribution} percentile={percentile} />
+                  </>
+                )}
+
+                {disclaimer}
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleApply}
+                    disabled={!result}
+                    className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-40 disabled:hover:bg-blue-600"
+                  >
+                    Apply as baseline budget
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenChange(false)}
+                    className="rounded border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                  >
+                    Cancel
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
       </CollapsibleSection>

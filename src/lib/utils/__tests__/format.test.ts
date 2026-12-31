@@ -3,7 +3,7 @@
 // See LICENSE file in the project root for full license text.
 
 import { describe, it, expect } from 'vitest';
-import { formatCurrency, formatNumber, formatPercentValue, sanitizeCurrency, formatDateSlash, formatDateLong, formatDateMedium } from '../format';
+import { formatCurrency, formatNumber, formatPercentValue, sanitizeCurrency, formatDateSlash, formatDateLong, formatDateMedium, formatTimestampDate } from '../format';
 
 describe('formatCurrency', () => {
   it('formats positive integers without cents by default', () => {
@@ -125,5 +125,19 @@ describe('formatDateMedium', () => {
   it('formats as medium date (e.g. "Jan 15, 2026")', () => {
     expect(formatDateMedium('2026-01-15')).toBe('Jan 15, 2026');
     expect(formatDateMedium('2026-12-25')).toBe('Dec 25, 2026');
+  });
+});
+
+describe('formatTimestampDate', () => {
+  it.each([
+    ['America/New_York', 'Jul 1, 2026'], ['UTC', 'Jul 2, 2026'], ['Pacific/Auckland', 'Jul 2, 2026'],
+  ])("is the reader's own day: just after midnight UTC, read in %s", (zone, day) => {
+    const before = process.env.TZ;
+    process.env.TZ = zone;
+    try {
+      expect(formatTimestampDate('2026-07-02T03:00:00.000Z')).toBe(day);
+    } finally {
+      if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
+    }
   });
 });

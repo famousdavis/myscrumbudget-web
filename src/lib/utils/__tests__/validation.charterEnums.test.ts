@@ -37,7 +37,8 @@
  * supplies one value where the guard admits many.
  *
  * Everything is driven through the exported validateAppState; validateRiskProfile
- * and validateCharterBudget are module-private and stay so.
+ * and validateCharterBudget are module-private and stay so. (v0.51.0 exports
+ * `isUsableCharterBudget`, which asks the same question of one record.)
  */
 
 import { describe, it, expect } from 'vitest';

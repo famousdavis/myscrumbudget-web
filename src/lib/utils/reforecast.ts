@@ -3,7 +3,9 @@
 // See LICENSE file in the project root for full license text.
 
 import type { HistoricalCostEntry, Reforecast } from '@/types/domain';
+import { sanitizeCurrency } from './format';
 import { generateId } from './id';
+import { isUsableCharterBudget } from './validation';
 import { materializeBucketAt } from './historicalCostsView';
 import { filterHistoricalCostsByRange } from '@/features/projects/lib/timelineChange';
 
@@ -33,15 +35,34 @@ export function createBaselineReforecast(
 }
 
 /**
+ * The source's charter record for its copy, or nothing when it has none that can be used (v0.51.0).
+ *
+ * ⚠️ New objects all the way down: undo keeps earlier projects by reference, so a copy that shared one with its source
+ * could change a project the person has yet to go back to.
+ */
+function copiedCharter(source: Reforecast | undefined): Pick<Reforecast, 'charterBudget'> {
+  const record = source?.charterBudget;
+  if (!isUsableCharterBudget(record)) return {};
+  return {
+    charterBudget: {
+      ...record,
+      riskProfile: { ...record.riskProfile },
+      ...(record.budgetChange ? { budgetChange: { ...record.budgetChange } } : {}),
+    },
+  };
+}
+
+/**
  * Create a new reforecast, optionally copying data from a source.
  *
  * - With `source`: the new reforecast inherits the source's window
  *   (`startDate`/`endDate`), assignments (IDs preserved for allocation
  *   linkage), allocations, productivity windows (with NEW IDs),
- *   `actualCost`, `baselineBudget`, `actualsThroughDate` (when set), and
- *   historical costs (cloned + materialized at the source's cutoff, then
- *   clipped to the source's window). Notes are NOT copied (a copy starts
- *   with blank notes).
+ *   `actualCost`, `baselineBudget` and the charter record behind it
+ *   (v0.51.0), `actualsThroughDate` (when set), and historical costs
+ *   (cloned + materialized at the source's cutoff, then clipped to the
+ *   source's window). Notes are NOT copied (a copy starts with blank
+ *   notes).
  * - Without `source`: the new reforecast inherits the `defaults` window
  *   the caller resolved — typically the baseline reforecast's dates,
  *   since blank new reforecasts after project creation are rare and
@@ -115,5 +136,22 @@ export function createNewReforecast(
     baselineBudget: source ? source.baselineBudget : 0,
     ...(source?.actualsThroughDate ? { actualsThroughDate: source.actualsThroughDate } : {}),
     ...(copiedEntries.length > 0 ? { historicalCosts: copiedEntries } : {}),
+    ...copiedCharter(source),
   };
+}
+
+/**
+ * A reforecast with a budget typed by hand. One function for both places a budget can be typed, the project page and the
+ * Edit Project page (v0.51.0).
+ *
+ * The charter record stays: its answers are still the person's, and the tile stops saying "Set at P80" by itself, because
+ * the record's amount no longer matches. A DAMAGED record goes, even when the amount is the same: an import refuses it,
+ * and with it the project's own export. It is left out, never set to `undefined`, which Firestore refuses when nested.
+ */
+export function withTypedBudget(rf: Reforecast, value: number): Reforecast {
+  const baselineBudget = sanitizeCurrency(value);
+  if (isUsableCharterBudget(rf.charterBudget)) return { ...rf, baselineBudget };
+  const { charterBudget: _unusable, ...rest } = rf;
+  void _unusable;
+  return { ...rest, baselineBudget };
 }

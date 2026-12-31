@@ -208,7 +208,7 @@ interface Reforecast {
   actualsThroughDate?: string; // YYYY-MM-DD — ETC excludes costs through this date (v0.17.0)
   notes?: string;           // free-text narrative (v0.20.2)
   historicalCosts?: HistoricalCostEntry[]; // per-month breakdown (v0.22.0)
-  charterBudget?: CharterBudget; // uncertainty-adjusted charter budget snapshot (v0.32.0); undefined = not set
+  charterBudget?: CharterBudget; // the last Charter Budget applied: answers and figures (v0.32.0); a typed budget leaves it, a copy carries it (v0.51.0)
 }
 
 // Project
@@ -279,6 +279,27 @@ interface Project {
 > filter MUST stay in `AllocationGridAddRow`; lifting it upstream would silently break
 > historical reforecasts (saved assignments referencing archived poolMemberIds would render
 > as `(Unknown)` because the resolver couldn't find the member in the filtered pool).
+
+> **Charter Budget after work has started (v0.51.0):** the budget is `actualCost` plus the chosen
+> percentile of the work that is left (`wholeBudget`). `charterBudgetAmount` is that whole budget;
+> `etcAtCalculation`, `adjustedCostBasis`, `derivedSigma` and `medianAmount` still describe the
+> remaining work alone. An Apply also records `actualCostAtCalculation`, `actualsThroughAtCalculation`
+> (the key is absent without a date) and, once work has started, `budgetChange`: the budget it
+> replaced, what that budget expected the project to cost, and spending against plan since then. All
+> are optional, so there was no data-version bump.
+>
+> The rules live in `src/features/projects/lib/charterChange.ts`, a pure module. The page calls
+> `describeCharter` once and passes the result to the tile and the panel; the panel adds the answers
+> on screen with `describeChange`. Three rules matter to anyone changing it:
+> - **A record is usable exactly when an import would accept it** (`isUsableCharterBudget`). Any
+>   other record counts as absent, and is dropped by a copy or a typed budget.
+> - **Spending is compared with the plan the budget was set on:** the first created of the reforecasts
+>   whose record has the same `calculatedAt`. Tidying past months in a later copy changes nothing.
+> - **Another reforecast's record gives the old figures only if its amount is the current budget.**
+>   Otherwise it gives its answers alone, and the table shows a dash for what is not known.
+>
+> `chanceWithin` in `src/lib/calc/charterBudget.ts` inverts the percentile functions. The chance it
+> gives appears in the panel only, never on a tile or in the printed report.
 
 ### Calculated Values
 

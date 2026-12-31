@@ -14,6 +14,8 @@ import { ProjectForm } from '@/features/projects/components/ProjectForm';
 import { BaseDialog, dialogButtonStyles } from '@/components/BaseDialog';
 import { Skeleton } from '@/components/Skeleton';
 import { HeadingRow } from '@/components/HeadingRow';
+import { sanitizeCurrency } from '@/lib/utils/format';
+import { withTypedBudget } from '@/lib/utils/reforecast';
 import { UnreachableBody } from '@/features/account/components/UnreachableBody';
 import {
   computeSingleReforecastTimelineChangeSummary,
@@ -102,7 +104,8 @@ export default function EditProjectPage({
             name: project.name,
             startDate: currentStart,
             endDate: currentEnd,
-            baselineBudget: activeReforecast?.baselineBudget ?? 0,
+            // A stored budget that cannot be read shows as $0, not "$NaN".
+            baselineBudget: sanitizeCurrency(activeReforecast?.baselineBudget ?? 0),
           }}
           submitLabel="Save Changes"
           exitHref={`/projects/${id}`}
@@ -147,7 +150,7 @@ export default function EditProjectPage({
                   ...prev,
                   name,
                   reforecasts: prev.reforecasts.map((rf) =>
-                    rf.id === activeId ? { ...rf, baselineBudget } : rf,
+                    rf.id === activeId ? withTypedBudget(rf, baselineBudget) : rf,
                   ),
                 };
               });

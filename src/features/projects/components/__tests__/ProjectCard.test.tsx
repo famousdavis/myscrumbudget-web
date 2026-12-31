@@ -7,6 +7,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { ProjectCard } from '../ProjectCard';
 import type { Project } from '@/types/domain';
+import { POOL, SETTINGS, baseline, extended, halfWay, projectOf } from '@/test/charterFixture';
 
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: unknown; children: ReactNode }) => (
@@ -429,5 +430,16 @@ describe('ProjectCard — a kept copy is marked (contract §7.4, v0.50.0)', () =
     render(<ProjectCard project={makeProject()} {...noopProps} />);
     expect(screen.getByRole('heading', { level: 3 }).textContent, 'the same tile rendered').toContain('Apollo');
     expect(screen.queryByText(/changes here don't reach your account/)).toBeNull();
+  });
+});
+
+describe('ProjectCard: Charter Budget stays in its panel (v0.51.0)', () => {
+  it('the tile shows the budget, and neither how likely it is to be enough nor the charter label', () => {
+    const { container } = render(
+      <ProjectCard project={projectOf([baseline(), halfWay(), extended()])} {...noopProps} settings={SETTINGS} pool={POOL} />,
+    );
+    expect(container.textContent, 'priced: $50,000 spent and 173 days of work left').toContain('$129,358');
+    expect(container.textContent).toContain('$121,041');
+    expect(container.textContent).not.toMatch(/likely|34%|Set at|P80/);
   });
 });

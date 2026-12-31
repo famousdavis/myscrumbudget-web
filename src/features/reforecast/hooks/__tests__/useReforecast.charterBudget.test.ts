@@ -89,7 +89,7 @@ describe('useReforecast — applyCharterBudget', () => {
   });
 });
 
-describe('useReforecast — updateBaselineBudget no-op guard + charter clear', () => {
+describe('useReforecast — updateBaselineBudget no-op guard + the charter record', () => {
   it('is a TRUE no-op when the value is unchanged (same project ref, charter preserved)', () => {
     const { box, run } = setup(makeProject({ baselineBudget: 100000, charterBudget: charter() }));
     const before = box.project;
@@ -98,11 +98,17 @@ describe('useReforecast — updateBaselineBudget no-op guard + charter clear', (
     expect(activeRf(box.project).charterBudget).toBeDefined();
   });
 
-  it('clears the charter (by omission) on a real manual change', () => {
+  // Flipped on purpose in v0.51.0: a typed budget used to clear the record, and the answers were lost with it.
+  it('[FAILS-TODAY] keeps the charter record on a real manual change', () => {
     const { box, run } = setup(makeProject({ baselineBudget: 100000, charterBudget: charter() }));
     run((api) => api.updateBaselineBudget(250000));
     expect(activeRf(box.project).baselineBudget).toBe(250000);
-    expect(activeRf(box.project).charterBudget).toBeUndefined();
+    expect(activeRf(box.project).charterBudget).toEqual(charter());
+  });
+
+  it('removes a damaged record (by omission) on a real manual change', () => {
+    const { box, run } = setup(makeProject({ baselineBudget: 100000, charterBudget: charter({ charterBudgetAmount: NaN }) }));
+    run((api) => api.updateBaselineBudget(250000));
     expect('charterBudget' in activeRf(box.project)).toBe(false);
   });
 

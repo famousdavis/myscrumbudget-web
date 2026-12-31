@@ -184,6 +184,44 @@ export function quantileBetaPERT(p: number, mu: number, sigma: number): number {
 }
 
 // ---------------------------------------------------------------------------
+// The other way round: the share of outcomes at or below an amount (v0.51.0).
+// Each function inverts the quantile of the same name above.
+// ---------------------------------------------------------------------------
+
+function shareNormal(x: number, mu: number, sigma: number): number {
+  const below = normalCDF(-mu / sigma); // the tail under $0 that quantileNormal cuts off
+  return (normalCDF((x - mu) / sigma) - below) / normalCDF(mu / sigma);
+}
+
+function shareLognormal(x: number, mu: number, sigma: number): number {
+  const cv = sigma / mu;
+  const sigmaLn = Math.sqrt(Math.log(1 + cv * cv));
+  return normalCDF(Math.log(x / medianLognormal(mu, sigma)) / sigmaLn);
+}
+
+function shareBetaPERT(x: number, mu: number, sigma: number): number {
+  // The support quantileBetaPERT uses, its clip at $0 included.
+  const halfWidth = Math.min(Math.sqrt(7) * sigma, mu);
+  const t = (x - (mu - halfWidth)) / (2 * halfWidth);
+  return betaCDF33(Math.max(0, Math.min(1, t)));
+}
+
+/**
+ * How likely the remaining work is to cost `amount` or less, from 0 to 1.
+ *
+ * The inverse of `computeCharterBudget`: asked about its `charterAmount`, this gives the percentile back. It describes
+ * the REMAINING work only, so a whole budget must have the money already spent taken off first. Needs an ETC above $0.
+ */
+export function chanceWithin(profile: RiskProfile, distribution: Distribution, ETC: number, amount: number): number {
+  if (amount <= 0) return 0;
+  const center = ETC * (1 + (profile.optimismUpliftPct ?? 0));
+  const sigma = center * computeCV(profile).applied;
+  if (distribution === 'lognormal') return shareLognormal(amount, center, sigma);
+  if (distribution === 'beta_pert') return shareBetaPERT(amount, center, sigma);
+  return shareNormal(amount, center, sigma);
+}
+
+// ---------------------------------------------------------------------------
 // Unified entry point
 // ---------------------------------------------------------------------------
 
