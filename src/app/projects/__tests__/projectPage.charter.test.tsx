@@ -162,6 +162,7 @@ describe('typing a budget on the project page', () => {
     expect(active().baselineBudget).toBe(140_000);
     expect(active().charterBudget).toEqual(charterRecord());
     expect(tile().textContent).not.toMatch(/Set at/);
+    expect(tile().textContent, 'there are still answers to edit').toContain('Edit charter budget');
   });
 
   for (const damage of [null, NaN]) {
