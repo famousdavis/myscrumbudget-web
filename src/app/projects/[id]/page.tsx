@@ -347,7 +347,8 @@ function ProjectDetail({ id }: { id: string }) {
           trafficLightThresholds={settings?.trafficLightThresholds}
           onActualCostChange={updateActualCost}
           onBaselineBudgetChange={updateBaselineBudget}
-          charterBudget={activeReforecast?.charterBudget}
+          charterLabel={charter.label}
+          charterFound={charter.found !== null}
           charterStale={charterStale}
           onOpenCharter={openCharterPanel}
         />
