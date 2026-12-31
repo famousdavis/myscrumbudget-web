@@ -8,6 +8,8 @@ import { normalInverse } from '../normal';
 import {
   computeCV,
   computeCharterBudget,
+  chanceWithin,
+  ALLOWED_PERCENTILES,
   CV_FLOOR,
   CV_CEILING,
 } from '../charterBudget';
@@ -170,5 +172,31 @@ describe('normalInverse — precision (8 digits, not 9; §4.2)', () => {
   it('Z_SCORES table consistency (±0.001)', () => {
     expect(normalInverse(0.8)).toBeCloseTo(0.842, 3);
     expect(normalInverse(0.6)).toBeCloseTo(0.253, 3);
+  });
+});
+
+describe('chanceWithin: the share of outcomes at or below an amount (v0.51.0)', () => {
+  const cases = (['normal', 'lognormal', 'beta_pert'] as const).flatMap((d) => [0.08, 0.25, 0.4, 0.5].map((cv) => [d, cv] as const));
+
+  it.each(cases)('[FALSIFY-AFTER] B6: %s at CV %d gives every percentile figure its own percentile back', (distribution, cv) => {
+    const profile = neutral({ cvOverride: cv });
+    for (const p of ALLOWED_PERCENTILES) {
+      const { charterAmount } = computeCharterBudget(profile, distribution, p, ETC);
+      expect(Math.abs(chanceWithin(profile, distribution, ETC, charterAmount) - p / 100), `P${p}`).toBeLessThan(1e-6);
+    }
+  });
+
+  it('is centred on the expected cost, optimism adjustment included', () => {
+    const profile = neutral({ optimismUpliftPct: 0.1 });
+    expect(chanceWithin(profile, 'beta_pert', ETC, ETC * 1.1)).toBeCloseTo(0.5, 9);
+    // The Normal is cut off at $0, which moves its middle a hair above the centre.
+    expect(chanceWithin(profile, 'normal', ETC, ETC * 1.1)).toBeCloseTo(0.499984, 5);
+    // A lognormal's middle is below its mean: at CV 0.25, Φ(σln / 2) with σln = 0.246221.
+    expect(chanceWithin(profile, 'lognormal', ETC, ETC * 1.1)).toBeCloseTo(0.54899, 4);
+  });
+
+  it.each(['normal', 'lognormal', 'beta_pert'] as const)('%s: nothing at or below zero, and everything far above', (distribution) => {
+    for (const amount of [-50_000, 0]) expect(chanceWithin(neutral(), distribution, ETC, amount)).toBe(0);
+    expect(chanceWithin(neutral(), distribution, ETC, ETC * 20)).toBeCloseTo(1, 9);
   });
 });
