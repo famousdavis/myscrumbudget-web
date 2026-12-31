@@ -38,6 +38,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       {
         title: 'Notes',
         items: [
+          'If you applied a charter budget after work had started, open Charter Budget on that project. It says whether your budget covers the plan.',
           'Your existing budgets stay as they are until you change them.',
           'If a MyScrumBudget™ tab has been open since before this release, reload it. Until you do, that tab works out a charter budget the old way.',
         ],

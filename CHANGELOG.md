@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **After Undo or Redo, the Charter Budget panel shows the answers that are saved.** An answer you have changed but not applied stays as you left it.
 
 ### Notes
+- If you applied a charter budget after work had started, open Charter Budget on that project. It says whether your budget covers the plan.
 - Your existing budgets stay as they are until you change them.
 - If a MyScrumBudget™ tab has been open since before this release, reload it. Until you do, that tab works out a charter budget the old way.
 
