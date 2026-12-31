@@ -178,7 +178,7 @@ describe('normalInverse — precision (8 digits, not 9; §4.2)', () => {
 describe('chanceWithin: the share of outcomes at or below an amount (v0.51.0)', () => {
   const cases = (['normal', 'lognormal', 'beta_pert'] as const).flatMap((d) => [0.08, 0.25, 0.4, 0.5].map((cv) => [d, cv] as const));
 
-  it.each(cases)('[FALSIFY-AFTER] B6: %s at CV %d gives every percentile figure its own percentile back', (distribution, cv) => {
+  it.each(cases)('[FALSIFY-AFTER] %s at CV %d gives every percentile figure its own percentile back', (distribution, cv) => {
     const profile = neutral({ cvOverride: cv });
     for (const p of ALLOWED_PERCENTILES) {
       const { charterAmount } = computeCharterBudget(profile, distribution, p, ETC);

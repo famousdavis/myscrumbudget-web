@@ -99,14 +99,14 @@ describe('useReforecast — updateBaselineBudget no-op guard + the charter recor
   });
 
   // Flipped on purpose in v0.51.0: a typed budget used to clear the record, and the answers were lost with it.
-  it('[FAILS-TODAY] B4: keeps the charter record on a real manual change', () => {
+  it('[FAILS-TODAY] keeps the charter record on a real manual change', () => {
     const { box, run } = setup(makeProject({ baselineBudget: 100000, charterBudget: charter() }));
     run((api) => api.updateBaselineBudget(250000));
     expect(activeRf(box.project).baselineBudget).toBe(250000);
     expect(activeRf(box.project).charterBudget).toEqual(charter());
   });
 
-  it('B4: removes a damaged record (by omission) on a real manual change', () => {
+  it('removes a damaged record (by omission) on a real manual change', () => {
     const { box, run } = setup(makeProject({ baselineBudget: 100000, charterBudget: charter({ charterBudgetAmount: NaN }) }));
     run((api) => api.updateBaselineBudget(250000));
     expect('charterBudget' in activeRf(box.project)).toBe(false);

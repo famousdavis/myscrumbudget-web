@@ -8,7 +8,8 @@
  *
  * Every expected amount is a literal, worked out apart from this code. The question asked is P80 on a Normal with the
  * default answers unless a case says otherwise, whatever record the project holds; which record's answers the panel
- * offers is asserted separately (`from`).
+ * offers is asserted separately (`from`). The cases are numbered so that they can refer to one another, here and in the
+ * panel's own tests.
  */
 import { describe, it, expect } from 'vitest';
 import type { Project, Settings } from '@/types/domain';
@@ -290,7 +291,7 @@ describe('the panel, case by case', () => {
 
   it.each([
     ['A3', extended()], ['A5', extended({ allocations: staffed('2027-01', '2027-08') })],
-  ])('B9: with the Baseline deleted, %s gives the same figures from the oldest surviving copy', (_name, open) => {
+  ])('with the Baseline deleted, %s gives the same figures from the oldest surviving copy', (_name, open) => {
     const { rows, newBudget } = ask(projectOf([halfWay(), open])).change!;
     expect(newBudget).toBe(146_056);
     expect(rows.expected.before).toBe(100_000);
@@ -306,7 +307,7 @@ describe('what Apply records about the change', () => {
     expect(budgetChange.spentVariance).toBeCloseTo(-10_550.46, 2);
   });
 
-  it('B12: null when it is not known what the old budget was made of', () => {
+  it('null when it is not known what the old budget was made of', () => {
     expect(ask(CASES['A17: no record anywhere, $100,000 typed'].project).change!.budgetChange.previousExpectedCost).toBeNull();
   });
 });
@@ -314,7 +315,7 @@ describe('what Apply records about the change', () => {
 describe('finding the record', () => {
   const damaged = (over: object) => ({ ...charterRecord(), ...over }) as unknown as ReturnType<typeof charterRecord>;
 
-  it('B16: a record with no date is ignored wherever it is, and nothing throws', () => {
+  it('a record with no date is ignored wherever it is, and nothing throws', () => {
     const undated = () => damaged({ calculatedAt: undefined });
     const elsewhere = [1, 2, 3].map((i) => copyOf(baseline(), `Copy ${i}`, `2026-0${i}-01T00:00:00.000Z`, { charterBudget: undated() }));
     const { context } = ask(projectOf([...elsewhere, baseline(), extended({ charterBudget: undated() })]));

@@ -155,7 +155,7 @@ describe('covers', () => {
 });
 
 describe('lowering the budget', () => {
-  it('B11: asks first, then saves exactly what Apply saves', () => {
+  it('asks first, then saves exactly what Apply saves', () => {
     const saved: CharterBudget[] = [];
     const closed = vi.fn();
     show(a2(), (r) => saved.push(r), SETTINGS, closed);
@@ -211,7 +211,7 @@ describe('states with no figures: one message, and Cancel alone', () => {
   it.each([
     ['A8 needs a date', projectOf([baseline({ actualCost: 50_000 })]), SETTINGS, "Set an Actuals Through date first, so past months aren't counted twice."],
     ['A9 no work left', projectOf([baseline({ actualCost: 98_000, actualsThroughDate: '2027-04-30' })]), SETTINGS, 'This plan has no work left to budget for.'],
-    ['A30 not priced, before work starts (B15)', projectOf([withoutRecord(baseline())]), free, "The work left in this plan has no cost. Check the labor rates for the team's roles."],
+    ['A30 not priced, before work starts', projectOf([withoutRecord(baseline())]), free, "The work left in this plan has no cost. Check the labor rates for the team's roles."],
     ['not priced, after work has started', a2(), free, "The work left in this plan has no cost. Check the labor rates for the team's roles."],
   ] as [string, Project, Settings, string][])('%s', (_name, project, settings, words) => {
     const closed = vi.fn();
@@ -272,7 +272,7 @@ describe('what Apply saves', () => {
     return saved[0];
   };
 
-  it('B2, B12: before work starts there is no Actuals Through key and no budgetChange', () => {
+  it('before work starts there is no Actuals Through key and no budgetChange', () => {
     const record = apply(projectOf([withoutRecord(baseline({ baselineBudget: 0 }))]));
     expect(record.charterBudgetAmount).toBe(121_041);
     expect(record.actualCostAtCalculation).toBe(0);
@@ -280,7 +280,7 @@ describe('what Apply saves', () => {
     expect('budgetChange' in record).toBe(false);
   });
 
-  it('B12: the old expected cost is null when it is not known', () => {
+  it('the old expected cost is null when it is not known', () => {
     const record = apply(projectOf([withoutRecord(extended({ baselineBudget: 100_000 }))]));
     expect(record.budgetChange).toEqual({ previousBudget: 100_000, previousExpectedCost: null, spentVariance: expect.closeTo(-10_550.46, 2) });
   });

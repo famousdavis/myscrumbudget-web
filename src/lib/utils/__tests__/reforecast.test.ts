@@ -290,7 +290,7 @@ describe('createNewReforecast', () => {
 
   // Flipped on purpose in v0.51.0. From v0.32.0 a copy started without its source's charter record, so a week later the
   // panel offered the default answers as if they were the person's own.
-  it("[FAILS-TODAY] B3: carries the source's charter record, as new objects", () => {
+  it("[FAILS-TODAY] carries the source's charter record, as new objects", () => {
     const record = changeRecord();
     const source = sourceBase({ baselineBudget: 146_056, charterBudget: record });
     const rf = createNewReforecast('Copy', { startDate: PROJECT_START, endDate: PROJECT_END }, source);

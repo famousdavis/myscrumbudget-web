@@ -49,7 +49,7 @@ function typeBudget(value: string) {
 
 beforeEach(() => { h.saves = 0; });
 
-describe('B4 on the Edit Project page', () => {
+describe('saving the Edit Project page', () => {
   it('[REGRESSION] a typed budget keeps a sound record', async () => {
     await openAndSave(projectOf([baseline()]), () => typeBudget('140000'));
     expect(saved().baselineBudget).toBe(140_000);

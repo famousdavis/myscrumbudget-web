@@ -91,7 +91,7 @@ beforeEach(() => {
 });
 
 describe('applying after work has started', () => {
-  it('[FAILS-TODAY] B1: the whole budget is saved with what it replaced, and one Undo restores the old one', async () => {
+  it('[FAILS-TODAY] the whole budget is saved with what it replaced, and one Undo restores the old one', async () => {
     await openPage(projectOf([baseline(), halfWay(), extended()]));
     await panel();
     await click(APPLY);
@@ -108,7 +108,7 @@ describe('applying after work has started', () => {
     expect(active().charterBudget).toEqual(charterRecord());
   });
 
-  it('[FAILS-TODAY] B8: neither the tile nor the panel says "stale" or "Re-apply" once work has started', async () => {
+  it('[FAILS-TODAY] neither the tile nor the panel says "stale" or "Re-apply" once work has started', async () => {
     await openPage(projectOf([baseline(), halfWay()]));
     const section = await panel();
     expect(within(section).getByLabelText('Percentile')).toBeInTheDocument();
@@ -116,7 +116,7 @@ describe('applying after work has started', () => {
     expect(section.textContent).not.toMatch(/Re-apply/);
   });
 
-  it('[FAILS-TODAY] B10: the chance is in the panel, and not on the tile or in the printed report', async () => {
+  it('[FAILS-TODAY] the chance is in the panel, and not on the tile or in the printed report', async () => {
     const { container } = await openPage(projectOf([baseline(), halfWay(), extended()]));
     const section = await panel();
     expect(section.textContent).toContain('about 34% likely to be enough');
@@ -130,13 +130,13 @@ describe('applying after work has started', () => {
 describe('before work starts', () => {
   const moved = () => baseline({ endDate: '2027-05-31', allocations: staffed('2026-07', '2027-05') });
 
-  it('[REGRESSION] B8: a changed estimate still shows "stale" on the tile and "Re-apply to refresh" in the panel', async () => {
+  it('[REGRESSION] a changed estimate still shows "stale" on the tile and "Re-apply to refresh" in the panel', async () => {
     await openPage(projectOf([moved()]));
     expect(tile().textContent).toMatch(/stale/);
     expect((await panel()).textContent).toMatch(/Re-apply to refresh/);
   });
 
-  it('[FALSIFY-AFTER] B13: a typed budget shows neither, though the estimate has changed', async () => {
+  it('[FALSIFY-AFTER] a typed budget shows neither, though the estimate has changed', async () => {
     await openPage(projectOf([moved()]));
     await typeBudget('130000');
     expect(active().baselineBudget).toBe(130_000);
@@ -144,7 +144,7 @@ describe('before work starts', () => {
     expect((await panel()).textContent).not.toMatch(/Re-apply/);
   });
 
-  it('[FAILS-TODAY] B15: with every role at $0 there are no figures and nothing to apply', async () => {
+  it('[FAILS-TODAY] with every role at $0 there are no figures and nothing to apply', async () => {
     const free = { ...SETTINGS, laborRates: [{ role: 'Dev', hourlyRate: 0 }] };
     await openPage(projectOf([withoutRecord(baseline({ baselineBudget: 0 }))]), free);
     const section = await panel();
@@ -155,7 +155,7 @@ describe('before work starts', () => {
 });
 
 describe('typing a budget on the project page', () => {
-  it('[FAILS-TODAY] B4: the answers are kept and the label goes', async () => {
+  it('[FAILS-TODAY] the answers are kept and the label goes', async () => {
     await openPage(projectOf([baseline(), halfWay()]));
     expect(tile().textContent).toContain('Set at P80 on Jul 1, 2026');
     await typeBudget('140000');
@@ -166,7 +166,7 @@ describe('typing a budget on the project page', () => {
   });
 
   for (const damage of [null, NaN]) {
-    it(`[REGRESSION] B4: typing over a damaged record (${damage}) removes it, and the export is accepted again`, async () => {
+    it(`[REGRESSION] typing over a damaged record (${damage}) removes it, and the export is accepted again`, async () => {
       const bad = damage as unknown as number;
       const project = projectOf([baseline({ baselineBudget: bad, charterBudget: charterRecord({ charterBudgetAmount: bad }) })]);
       const accepted = () => validateAppState({
@@ -182,7 +182,7 @@ describe('typing a budget on the project page', () => {
 });
 
 describe('the answers on screen follow the record', () => {
-  it('[FAILS-TODAY] B14: P80 changed to P90 and applied; after Undo the panel shows P80 again', async () => {
+  it('[FAILS-TODAY] P80 changed to P90 and applied; after Undo the panel shows P80 again', async () => {
     await openPage(projectOf([baseline(), halfWay(), extended()]));
     await panel();
     expect(percentile()).toBe('80');
@@ -207,7 +207,7 @@ describe('the answers on screen follow the record', () => {
     expect(percentile()).toBe('95');
   });
 
-  it("[FALSIFY-AFTER] B14b: with one answer changed and not applied, the user's stay and the line saying where they came from goes", async () => {
+  it("[FALSIFY-AFTER] with one answer changed and not applied, the user's stay and the line saying where they came from goes", async () => {
     await openPage(projectOf([baseline(), halfWay(), extended()]));
     const section = await panel();
     expect(section.textContent).toContain("These answers are from Jul 1, 2026. Do they still fit the work that's left?");
@@ -218,7 +218,7 @@ describe('the answers on screen follow the record', () => {
     expect(section.textContent).not.toContain('These answers');
   });
 
-  it("[REGRESSION] B14c: Undo of a project's first Apply leaves the answers on screen", async () => {
+  it("[REGRESSION] Undo of a project's first Apply leaves the answers on screen", async () => {
     await openPage(projectOf([withoutRecord(baseline({ baselineBudget: 0 }))]));
     await panel();
     fireEvent.change(screen.getByLabelText('Percentile'), { target: { value: '90' } });
@@ -267,7 +267,7 @@ describe('a weekly copy', () => {
 });
 
 describe('a project from before this release', () => {
-  it('[REGRESSION] B7: opening it, and its panel, writes nothing', async () => {
+  it('[REGRESSION] opening it, and its panel, writes nothing', async () => {
     const older = baseline({ charterBudget: olderRecord() });
     const project = projectOf([older, withoutRecord(copyOf(older, 'Change', '2027-01-05T00:00:00.000Z', {
       endDate: '2027-08-31', allocations: staffed('2026-07', '2027-08'), actualCost: 50_000, actualsThroughDate: '2026-12-31',

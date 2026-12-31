@@ -434,7 +434,7 @@ describe('ProjectCard — a kept copy is marked (contract §7.4, v0.50.0)', () =
 });
 
 describe('ProjectCard: Charter Budget stays in its panel (v0.51.0)', () => {
-  it('B10: the tile shows the budget, and neither how likely it is to be enough nor the charter label', () => {
+  it('the tile shows the budget, and neither how likely it is to be enough nor the charter label', () => {
     const { container } = render(
       <ProjectCard project={projectOf([baseline(), halfWay(), extended()])} {...noopProps} settings={SETTINGS} pool={POOL} />,
     );

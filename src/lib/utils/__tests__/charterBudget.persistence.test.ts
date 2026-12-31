@@ -185,13 +185,13 @@ function afterStart(over: Partial<CharterBudget> = {}): CharterBudget {
 const refusedAt = (cb: CharterBudget) => validateAppState(makeAppState(cb)).errors;
 
 describe('the fields Apply adds after work has started (v0.51.0)', () => {
-  it('[FAILS-TODAY] B5: an export with them survives the import unchanged', () => {
+  it('[FAILS-TODAY] an export with them survives the import unchanged', () => {
     const state = makeAppState(afterStart());
     expect(validateAppState(state).valid).toBe(true);
     expect(sanitizeAppState(state).projects[0].reforecasts[0].charterBudget).toEqual(afterStart());
   });
 
-  it('[REGRESSION] B5b: a record without them is accepted, and none is added to it', () => {
+  it('[REGRESSION] a record without them is accepted, and none is added to it', () => {
     const out = sanitizeAppState(makeAppState(validCharter())).projects[0].reforecasts[0].charterBudget!;
     expect(validateAppState(makeAppState(validCharter())).valid).toBe(true);
     expect(Object.keys(out).filter((k) => /AtCalculation|budgetChange/.test(k))).toEqual(['etcAtCalculation']);
@@ -218,7 +218,7 @@ describe('the fields Apply adds after work has started (v0.51.0)', () => {
     ['budgetChange.previousExpectedCost', { budgetChange: { ...change, previousExpectedCost: 'x' } }],
     ['budgetChange.spentVariance', { budgetChange: { ...change, spentVariance: NaN } }],
   ];
-  it.each(bad)('[FALSIFY-AFTER] B5b: rejects a bad %s: %j', (field, over) => {
+  it.each(bad)('[FALSIFY-AFTER] rejects a bad %s: %j', (field, over) => {
     const errors = refusedAt(afterStart(over as Partial<CharterBudget>));
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain(`${charterPath}.${field}:`);

@@ -13,7 +13,7 @@
  *
  * Reactivity: the engine result is a useMemo on [profile, distribution,
  * percentile, etc], NOT computed in onChange handlers — so a reforecast switch
- * or inbound cloud sync (which updates the `etc` prop, not a form field) reflows
+ * or inbound cloud sync (which updates the `context` prop, not a form field) reflows
  * the cost basis before Apply.
  *
  * Answers: the page keys this panel by the active reforecast id, so a reforecast
