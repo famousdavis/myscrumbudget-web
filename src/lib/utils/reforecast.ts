@@ -3,7 +3,9 @@
 // See LICENSE file in the project root for full license text.
 
 import type { HistoricalCostEntry, Reforecast } from '@/types/domain';
+import { sanitizeCurrency } from './format';
 import { generateId } from './id';
+import { isUsableCharterBudget } from './validation';
 import { materializeBucketAt } from './historicalCostsView';
 import { filterHistoricalCostsByRange } from '@/features/projects/lib/timelineChange';
 
@@ -116,4 +118,20 @@ export function createNewReforecast(
     ...(source?.actualsThroughDate ? { actualsThroughDate: source.actualsThroughDate } : {}),
     ...(copiedEntries.length > 0 ? { historicalCosts: copiedEntries } : {}),
   };
+}
+
+/**
+ * A reforecast with a budget typed by hand. One function for both places a budget can be typed, the project page and the
+ * Edit Project page (v0.51.0).
+ *
+ * The charter record stays: its answers are still the person's, and the tile stops saying "Set at P80" by itself, because
+ * the record's amount no longer matches. A DAMAGED record goes, even when the amount is the same: an import refuses it,
+ * and with it the project's own export. It is left out, never set to `undefined`, which Firestore refuses when nested.
+ */
+export function withTypedBudget(rf: Reforecast, value: number): Reforecast {
+  const baselineBudget = sanitizeCurrency(value);
+  if (isUsableCharterBudget(rf.charterBudget)) return { ...rf, baselineBudget };
+  const { charterBudget: _unusable, ...rest } = rf;
+  void _unusable;
+  return { ...rest, baselineBudget };
 }

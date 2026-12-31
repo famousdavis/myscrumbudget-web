@@ -18,7 +18,7 @@ import { sanitizeCurrency } from '@/lib/utils/format';
 import { REFORECAST_NOTES_MAX_LENGTH } from '@/lib/constants';
 import { buildAllocationMap } from '@/lib/calc/allocationMap';
 import { getActiveReforecast } from '@/lib/utils/teamResolution';
-import { createBaselineReforecast, createNewReforecast } from '@/lib/utils/reforecast';
+import { createBaselineReforecast, createNewReforecast, withTypedBudget } from '@/lib/utils/reforecast';
 import { materializeBucketOnAdvance } from '@/lib/utils/historicalCostsView';
 import {
   applyTimelineChangeToSingleReforecast,
@@ -315,23 +315,15 @@ export function useReforecast({ project, updateProject }: UseReforecastOptions) 
       // No-op guard BEFORE updateActiveRf (mirrors updateName). Load-bearing:
       // InlineEditableField.save() fires on blur as well as Enter with no
       // unchanged-value short-circuit, so tabbing through the Baseline field
-      // would otherwise clear the charter on every blur. Guarding here — not
+      // would otherwise write on every blur. Guarding here — not
       // inside the updater — makes it a TRUE no-op: updateActiveRf always builds
       // a fresh project via .map, and updateProject has no next===prev guard, so
       // an inside-the-updater guard would still push a spurious undo snapshot +
       // redundant persist on every unchanged blur.
       if (activeReforecast && sanitized === activeReforecast.baselineBudget) return;
-      // A real manual change clears any charter — the new baseline is a typed
-      // value, no longer the charter-derived number. Clear by destructure-rest
-      // OMISSION, never `charterBudget: undefined`: stripUndefined is one-deep
-      // and Firestore has no ignoreUndefinedProperties, so a nested undefined
-      // would throw on setDoc. Mirrors the actualsThroughDate/historicalCosts
-      // clear idiom above.
-      updateActiveRf((rf) => {
-        const { charterBudget: _charterBudget, ...rest } = rf;
-        void _charterBudget;
-        return { ...rest, baselineBudget: sanitized };
-      });
+      // The charter record stays unless it is damaged (v0.51.0; it used to be
+      // cleared here, and the person's answers with it).
+      updateActiveRf((rf) => withTypedBudget(rf, sanitized));
     },
     [updateActiveRf, activeReforecast],
   );
@@ -344,8 +336,8 @@ export function useReforecast({ project, updateProject }: UseReforecastOptions) 
    * → CharterBudget) so the hook stays ignorant of the model. A fully-populated
    * object has no nested undefined, so it serializes cleanly.
    *
-   * Distinct from updateBaselineBudget on purpose: routing Apply through the
-   * manual-edit path would clear the charter it just set.
+   * Distinct from updateBaselineBudget on purpose: a typed budget keeps the
+   * record it finds, and Apply replaces it.
    */
   const applyCharterBudget = useCallback(
     (charterBudget: CharterBudget) => {
