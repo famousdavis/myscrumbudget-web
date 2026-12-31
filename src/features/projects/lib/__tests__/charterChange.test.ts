@@ -337,6 +337,28 @@ describe('finding the record', () => {
   });
 });
 
+describe('a shared project', () => {
+  it("a member with an empty team list and rates of their own sees the owner's figures, for the older plan too", () => {
+    // The person on the Baseline is on no later reforecast, so only the project's own stored team can name them.
+    const second = { id: 'as2', poolMemberId: 'pm2' };
+    const theirs = (rf: ReturnType<typeof extended>) => ({
+      ...rf, assignments: [second], allocations: rf.allocations.map((a) => ({ ...a, memberId: 'as2' })),
+    });
+    const shared = {
+      ...projectOf([baseline(), theirs(halfWay()), theirs(extended())]),
+      _teamSnapshot: { pm1: { name: 'Quill', role: 'Dev' }, pm2: { name: 'Wren', role: 'Dev' } },
+      _costSnapshot: { laborRates: SETTINGS.laborRates, holidays: [], discountRateAnnual: 0 },
+    };
+    const mine = { ...SETTINGS, laborRates: [{ role: 'Dev', hourlyRate: 1 }] };
+    const open = shared.reforecasts[2];
+    const metrics = calculateProjectMetrics(shared, mine, resolveAssignments(open.assignments, [], shared._teamSnapshot));
+    const context = describeCharter(shared, open, metrics, mine, []);
+    expect(context.etc).toBeCloseTo(173 * DAY, 6);
+    expect(context.previousExpectedCost).toBe(100_000);
+    expect(context.spentVariance).toBeCloseTo(-10_550.46, 2);
+  });
+});
+
 describe('states, in order', () => {
   it('no allocations at all comes before a missing date', () => {
     expect(charterState(contextOf(projectOf([baseline({ allocations: [], actualCost: 50_000 })])))).toBe('no-allocations');
@@ -359,7 +381,7 @@ describe('"stale"', () => {
     ['not started, estimate changed, a typed budget', baseline({ ...longer, baselineBudget: 130_000 }), false],
     ['not started, no record', withoutRecord(baseline(longer)), false],
     ['started, estimate changed', extended(), false],
-  ])('%s: %s', (_name, rf, stale) => {
+  ])('%s', (_name, rf, stale) => {
     expect(charterIsStale(contextOf(projectOf([rf])))).toBe(stale);
   });
 });

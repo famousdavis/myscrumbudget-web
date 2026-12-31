@@ -16,16 +16,17 @@
  * or inbound cloud sync (which updates the `etc` prop, not a form field) reflows
  * the cost basis before Apply.
  *
- * Reseed-on-Edit: the page keys this panel by the active reforecast id, so a
- * reforecast switch remounts it and the useState initializers re-seed from the
- * new reforecast's stored charter (§7.6).
+ * Answers: the page keys this panel by the active reforecast id, so a reforecast
+ * switch remounts it with that reforecast's stored answers. Within one, the
+ * answers follow the stored record through Apply, Undo, Redo and a colleague's
+ * save, and an answer the person has changed is kept (`useCharterAnswers`, v0.51.0).
  *
  * The hook (applyCharterBudget) is ignorant of the model: THIS panel owns the
  * single mapping from (engine result + form inputs + calculatedAt) → the stored
  * CharterBudget object (handleApply).
  */
 
-import { useId, useMemo, useRef, useEffect, useState } from 'react';
+import { useId, useMemo, useRef, useEffect } from 'react';
 import type {
   RiskProfile,
   Distribution,
@@ -44,6 +45,7 @@ import {
 import { formatCurrency } from '@/lib/utils/format';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
 import { useDarkMode } from '@/hooks/useDarkMode';
+import { useCharterAnswers } from '@/features/projects/hooks/useCharterAnswers';
 import { drawCharterChart } from './charterChart';
 
 interface CharterBudgetPanelProps {
@@ -102,13 +104,6 @@ const DISTRIBUTION_OPTIONS: { value: Distribution; label: string }[] = [
 const pct = (f: number, d = 1) => `${(f * 100).toFixed(d)}%`;
 const signedPct = (f: number) => `${f >= 0 ? '+' : '-'}${Math.abs(f * 100).toFixed(0)}%`;
 
-/** Parse a percentage UI input into a clamped fraction. NaN → fallback. */
-function parseFractionPercent(input: string, min: number, max: number, fallback: number): number {
-  const parsed = parseFloat(input.replace('%', '').trim());
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.max(min, Math.min(max, parsed / 100));
-}
-
 export function CharterBudgetPanel({
   etc,
   existing,
@@ -121,66 +116,10 @@ export function CharterBudgetPanel({
   const isDark = useDarkMode();
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  // --- form state (seeded once from `existing`; page remounts per reforecast) ---
-  const [projectType, setProjectType] = useState<RiskProfile['projectType']>(
-    existing?.riskProfile.projectType ?? 'custom',
-  );
-  const [requirementsClarity, setRequirementsClarity] = useState<RiskProfile['requirementsClarity']>(
-    existing?.riskProfile.requirementsClarity ?? 'partial',
-  );
-  const [teamExperience, setTeamExperience] = useState<RiskProfile['teamExperience']>(
-    existing?.riskProfile.teamExperience ?? 'some',
-  );
-  const [orgChangeImpact, setOrgChangeImpact] = useState<RiskProfile['orgChangeImpact']>(
-    existing?.riskProfile.orgChangeImpact ?? 'mod',
-  );
-  const [integrationComplexity, setIntegrationComplexity] = useState<RiskProfile['integrationComplexity']>(
-    existing?.riskProfile.integrationComplexity ?? 'mod',
-  );
-  const [distribution, setDistribution] = useState<Distribution>(existing?.distribution ?? 'normal');
-  const [percentile, setPercentile] = useState<number>(existing?.targetPercentile ?? 80);
-  const [etcIsP80Schedule, setEtcIsP80Schedule] = useState<boolean>(existing?.etcIsP80Schedule ?? false);
-
-  const seedOverride = existing?.riskProfile.cvOverride ?? null;
-  const [cvOverrideEnabled, setCvOverrideEnabled] = useState<boolean>(seedOverride != null);
-  const [cvOverrideInput, setCvOverrideInput] = useState<string>(
-    seedOverride != null ? String(Math.round(seedOverride * 100)) : '',
-  );
-
-  const seedUplift = existing?.riskProfile.optimismUpliftPct ?? 0;
-  const [upliftEnabled, setUpliftEnabled] = useState<boolean>(seedUplift > 0);
-  const [upliftInput, setUpliftInput] = useState<string>(
-    seedUplift > 0 ? String(Math.round(seedUplift * 100)) : '',
-  );
-
-  // --- derived fractions ---
-  const cvOverrideFraction = cvOverrideEnabled
-    ? parseFractionPercent(cvOverrideInput, CV_FLOOR, CV_CEILING, CV_FLOOR)
-    : null;
-  const upliftFraction = upliftEnabled
-    ? parseFractionPercent(upliftInput, 0, UPLIFT_MAX, 0)
-    : 0;
-
-  const profile = useMemo<RiskProfile>(
-    () => ({
-      projectType,
-      requirementsClarity,
-      teamExperience,
-      orgChangeImpact,
-      integrationComplexity,
-      cvOverride: cvOverrideFraction,
-      optimismUpliftPct: upliftFraction,
-    }),
-    [
-      projectType,
-      requirementsClarity,
-      teamExperience,
-      orgChangeImpact,
-      integrationComplexity,
-      cvOverrideFraction,
-      upliftFraction,
-    ],
-  );
+  const { answers, change, question } = useCharterAnswers(existing ?? null);
+  const { distribution, percentile, etcIsP80Schedule } = answers;
+  const { profile } = question;
+  const upliftFraction = profile.optimismUpliftPct;
 
   const cvResult = useMemo(() => computeCV(profile), [profile]);
   const result = useMemo(
@@ -233,11 +172,11 @@ export function CharterBudgetPanel({
   };
 
   const breakdownRows: { label: string; delta: number; isBase?: boolean }[] = [
-    { label: 'Base (project type)', delta: BASE_CV[projectType], isBase: true },
-    { label: 'Requirements clarity', delta: ADJUSTMENTS.requirements[requirementsClarity] },
-    { label: 'Team experience', delta: ADJUSTMENTS.experience[teamExperience] },
-    { label: 'Org-change impact', delta: ADJUSTMENTS.orgChange[orgChangeImpact] },
-    { label: 'Integration complexity', delta: ADJUSTMENTS.integration[integrationComplexity] },
+    { label: 'Base (project type)', delta: BASE_CV[answers.projectType], isBase: true },
+    { label: 'Requirements clarity', delta: ADJUSTMENTS.requirements[answers.requirementsClarity] },
+    { label: 'Team experience', delta: ADJUSTMENTS.experience[answers.teamExperience] },
+    { label: 'Org-change impact', delta: ADJUSTMENTS.orgChange[answers.orgChangeImpact] },
+    { label: 'Integration complexity', delta: ADJUSTMENTS.integration[answers.integrationComplexity] },
   ];
 
   return (
@@ -259,8 +198,8 @@ export function CharterBudgetPanel({
                   id={`${ids}-ptype`}
                   name="charterProjectType"
                   className={selectClass}
-                  value={projectType}
-                  onChange={(e) => setProjectType(e.target.value as RiskProfile['projectType'])}
+                  value={answers.projectType}
+                  onChange={(e) => change({ projectType: e.target.value as RiskProfile['projectType'] })}
                 >
                   {PROJECT_TYPE_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>
@@ -279,9 +218,9 @@ export function CharterBudgetPanel({
                     id={`${ids}-req`}
                     name="charterRequirements"
                     className={selectClass}
-                    value={requirementsClarity}
+                    value={answers.requirementsClarity}
                     onChange={(e) =>
-                      setRequirementsClarity(e.target.value as RiskProfile['requirementsClarity'])
+                      change({ requirementsClarity: e.target.value as RiskProfile['requirementsClarity'] })
                     }
                   >
                     {REQUIREMENTS_OPTIONS.map((o) => (
@@ -299,8 +238,8 @@ export function CharterBudgetPanel({
                     id={`${ids}-exp`}
                     name="charterExperience"
                     className={selectClass}
-                    value={teamExperience}
-                    onChange={(e) => setTeamExperience(e.target.value as RiskProfile['teamExperience'])}
+                    value={answers.teamExperience}
+                    onChange={(e) => change({ teamExperience: e.target.value as RiskProfile['teamExperience'] })}
                   >
                     {EXPERIENCE_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>
@@ -317,8 +256,8 @@ export function CharterBudgetPanel({
                     id={`${ids}-org`}
                     name="charterOrgChange"
                     className={selectClass}
-                    value={orgChangeImpact}
-                    onChange={(e) => setOrgChangeImpact(e.target.value as RiskProfile['orgChangeImpact'])}
+                    value={answers.orgChangeImpact}
+                    onChange={(e) => change({ orgChangeImpact: e.target.value as RiskProfile['orgChangeImpact'] })}
                   >
                     {ORGCHANGE_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>
@@ -335,9 +274,9 @@ export function CharterBudgetPanel({
                     id={`${ids}-int`}
                     name="charterIntegration"
                     className={selectClass}
-                    value={integrationComplexity}
+                    value={answers.integrationComplexity}
                     onChange={(e) =>
-                      setIntegrationComplexity(e.target.value as RiskProfile['integrationComplexity'])
+                      change({ integrationComplexity: e.target.value as RiskProfile['integrationComplexity'] })
                     }
                   >
                     {INTEGRATION_OPTIONS.map((o) => (
@@ -359,7 +298,7 @@ export function CharterBudgetPanel({
                     name="charterPercentile"
                     className={`${selectClass} ${etcIsP80Schedule && percentile !== 60 ? 'ring-1 ring-amber-400' : ''}`}
                     value={percentile}
-                    onChange={(e) => setPercentile(Number(e.target.value))}
+                    onChange={(e) => change({ percentile: Number(e.target.value) })}
                   >
                     {ALLOWED_PERCENTILES.map((p) => (
                       <option key={p} value={p}>
@@ -377,7 +316,7 @@ export function CharterBudgetPanel({
                     name="charterDistribution"
                     className={selectClass}
                     value={distribution}
-                    onChange={(e) => setDistribution(e.target.value as Distribution)}
+                    onChange={(e) => change({ distribution: e.target.value as Distribution })}
                   >
                     {DISTRIBUTION_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>
@@ -392,14 +331,15 @@ export function CharterBudgetPanel({
               <div className="space-y-1">
                 <label className="flex items-center gap-2 font-medium">
                   <input
+                    id={`${ids}-cvon`}
                     type="checkbox"
                     name="charterCvOverrideEnabled"
-                    checked={cvOverrideEnabled}
-                    onChange={(e) => setCvOverrideEnabled(e.target.checked)}
+                    checked={answers.cvOverrideEnabled}
+                    onChange={(e) => change({ cvOverrideEnabled: e.target.checked })}
                   />
                   Manual CV override
                 </label>
-                {cvOverrideEnabled && (
+                {answers.cvOverrideEnabled && (
                   <div className="flex items-center gap-2 pl-6">
                     <input
                       id={`${ids}-cvov`}
@@ -410,8 +350,8 @@ export function CharterBudgetPanel({
                       step={1}
                       autoComplete="off"
                       className={numInputClass}
-                      value={cvOverrideInput}
-                      onChange={(e) => setCvOverrideInput(e.target.value)}
+                      value={answers.cvOverrideInput}
+                      onChange={(e) => change({ cvOverrideInput: e.target.value })}
                       aria-label="Manual CV override percent"
                     />
                     <span className="text-zinc-500 dark:text-zinc-400">
@@ -425,14 +365,15 @@ export function CharterBudgetPanel({
               <div className="space-y-1">
                 <label className="flex items-center gap-2 font-medium">
                   <input
+                    id={`${ids}-upliftOn`}
                     type="checkbox"
                     name="charterUpliftEnabled"
-                    checked={upliftEnabled}
-                    onChange={(e) => setUpliftEnabled(e.target.checked)}
+                    checked={answers.upliftEnabled}
+                    onChange={(e) => change({ upliftEnabled: e.target.checked })}
                   />
                   Optimism-bias adjustment
                 </label>
-                {upliftEnabled && (
+                {answers.upliftEnabled && (
                   <div className="flex items-center gap-2 pl-6">
                     <input
                       id={`${ids}-uplift`}
@@ -443,8 +384,8 @@ export function CharterBudgetPanel({
                       step={1}
                       autoComplete="off"
                       className={numInputClass}
-                      value={upliftInput}
-                      onChange={(e) => setUpliftInput(e.target.value)}
+                      value={answers.upliftInput}
+                      onChange={(e) => change({ upliftInput: e.target.value })}
                       aria-label="Optimism-bias uplift percent"
                     />
                     <span className="text-zinc-500 dark:text-zinc-400">% added to ETC before contingency</span>
@@ -523,11 +464,12 @@ export function CharterBudgetPanel({
 
               <label className="flex items-start gap-2">
                 <input
+                  id={`${ids}-p80sched`}
                   type="checkbox"
                   name="charterScheduleSource"
                   className="mt-0.5"
                   checked={etcIsP80Schedule}
-                  onChange={(e) => setEtcIsP80Schedule(e.target.checked)}
+                  onChange={(e) => change({ etcIsP80Schedule: e.target.checked })}
                 />
                 <span>ETC based on a P80+ schedule forecast (e.g., SPERT&reg; Forecaster)</span>
               </label>
