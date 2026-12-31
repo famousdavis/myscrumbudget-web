@@ -65,15 +65,16 @@ function AmountRow({ label, row, total = false }: { label: string; row: ChangeRo
   );
 }
 
-/** A line that explains part of the change above it, so it has a figure in the Change column only. */
+/**
+ * A line that explains part of the change above it, so it has a figure in the Change column only. Its name takes the room
+ * of the two columns it leaves empty: on a phone it would otherwise run to five lines.
+ */
 function PartRow({ label, change }: { label: string; change: number | null }) {
   return (
     <tr className="text-xs">
-      <th scope="row" className="py-0.5 pl-3 text-left font-normal text-zinc-600 dark:text-zinc-400">
+      <th scope="row" colSpan={3} className="py-0.5 pl-3 text-left font-normal text-zinc-600 dark:text-zinc-400">
         {label}
       </th>
-      <td />
-      <td />
       <td className={cellClass}>{signed(change)}</td>
     </tr>
   );

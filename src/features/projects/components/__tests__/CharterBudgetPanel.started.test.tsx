@@ -29,7 +29,7 @@ function panelFor(project: Project, onApply: (c: CharterBudget) => void = () => 
 }
 const show = (...args: Parameters<typeof panelFor>) => render(panelFor(...args)).container;
 const button = (name: string) => screen.queryByRole('button', { name });
-/** The table as rows of cell text, headings included. */
+/** The table as rows of cell text, headings included. A part row has two cells: its name, across three columns, and its change. */
 function changeTable(): string[][] {
   const found = screen.getAllByRole('table').find((t) => within(t).queryByText('Budget'));
   return [...found!.querySelectorAll('tr')].map((tr) => [...tr.children].map((cell) => cell.textContent!));
@@ -52,8 +52,8 @@ describe('needs more', () => {
     expect(changeTable()).toEqual([
       ['', 'Before', 'New', 'Change'],
       ['Expected total cost', '$100,000', '$129,358', '+$29,358'],
-      ['Less spent than planned since Jul 1, 2026', '', '', '-$10,550'],
-      ['Change in the estimate for the work left', '', '', '+$39,908'],
+      ['Less spent than planned since Jul 1, 2026', '-$10,550'],
+      ['Change in the estimate for the work left', '+$39,908'],
       ['Risk contingency', '$21,041', '$16,698', '-$4,343'],
       ['Budget', '$121,041', '$146,056', '+$25,015'],
     ]);
@@ -78,12 +78,12 @@ describe('needs more', () => {
 
   it('A6: more spent than planned', () => {
     show(projectOf([baseline(), extended({ actualCost: 70_000 })]));
-    expect(changeTable()[2]).toEqual(['More spent than planned since Jul 1, 2026', '', '', '+$9,450']);
+    expect(changeTable()[2]).toEqual(['More spent than planned since Jul 1, 2026', '+$9,450']);
   });
 
   it('A32: spent exactly as planned reads $0, never "-$0"', () => {
     const c = show(projectOf([baseline(), extended({ actualCost: 60_550 })]));
-    expect(changeTable()[2]).toEqual(['Spent as planned since Jul 1, 2026', '', '', '$0']);
+    expect(changeTable()[2]).toEqual(['Spent as planned since Jul 1, 2026', '$0']);
     expect(c.textContent).not.toContain('-$0');
   });
 
@@ -91,8 +91,8 @@ describe('needs more', () => {
     show(projectOf([withoutRecord(extended({ baselineBudget: 100_000 }))]));
     expect(changeTable().slice(1)).toEqual([
       ['Expected total cost', '—', '$129,358', '—'],
-      ['Less spent than planned since Jul 1, 2026', '', '', '-$10,550'],
-      ['Change in the estimate for the work left', '', '', '—'],
+      ['Less spent than planned since Jul 1, 2026', '-$10,550'],
+      ['Change in the estimate for the work left', '—'],
       ['Risk contingency', '—', '$16,698', '—'],
       ['Budget', '$100,000', '$146,056', '+$46,056'],
     ]);
